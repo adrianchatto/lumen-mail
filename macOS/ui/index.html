@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><title>Lumen Mail</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css"><script defer src="app.js"></script><script defer src="gestures.js"></script></head>
+<body>
+<aside>
+<div class="drag"></div>
+<div class="brand"><svg width="33" height="33" viewBox="0 0 36 36"><defs><linearGradient id="b" x1="0" x2="0.8" y1="0" y2="1"><stop stop-color="#51c8ff"/><stop offset=".7" stop-color="#3166f7"/><stop offset="1" stop-color="#5544ea"/></linearGradient></defs><rect width="36" height="36" rx="10" fill="url(#b)"/><path d="M5 10L18 17L31 7L22 26L16 20L10 24Z" fill="white"/><path d="M10 24L18 17L31 7L16 20Z" fill="#a6dfff"/></svg>Lumen<button data-do="settings" class="icon" aria-label="Settings" title="Settings (⌘,)"><i data-i="settings"></i></button></div>
+<button class="primary compose" data-do="compose"><i data-i="compose"></i>Compose<span>⌘N</span></button>
+<nav id="folders"></nav>
+<div class="foot" id="account"></div>
+</aside>
+<main>
+<div class="find"><i data-i="search"></i><input type="search" id="search" placeholder="Search mail" spellcheck="false"><kbd>⌘K</kbd></div>
+<header class="listHead"><h1 id="heading">Inbox</h1><span id="count"></span><div class="space"></div><button class="icon" title="Refresh (⌘R)" data-do="refresh"><i data-i="refresh"></i></button><button id="filter" title="Filter messages" class="icon" data-do="filter"><i data-i="filter"></i></button></header>
+<div id="tabs"></div><div id="notice"></div><div id="list"></div>
+</main>
+<section id="reader"></section>
+<div id="pop" hidden></div>
+<div id="overlay" hidden></div>
+<section id="composer" aria-label="Write mail" hidden>
+<header class="composeBar">
+ <button id="send" class="primary" title="Send (⌘Return)" data-do="send"><i data-i="send"></i>Send</button>
+ <button class="toolLabel" title="Attach files" data-do="attach"><i data-i="clip"></i><span>Attach</span></button>
+ <button class="toolLabel danger" title="Discard draft" data-do="discard"><i data-i="trash"></i><span>Discard</span></button>
+ <div class="space"></div>
+ <button class="icon" id="expand" data-do="expand" title="Expand editor"><i data-i="expand"></i></button>
+ <button class="icon" data-do="closeDraft" title="Save draft and close (Esc)" aria-label="Save draft and close"><i data-i="x"></i></button>
+</header>
+<div class="writeSheet">
+<div class="composeHeading"><h2 id="composeTitle">New message</h2><span id="draftStatus" role="status"></span></div>
+<div id="fields">
+<div class="field"><label>From</label><span class="cut" id="from"></span></div>
+<div class="field"><label for="to">To</label><input id="to" placeholder="Add recipients" autocomplete="off" spellcheck="false"><button data-do="copies" aria-controls="copies">Cc / Bcc</button></div>
+<div id="copies" hidden><div class="field"><label for="cc">Cc</label><input id="cc" spellcheck="false"></div><div class="field"><label for="bcc">Bcc</label><input id="bcc" spellcheck="false"></div></div>
+<div class="field subjectLine"><input id="subject" placeholder="Add a subject" aria-label="Subject"></div>
+</div>
+<div id="included"></div>
+<textarea id="body" aria-label="Message" placeholder="Write a message…" spellcheck="true"></textarea>
+<div id="quote" hidden>
+<div class="quoteBar"><button data-do="quoteToggle" id="quoteToggle" aria-expanded="false"></button><div class="space"></div><label><input type="checkbox" id="includeQuote" checked> Include in message</label></div>
+<div id="quotedText" hidden></div>
+</div>
+</div></section>
+<div id="toast" hidden role="status"></div>
+</body></html>

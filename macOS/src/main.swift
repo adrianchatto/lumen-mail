@@ -1,0 +1,372 @@
+import Cocoa
+import WebKit
+import CryptoKit
+import Security
+
+typealias Dict = [String: Any]
+typealias Reply = (Any?,String?) -> Void
+let fm = FileManager.default
+let resources = Bundle.main.resourceURL!
+let ui = resources.appendingPathComponent("ui")
+let cacheDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Lumen Mail")
+// An independent profile for a fresh import. Never reuse another profile's
+// Keychain entries or overwrite its encrypted cache.
+let originalURL = cacheDir.appendingPathComponent("Mailbox.sealed")
+let freshURL = cacheDir.appendingPathComponent("Mailbox-2.sealed")
+let fresh = !CommandLine.arguments.contains("--original-profile") &&
+    (fm.fileExists(atPath:freshURL.path) || CommandLine.arguments.contains("--fresh-profile"))
+let cacheURL = fresh ? freshURL : originalURL
+let vaultID = fresh ? "com.local.lumenmail.desktop.profile2" : "com.local.lumenmail.desktop"
+struct Failure: LocalizedError {
+    let message: String
+    init(_ s:String) { message=s }
+    var errorDescription: String? { message }
+}
+func item(_ name:String)->Dict {
+    return [kSecClass as String:kSecClassGenericPassword,
+            kSecAttrAccount as String:name,kSecAttrService as String:vaultID]
+}
+func secret(_ name:String) throws -> Data? {
+    var q=item(name);q[kSecReturnData as String]=true
+    var value:CFTypeRef?
+    let result=SecItemCopyMatching(q as CFDictionary,&value)
+    if result==errSecItemNotFound { return nil }
+    guard result==errSecSuccess, let data=value as? Data else { throw Failure("macOS needs your permission to unlock this profile. Your saved mail is still encrypted.") }
+    return data
+}
+func putSecret(_ name:String,_ data:Data?) throws {
+    let q=item(name)
+    if let d=data {
+        var entry=q;entry[kSecValueData as String]=d
+        entry[kSecAttrLabel as String]=(fresh ? "Lumen Mail · Profile 2 · " : "Lumen Mail · ")+name
+        var code=SecItemAdd(entry as CFDictionary,nil)
+        if code==errSecDuplicateItem { code=SecItemUpdate(q as CFDictionary,[kSecValueData as String:d] as CFDictionary) }
+        guard code==errSecSuccess else { throw Failure("Could not save to your login Keychain.") }
+    } else {
+        let code=SecItemDelete(q as CFDictionary)
+        guard code==errSecSuccess || code==errSecItemNotFound else { throw Failure("Could not remove this Keychain entry.") }
+    }
+}
+final class Storage {
+    var key: SymmetricKey?
+    func unlock(create:Bool) throws -> SymmetricKey {
+        if let key=key {return key}
+        if let raw=try secret("Mailbox encryption") {key=SymmetricKey(data:raw)}
+        else if create && !fm.fileExists(atPath:cacheURL.path) {
+            let k=SymmetricKey(size:.bits256)
+            try putSecret("Mailbox encryption",k.withUnsafeBytes {Data($0)});key=k
+        }
+        guard let result=key else {throw Failure("Could not unlock your saved mail. Check your login Keychain.")}
+        return result
+    }
+    func read() throws -> Dict {
+        if !fm.fileExists(atPath:cacheURL.path) {return [:]}
+        let data=try Data(contentsOf:cacheURL)
+        let plain=try AES.GCM.open(AES.GCM.SealedBox(combined:data),using:unlock(create:false))
+        guard let obj=try JSONSerialization.jsonObject(with:plain) as? Dict else {throw Failure("Cannot read saved mail.")}
+        return obj
+    }
+    func write(_ state:Dict) throws {
+        let data=try JSONSerialization.data(withJSONObject:state)
+        let sealed=try AES.GCM.seal(data,using:unlock(create:true)).combined!
+        try fm.createDirectory(at:cacheDir,withIntermediateDirectories:true,attributes:[.posixPermissions:0o700])
+        try sealed.write(to:cacheURL,options:.atomic)
+        try fm.setAttributes([.posixPermissions:0o600],ofItemAtPath:cacheURL.path)
+    }
+}
+let store=Storage()
+if CommandLine.arguments.dropFirst().first=="--import" {
+    do {
+        guard !fm.fileExists(atPath:cacheURL.path) else {throw Failure("A saved mailbox already exists.")}
+        let raw=FileHandle.standardInput.readDataToEndOfFile()
+        guard let obj=try JSONSerialization.jsonObject(with:raw) as? Dict, let rows=obj["rows"] as? [Dict], !rows.isEmpty, obj["user"] is String else {throw Failure("No mail to import.")}
+        try store.write(obj)
+        guard (try store.read()["rows"] as? [Dict])?.count == rows.count else {throw Failure("Verification failed.")}
+        print("Verified encrypted mailbox with \(rows.count) messages.")
+        exit(0)
+    } catch {print(error.localizedDescription);exit(1)}
+}
+func worker(_ request: Dict) throws -> Any {
+    let task=Process(), input=Pipe(), output=Pipe()
+    #if PORTABLE
+    task.executableURL=Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("LumenEngine")
+    task.environment=["LC_CTYPE":"UTF-8","PATH":"/usr/bin:/bin"]
+    #else
+    task.executableURL=URL(fileURLWithPath:"/usr/bin/python3")
+    task.arguments=["-I","-B",resources.appendingPathComponent("engine.py").path]
+    #endif
+    task.standardInput=input;task.standardOutput=output;task.standardError=FileHandle.nullDevice
+    let payload=try JSONSerialization.data(withJSONObject:request)
+    try task.run()
+    try input.fileHandleForWriting.write(contentsOf:payload)
+    try input.fileHandleForWriting.close()
+    let result=output.fileHandleForReading.readDataToEndOfFile()
+    task.waitUntilExit()
+    guard task.terminationStatus==0,let envelope=try? JSONSerialization.jsonObject(with:result) as? Dict else {throw Failure("Mail engine unavailable. Check the app installation.")}
+    if let message=envelope["error"] as? String {throw Failure(message)}
+    guard let value=envelope["result"] else {throw Failure("Empty response. Please try again.")}
+    return value
+}
+final class Window: NSWindow {
+    var gesture=Trackpad()
+    var onSwipe:((String,CGFloat,CGFloat)->Void)?
+    override func resignKey(){
+        gesture=Trackpad()
+        onSwipe?("cancel",0,0)
+        super.resignKey()
+    }
+    override func sendEvent(_ event:NSEvent) {
+        if event.type == .scrollWheel, event.hasPreciseScrollingDeltas, event.momentumPhase.isEmpty,
+           !event.phase.isEmpty, let send=onSwipe, let view=contentView {
+            var point=view.convert(event.locationInWindow,from:nil)
+            if !view.isFlipped {point.y=view.bounds.height-point.y}
+            let physicalX=event.scrollingDeltaX * (event.isDirectionInvertedFromDevice ? 1 : -1)
+            gesture.handle(event.phase,point,CGPoint(x:physicalX,y:event.scrollingDeltaY),send)
+        }
+        if event.type == .leftMouseDown && event.locationInWindow.y > frame.height-47 && event.locationInWindow.x < 208 && event.locationInWindow.x > 81 {
+            if event.clickCount==2 {zoom(nil)} else {performDrag(with:event)}
+            return
+        }
+        super.sendEvent(event)
+    }
+}
+final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithReply, WKNavigationDelegate, NSWindowDelegate {
+    var window: Window!
+    var web: WKWebView!
+    var user="", pass=""
+    var files=[String:URL]()
+    var ready=false
+    var session=UUID()
+    var sending=false
+    let verifyOnly=["--check","--check-setup"].contains(CommandLine.arguments.dropFirst().first ?? "")
+    let verifySetup=CommandLine.arguments.dropFirst().first=="--check-setup"
+    let reportReady=CommandLine.arguments.dropFirst().first=="--report-ready"
+    var qa=false
+    func menu() {
+        let menu=NSMenu();NSApp.mainMenu=menu
+        func section(_ s:String,_ commands:[(String,String,String)]){
+            let i=menu.addItem(withTitle:s,action:nil,keyEquivalent:"")
+            let sub=NSMenu(title:s);i.submenu=sub
+            for (title,action,key) in commands {
+                if title.isEmpty {sub.addItem(.separator());continue}
+                let b=sub.addItem(withTitle:title,action:NSSelectorFromString(action),keyEquivalent:key)
+                if action=="shortcut:" {b.target=self}
+            }
+        }
+        section("Lumen Mail",[("About Lumen Mail","orderFrontStandardAboutPanel:",""),("Settings…","shortcut:",","),("","",""),("Hide Lumen Mail","hide:","h"),("Quit Lumen Mail","terminate:","q")])
+        section("Mail",[("New Message","shortcut:","n"),("Search","shortcut:","k"),("Refresh","shortcut:","r"),("Close","performClose:","w")])
+        section("Edit",[("Undo","undo:","z"),("Redo","redo:","Z"),("","",""),("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","selectAll:","a"),("Find Mail","shortcut:","f")])
+        section("Window",[("Minimise","performMiniaturize:","m"),("Zoom","performZoom:","")])
+    }
+    @objc func shortcut(_ item:NSMenuItem) {
+        web.evaluateJavaScript("shortcut('\(item.keyEquivalent)')")
+    }
+    func applicationDidFinishLaunching(_ notification:Notification) {
+        #if QA
+        qa=true
+        #endif
+        menu()
+        let screen=NSScreen.main?.visibleFrame ?? NSRect(x:0,y:0,width:1350,height:860)
+        let r=NSRect(x:0,y:0,width:min(1410,screen.width-30),height:min(884,screen.height-38))
+        window=Window(contentRect:r,styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
+        window.title="Lumen Mail";window.titleVisibility = .hidden;window.titlebarAppearsTransparent=true
+        window.minSize=NSSize(width:935,height:600)
+        window.delegate=self
+        let c=WKWebViewConfiguration();c.websiteDataStore = .nonPersistent()
+        c.userContentController.addScriptMessageHandler(self,contentWorld:.page,name:"lumen")
+        web=WKWebView(frame:r,configuration:c)
+        web.navigationDelegate=self
+        window.onSwipe={ [weak self] phase,x,y in
+            self?.web.evaluateJavaScript("window.trackpad?.('\(phase)',\(x),\(y))")
+        }
+        window.contentView=web;window.center()
+        if !qa && !verifyOnly {window.setFrameAutosaveName("LumenMailMain");window.makeKeyAndOrderFront(nil);NSApp.activate(ignoringOtherApps:true)}
+        web.loadFileURL(ui.appendingPathComponent("index.html"),allowingReadAccessTo:ui)
+        if verifyOnly {
+            window.orderBack(nil)
+            DispatchQueue.main.asyncAfter(deadline:.now()+20) {print("Mailbox verification timeout");exit(1)}
+        }
+        #if QA
+        startTests()
+        #endif
+    }
+    func verifyUI(_ attempts:Int=50){
+        guard attempts>0 else {return}
+        if verifySetup {
+            let query="typeof loaded === 'boolean' && loaded && !connected && !state.rows.length && !state.user && !!document.querySelector('#overlay:not([hidden]) [data-do=login]') && typeof trackpad === 'function'"
+            web.evaluateJavaScript(query){result,error in
+                if result as? Bool == true {print("Setup verified. No cached data, connect dialog displayed, worker ready.");exit(0)}
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.25){self.verifyUI(attempts-1)}
+            }
+            return
+        }
+        let script="typeof trackpad === 'function' && !!document.querySelector('[data-do=settings]') && !!document.getElementById('expand') && typeof loaded !== 'undefined' && loaded && !!document.querySelector('.chosen') && !!document.querySelector('.message') && state.rows.length"
+        web.evaluateJavaScript(script){result,error in
+            if let count=result as? Int, count>0 {
+                print("Verified Lumen 1.1.1, inbox, reader, settings and editor. Loaded \(count) messages.")
+                fflush(stdout)
+                if self.verifyOnly {exit(0)}
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.25){self.verifyUI(attempts-1)}
+        }
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool {true}
+    func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
+        if sending {NSSound.beep();return .terminateCancel}
+        return .terminateNow
+    }
+    func windowShouldClose(_ sender:NSWindow)->Bool {return !sending}
+    func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void) {
+        let allow=action.request.url?.standardizedFileURL==ui.appendingPathComponent("index.html").standardizedFileURL && action.targetFrame?.isMainFrame==true
+        decisionHandler(allow ? .allow:.cancel)
+    }
+    func alert(_ title:String,_ text:String,_ button:String)->NSAlert {
+        let a=NSAlert();a.messageText=title;a.informativeText=text
+        a.addButton(withTitle:button);a.addButton(withTitle:"Cancel")
+        a.buttons[1].keyEquivalent="\u{1b}"
+        return a
+    }
+    func connect(_ reply:@escaping Reply) {
+        let a=alert("Connect iCloud Mail","Use an app-specific password from account.apple.com. Lumen stores it in your Mac’s login Keychain. Never enter your regular Apple Account password.","Connect")
+        let view=NSView(frame:NSRect(x:0,y:0,width:335,height:72))
+        let address=NSTextField(frame:NSRect(x:0,y:42,width:335,height:26))
+        address.placeholderString="iCloud Mail address";address.stringValue=user;address.isEditable=user.isEmpty
+        let password=NSSecureTextField(frame:NSRect(x:0,y:5,width:335,height:26))
+        password.placeholderString="App-specific password"
+        view.addSubview(address);view.addSubview(password)
+        address.nextKeyView=password;a.accessoryView=view
+        a.window.initialFirstResponder=user.isEmpty ? address:password
+        a.beginSheetModal(for:window) { code in
+            guard code == .alertFirstButtonReturn else {reply(false,nil);return}
+            let addr=address.stringValue.lowercased().trimmingCharacters(in:.whitespacesAndNewlines)
+            let pw=password.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
+            password.stringValue=""
+            guard addr.range(of:"^[^@\\s]+@(icloud|me|mac)\\.com$",options:.regularExpression) != nil,
+                  pw.range(of:"^[A-Za-z0-9]{4}(-?[A-Za-z0-9]{4}){3}$",options:.regularExpression) != nil else {
+                reply(nil,"Enter your iCloud address and a 16-character app-specific password from Apple.");return
+            }
+            DispatchQueue.global(qos:.userInitiated).async {
+                do {
+                    let page=try worker(["user":addr,"password":pw,"action":"page","box":"Inbox","limit":50])
+                    DispatchQueue.main.async {
+                        do {
+                            try putSecret("iCloud · "+addr,Data(pw.utf8))
+                            self.pass=pw;self.user=addr;self.session=UUID()
+                            reply(["user":addr,"page":page],nil)
+                        } catch {reply(nil,error.localizedDescription)}
+                    }
+                } catch { DispatchQueue.main.async {reply(nil,error.localizedDescription)} }
+            }
+        }
+    }
+    func request(_ p:Dict,_ reply:@escaping Reply) {
+        let token=session
+        var req=p;req["user"]=user;req["password"]=pass
+        let data=req
+        DispatchQueue.global(qos:.userInitiated).async {
+            let result=Result {try worker(data)}
+            DispatchQueue.main.async {
+                if p["action"] as? String=="send" {self.sending=false}
+                guard token==self.session else {reply(nil,"Account disconnected.");return}
+                do {
+                    let value=try result.get()
+                    if p["action"] as? String=="file",let info=value as? Dict,let base=info["data"] as? String,let blob=Data(base64Encoded:base) {
+                        let panel=NSSavePanel()
+                        panel.nameFieldStringValue=((info["name"] as? String ?? "Attachment") as NSString).lastPathComponent
+                        panel.beginSheetModal(for:self.window) { result in
+                            guard result == .OK, let path=panel.url else {reply(false,nil);return}
+                            do {try blob.write(to:path,options:.atomic);reply(true,nil)}
+                            catch {reply(nil,error.localizedDescription)}
+                        }
+                    } else {reply(value,nil)}
+                } catch {reply(nil,error.localizedDescription)}
+            }
+        }
+    }
+    func userContentController(_ c:WKUserContentController,didReceive message:WKScriptMessage,replyHandler reply:@escaping Reply) {
+        guard message.frameInfo.isMainFrame, var p=message.body as? Dict,let action=p["action"] as? String else {reply(nil,"Invalid request.");return}
+        #if QA
+        if action=="boot" {reply(qaMailbox(),nil);return}
+        if action=="save" {reply(true,nil);return}
+        reply(nil,"Blocked in test mode.");return
+        #else
+        do {
+            if action=="boot" {
+                if verifySetup {
+                    let probe:Dict=["action":"snapshot","box":"Inbox","messages":[["subject":"Setup","body_html":"<p>Ready</p>"]]]
+                    guard let rows=try worker(probe) as? [Dict],rows.first?["body"] as? String=="Ready" else {exit(1)}
+                    ready=true
+                    reply(["connected":false,"rows":[]],nil)
+                    DispatchQueue.main.asyncAfter(deadline:.now()+0.25){self.verifyUI()}
+                    return
+                }
+                var state=try store.read()
+                user=state["user"] as? String ?? ""
+                if !verifyOnly, !user.isEmpty, let password=try secret("iCloud · "+user) {pass=String(data:password,encoding:.utf8) ?? ""}
+                ready=true;state["connected"] = !pass.isEmpty && !verifyOnly
+                if verifyOnly || reportReady {DispatchQueue.main.asyncAfter(deadline:.now()+0.25){self.verifyUI()}}
+                reply(state,nil);return
+            }
+            guard !verifyOnly else {throw Failure("Verification only.")}
+            guard ready else {throw Failure("Unlock your saved mailbox first.")}
+            switch action {
+            case "save":
+                guard var state=p["state"] as? Dict else {throw Failure("Unable to save.")}
+                state["user"]=user;try store.write(state);reply(true,nil)
+            case "link":
+                guard let text=p["url"] as? String,let u=URL(string:text), ["https","http"].contains(u.scheme?.lowercased() ?? ""),let host=u.host,u.user==nil,u.password==nil else {throw Failure("Unsafe link blocked.")}
+                if ["https://account.apple.com/","https://www.icloud.com/mail/"].contains(text) {reply(NSWorkspace.shared.open(u),nil);return}
+                let a=alert("Open \(host)?","This link from a message will open in your browser.\n\n"+String(text.prefix(250)),"Open Link")
+                a.beginSheetModal(for:window){r in reply(r == .alertFirstButtonReturn && NSWorkspace.shared.open(u),nil)}
+            case "connect":connect(reply)
+            case "disconnect":
+                guard !sending else {throw Failure("Wait until sending finishes.")}
+                let a=alert("Disconnect iCloud?","Remove the saved app-specific password. Messages and drafts will stay on this Mac for offline reading.","Disconnect")
+                a.beginSheetModal(for:window){code in
+                    guard code == .alertFirstButtonReturn else {reply(false,nil);return}
+                    do {try putSecret("iCloud · "+self.user,nil);self.pass="";self.session=UUID();reply(true,nil)}
+                    catch {reply(nil,error.localizedDescription)}
+                }
+            case "attach":
+                let picker=NSOpenPanel();picker.allowsMultipleSelection=true;picker.canChooseDirectories=false
+                picker.beginSheetModal(for:window) { code in
+                    var selected=[Dict]()
+                    if code == .OK {
+                        for url in picker.urls {
+                            let id=UUID().uuidString
+                            self.files[id]=url
+                            selected.append(["name":url.lastPathComponent,"id":id])
+                        }
+                    }
+                    reply(selected,nil)
+                }
+            case "send","page","read","star","open","file","move":
+                guard !pass.isEmpty else {throw Failure("Connect to iCloud Mail to continue.")}
+                p.removeValue(forKey:"paths")
+                if action=="send" {
+                    guard !sending else {throw Failure("A message is already being sent.")}
+                    let ids=p["ids"] as? [String] ?? []
+                    let urls=ids.compactMap{self.files[$0]}
+                    guard urls.count==ids.count else {throw Failure("Reattach your files before sending.")}
+                    p["paths"]=urls.map{$0.path}
+                    let recipients=["to","cc","bcc"].compactMap{p[$0] as? String}.filter{!$0.isEmpty}.joined(separator:", ")
+                    let a=alert("Send this message?","From \(user)\nTo \(recipients)\nSubject: \(p["subject"] as? String ?? "")\nAttachments: \(urls.count)","Send")
+                    a.beginSheetModal(for:window){r in
+                        guard r == .alertFirstButtonReturn else {reply(false,nil);return}
+                        self.sending=true;self.request(p,reply)
+                    }
+                } else {request(p,reply)}
+            default:throw Failure("Unknown request.")
+            }
+        } catch {
+            if reportReady && action=="boot" {print("Mailbox did not unlock.");fflush(stdout)}
+            reply(nil,error.localizedDescription)
+        }
+        #endif
+    }
+}
+let app=NSApplication.shared, delegate=App()
+app.delegate=delegate
+app.setActivationPolicy(.regular)
+app.run()

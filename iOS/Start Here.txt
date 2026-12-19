@@ -1,0 +1,48 @@
+LUMEN MAIL FOR IPHONE    •    1.0
+
+Install from your other Mac
+
+Use an iPhone running iOS 17 or newer and a current Xcode version that supports your phone’s iOS release. No external packages are needed.
+
+1. From iCloud Drive → Codex Apps, copy Lumen-iPhone-1.0.zip to Downloads on your Mac. Double-click to expand it. Keep the extracted files together.
+
+2. Open Lumen.xcodeproj in Xcode. If asked, install iOS platform support. In Xcode → Settings → Accounts, add your Apple Account.
+
+3. Click the blue Lumen project in the left sidebar. Under Targets, select Lumen. Open Signing & Capabilities, keep Automatically manage signing enabled, and choose your Personal Team or developer team. If Xcode says the bundle identifier is taken, replace its final part with something unique. Keep the same identifier and team for later builds.
+
+4. Plug your unlocked iPhone into the Mac with a data cable. Trust the Mac if asked. If Xcode requests Developer Mode, open Settings → Privacy & Security → Developer Mode on the iPhone. Restart and confirm if prompted.
+
+5. At the top of Xcode, choose the Lumen scheme and your iPhone as the destination. Click Run or press ⌘R. If the phone requests trust for your development profile, review your own Apple Account in Settings → General → VPN & Device Management.
+
+6. In Lumen tap Explore with sample mail. Swipe left to archive and right to move mail to Trash. Tap the sliders for swipe settings. Sample mail cannot send, and its changes clear when you exit preview.
+
+7. For real mail go to https://account.apple.com/ and choose Sign-In and Security → App-Specific Passwords. Generate one named Lumen iPhone. In Lumen enter your primary iCloud Mail address and that app-specific password. Your Apple Account must have two-factor authentication. Keep your regular Apple password out of Lumen.
+
+Keeping it installed
+
+With a free Personal Team, provisioning expires after seven days. Connect the phone, open this same project and press ⌘R again with the same team and bundle ID. Avoid deleting the app between builds to preserve local drafts.
+
+What syncs
+
+• Lumen uses Apple’s IMAP and SMTP servers directly. Archive, Trash and read status change your iCloud mailbox. Reading alone leaves mail unread.
+• Pull down to refresh. The open mailbox also refreshes while the app is active. Search covers loaded messages. There are no background push notifications.
+• Your app-specific password stays in your iPhone Keychain. Drafts, pins, swipe settings, snoozes and sender groups stay on this iPhone. They are separate from the Mac app.
+• The reader displays text and links without fetching remote images. Compose sends plain text and accepts files up to 14 MB total. Open unusually large incoming messages at iCloud.com.
+
+About this build
+
+This is an Xcode source project, ready for you to sign. The shared SwiftUI code compiled against the Mac SDK. The shared mail tests and secure connection checks ran on the Mac. Signing, iPhone compilation, on-device testing and live account operations remain unverified. If you want to run the optional build checks on the Xcode Mac, open Terminal in the extracted folder and run ./Checks/verify.sh.
+
+Apple guides
+
+Run on a device
+https://developer.apple.com/documentation/xcode/running-your-app-on-simulated-or-physical-devices
+
+Developer Mode
+https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device
+
+Personal Team limits
+https://developer.apple.com/help/account/basics/about-your-developer-account
+
+App-specific passwords
+https://support.apple.com/en-us/102654
