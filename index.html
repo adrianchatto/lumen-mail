@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#fcf8ef">
+  <meta name="description" content="ADHD-friendly email management for iCloud Mail. Take one message at a time, choose three priorities and remember follow-ups with Zen Mode on iPhone, Mac, Windows and Linux.">
+  <title>Buddha Mail · ADHD-friendly email management for iCloud Mail</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="packages.js" defer></script>
+  <script src="main.js" defer></script>
+</head>
+<body id="top">
+<a class="skip" href="#downloads">Skip to downloads</a>
+<header class="wrap">
+  <nav aria-label="Main">
+    <a class="brand" href="#top"><img src="icon.png" width="46" height="46" alt="">Buddha Mail</a>
+    <div class="navlinks" id="links">
+      <a href="#zen">Zen Mode</a><a href="#features">Features</a><a href="#preview" data-zero>Inbox Zero</a><a href="#help">FAQ</a>
+    </div>
+    <a href="#downloads" class="button dark"><span data-icon="download"></span>Download</a>
+    <button class="menu" aria-expanded="false" aria-controls="links" aria-label="Menu"><span data-icon="menu"></span></button>
+  </nav>
+</header>
+<main>
+  <div class="stage">
+    <section class="wrap hero" aria-labelledby="headline">
+      <div class="copy">
+        <span class="zenKicker">ADHD-friendly email management · Preview</span>
+        <h1 id="headline">Inbox zero. <br><em>Inner peace.</em></h1>
+        <p>Open your iCloud inbox with one small decision in front of you. Zen Mode helps you choose what matters today and remember who owes you a reply.</p>
+        <div class="actions">
+          <a class="button saffron" href="#downloads"><span data-icon="download"></span>Get Buddha Mail</a>
+          <a class="demo" href="#preview" id="try">Try the inbox <span data-icon="arrow"></span></a>
+        </div>
+        <div class="systems">For <a href="#downloads" data-platform="iPhone">iPhone</a>, <a href="#downloads" data-platform="Mac">Mac</a>, <a href="#downloads" data-platform="Windows">Windows</a> and <a href="#downloads" data-platform="Linux">Linux</a></div>
+      </div>
+      <figure class="art">
+        <img id="scene" class="watercolour" src="stillness.png" width="1536" height="1024" fetchpriority="high" alt="A smiling Buddha meditates by a lotus pond as an envelope floats away.">
+        <figcaption id="scenes" aria-label="Choose an Inbox Zero illustration" role="group">
+          <button data-scene="0" aria-pressed="true"><span data-icon="lotus"></span>Stillness</button>
+          <button data-scene="1" aria-pressed="false"><span data-icon="tea"></span>Tea break</button>
+        </figcaption>
+      </figure>
+    </section>
+    <section id="preview" aria-label="Interactive sample inbox">
+      <div class="window">
+        <div class="bar">
+          <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
+          <div class="window-name">Buddha Mail</div>
+          <span class="sample">Sample inbox</span>
+          <button id="clear-inbox"><span data-icon="lotus"></span>Clear inbox</button>
+          <button id="reset-inbox" hidden><span data-icon="reset"></span>Reset demo</button>
+        </div>
+        <div class="workspace">
+          <aside class="sidebar" aria-label="Demo mailboxes">
+            <div class="cloud"><span data-icon="cloud"></span> iCloud</div>
+            <div id="folders"></div>
+          </aside>
+          <div class="inbox" id="inbox">
+            <div class="list">
+              <div class="list-title"><h2 id="box-title">Inbox</h2><span id="box-total"></span>
+                <button class="tool" id="search-toggle" title="Search this folder" aria-label="Search this folder" aria-expanded="false"><span data-icon="search"></span></button>
+              </div>
+              <input id="search" hidden type="search" aria-label="Search sample messages" placeholder="Search messages">
+              <div id="messages" role="group" aria-label="Sample messages"></div>
+            </div>
+            <article id="reader" aria-live="polite"></article>
+          </div>
+          <section id="sample-files" aria-labelledby="files-title" hidden>
+            <h2 id="files-title">Pinned files</h2>
+            <div id="file-grid" aria-live="polite"></div>
+          </section>
+          <div id="zero" hidden>
+            <img class="watercolour" id="zero-image" src="stillness.png" width="1536" height="1024" alt="">
+            <h2 tabindex="-1">Inbox zero. <em>Inner peace.</em></h2>
+            <div role="group" aria-label="Change the Inbox Zero scene" class="zero-switch">
+              <button data-scene="0" aria-pressed="true"><span data-icon="lotus"></span>Stillness</button>
+              <button data-scene="1" aria-pressed="false"><span data-icon="tea"></span>Tea break</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <dialog id="attachment" aria-labelledby="attachment-name">
+        <div class="file-bar">
+          <strong id="attachment-name"></strong>
+          <button class="tool" id="close-attachment" aria-label="Close preview" autofocus><span data-icon="close"></span></button>
+        </div>
+        <img src="tea.png" alt="">
+        <div class="file-bar">
+          <span id="attachment-source"></span>
+          <button class="pin-file" id="pin-attachment"></button>
+        </div>
+      </dialog>
+      <p class="hint" id="hint" role="status">Try archiving a message, or choose <strong>Clear inbox</strong> to see Inbox Zero.</p>
+    </section>
+  </div>
+  <section id="zen" class="wrap zenStory" aria-labelledby="zenHeading">
+    <div>
+      <span class="zenKicker">Zen Mode</span>
+      <h2 id="zenHeading">One email. <em>One decision.</em></h2>
+      <p>Read a message, get interrupted, then forget you meant to reply? We designed Zen Mode for people with ADHD and anyone who knows that feeling.</p>
+      <p>Choose three priorities in My day. Take five minutes to work through a few messages. Save the next small step, or send a message from your iPhone to your desktop with <strong>Back at my desk</strong>.</p>
+      <p>Switch between Classic and Zen Mode in Settings. Keep the tools that help and turn off the rest. Your saved work stays put.</p>
+      <a href="#downloads" class="demo">Get Buddha Mail <span data-icon="arrow"></span></a>
+    </div>
+    <div class="zenSample">
+      <div class="zenSampleHead"><span data-icon="lotus"></span> Try Zen Mode <small>Sample mail</small></div>
+      <div aria-live="polite" id="zenExample"></div>
+      <div class="zenActions">
+        <button type="button" data-zen="done">Done</button>
+        <button type="button" data-zen="later">Later</button>
+        <button type="button" data-zen="todo">To do</button>
+        <button type="button" data-zen="reset" hidden>Try again</button>
+      </div>
+    </div>
+  </section>
+  <section class="wrap features" id="features" aria-labelledby="less">
+    <h2 id="less">Less noise. <em>More room.</em></h2>
+    <div class="columns">
+      <div><span data-icon="review"></span><h3>Decide who gets in</h3><p>Review unfamiliar senders together. Accept a domain once, or keep its mail out of your inbox and revisit it later.</p></div>
+      <div><span data-icon="clock"></span><h3>Keep files close</h3><p>Preview the new tools for reading attachments and keeping important files close.</p></div>
+      <div><span data-icon="lotus"></span><h3>Enjoy the quiet</h3><p>Archive a batch in one go. When your inbox is clear, a new illustration gives you a moment to pause.</p></div>
+    </div>
+  </section>
+  <section id="downloads" aria-labelledby="get">
+    <div class="wrap">
+      <h2 id="get">Get Buddha Mail</h2>
+      <p>Zen Mode is in preview. The current stable downloads below use Classic mode.</p>
+      <div id="platforms" role="group" aria-label="Device">
+        <button aria-pressed="true">Mac</button><button aria-pressed="false">Windows</button><button aria-pressed="false">Linux</button><button aria-pressed="false">iPhone</button>
+      </div>
+      <div class="guide">
+        <div class="package">
+          <img src="icon.png" width="72" height="72" alt="">
+          <h3 id="product"></h3><p id="version"></p>
+          <a class="button saffron" id="download" download></a>
+          <a href="downloads/SHA256SUMS.txt" id="sums" download>Download SHA-256 checksums</a>
+        </div>
+        <div id="how" aria-live="polite"></div>
+      </div>
+    </div>
+  </section>
+  <section class="wrap faq" id="help" aria-labelledby="questions">
+    <h2 id="questions">Good to know</h2>
+    <details><summary>How does Zen Mode help with ADHD-friendly email management?</summary><p>Start with one message and a five-minute session. Quiet delivery groups new arrivals while you work. My day brings back unfinished drafts, saved next steps and follow-ups. Adjust the timing or switch individual features off in Settings.</p></details>
+    <details><summary>What happens when I switch back to Classic?</summary><p>Your saved steps, drafts and follow-ups stay on the device where you made them. Zen switches sync through a Buddha Mail Settings folder in iCloud Mail. Back at my desk uses a marker on the original inbox message. It never forwards your email.</p></details>
+    <details><summary>How do I connect my iCloud account?</summary><p>Turn on two-factor authentication for your <a href="https://account.apple.com/">Apple Account</a>. Go to Sign-In and Security, then App-Specific Passwords. Make one for each device. Enter your primary iCloud Mail address and that password in Buddha Mail. Keep your regular Apple password private.</p></details>
+    <details><summary>Where are my iCloud Drive files on iPhone?</summary><p>Choose Files in your inbox, then Browse iCloud Drive &amp; Files. In Apple’s picker, tap Browse and choose iCloud Drive under Locations. Pin a copy to open it again or attach it to a new message. A pin stays on this device. If the original changes, pin the updated file again.</p></details>
+    <details><summary>Will I get a reminder if I forget an attachment?</summary><p>Yes. If your subject or message mentions an attachment and you haven’t added a file, you can go back and attach it or send anyway. Other messages send as soon as you choose Send.</p></details>
+    <details><summary>What happens when I reach Inbox Zero?</summary><p>Once Buddha Mail confirms that your inbox is clear, one of two illustrations appears. The next time you clear it, the scene changes. Filtering or hiding a list of messages won’t trigger it.</p></details>
+    <details><summary>Can I switch from Lumen Mail?</summary><p>Yes. Quit the previous app before you start Buddha Mail. On the same device, the new version keeps the previous profile and credential identifiers. Keep your existing app data and Keychain entries. For iPhone, sign with the same team and bundle identifier when updating.</p></details>
+    <details><summary>What syncs across my devices?</summary><p>Messages, snoozes and mailbox changes go through iCloud Mail. Zen Mode switches and desktop hand-offs sync too. Drafts, pins, VIP lists and follow-up reminders stay on the device where you set them. Your saved credentials are protected by Apple Keychain, Windows DPAPI or the Linux desktop keyring.</p></details>
+    <details><summary>Can I use Apple Notes and Reminders?</summary><p>On Mac, use Notes and Tasks to work with Apple Notes and Reminders. Windows and Linux open them on iCloud.com. On iPhone, a message’s More menu lets you create a reminder or share the message to Notes.</p></details>
+    <details><summary>How do I check a download?</summary><p>Save the checksums beside your download. In that folder, run <code>shasum -a 256 FILENAME</code> on Mac, <code>sha256sum FILENAME</code> on Linux or <code>Get-FileHash FILENAME -Algorithm SHA256</code> in PowerShell. Substitute the downloaded filename and compare the entire result with its entry in SHA256SUMS.txt. Stop if they differ.</p></details>
+    <details><summary>Can I install from Terminal?</summary><p>On Mac or Linux, save the <a download href="downloads/install.sh">terminal installer</a>, the desktop package and the checksums in Downloads. Verify both files first. Quit the app and install the Linux dependencies if applicable. Run the command for your system as your usual user.</p>
+      <b>Mac</b><pre>cd "$HOME/Downloads" &amp;&amp; bash install.sh Buddha-Mail-1.3.0.dmg</pre><p>This installs in your home Applications folder. If you use the system-wide Applications folder, follow the Finder instructions above.</p>
+      <b>Linux</b><pre>cd "$HOME/Downloads" &amp;&amp; bash install.sh Buddha-Mail-1.3.0-linux.tar.gz</pre>
+    </details>
+    <details><summary>Can I build from source?</summary><p>The iPhone download contains the Xcode project. Get the <a href="https://github.com/adrianchatto/lumen-mail">desktop source on GitHub</a>. From its root, use Python 3.11 or later. Windows also needs a recent .NET SDK and an internet connection.</p>
+      <b>Linux only</b><pre>python3 desktop/build.py --linux-only</pre>
+      <b>Windows and Linux</b><pre>python3 desktop/test_backend.py &amp;&amp; python3 desktop/build.py</pre>
+      <b>Mac with Apple Command Line Tools</b><pre>cd macOS &amp;&amp; ./build.sh --test &amp;&amp; ./distribution/package.sh</pre>
+    </details>
+  </section>
+</main>
+<footer class="wrap"><a href="#top" class="brand"><img src="icon.png" width="38" height="38" alt="">Buddha Mail</a><span>Independent iCloud Mail client</span><a href="#downloads">Downloads <span data-icon="arrow"></span></a></footer>
+</body>
+</html>
