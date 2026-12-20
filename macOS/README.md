@@ -2,7 +2,7 @@
 
 *Inbox zero. Inner peace.*
 
-Buddha Mail 1.5.0 combines an iCloud inbox with Apple Reminders and Apple Notes. Each Mac uses its own login Keychain and encrypted mail cache.
+Buddha Mail 1.5.1 combines an iCloud inbox with Apple Reminders and Apple Notes. Each Mac uses its own login Keychain and encrypted mail cache.
 
 ## Update an existing installation
 
@@ -12,9 +12,9 @@ The app reuses the existing profile and Keychain entries. This is an ad hoc buil
 
 ## Install on another Mac
 
-The Buddha Mail 1.5.0 disk image supports Apple silicon and Intel Macs running macOS 13 or later. It includes the mail runtime. The receiving Mac needs no Python installation or developer tools.
+The Buddha Mail 1.5.1 disk image supports Apple silicon and Intel Macs running macOS 13 or later. It includes the mail runtime. The receiving Mac needs no Python installation or developer tools.
 
-1. Transfer **Buddha-Mail-1.5.0.dmg** with AirDrop, iCloud Drive or a USB drive.
+1. Transfer **Buddha-Mail-1.5.1.dmg** with AirDrop, iCloud Drive or a USB drive.
 2. Open the disk image and drag **Buddha Mail** onto **Applications**. If your Mac requires administrator approval to install there, you can instead use the Applications folder inside your home folder.
 3. Eject the disk image. Launch Buddha Mail from the folder you copied it to. This personal build is locally signed and has no Apple notarisation. If macOS blocks first launch, see [Apple’s instructions](https://support.apple.com/en-us/102445) and check the app’s source before approving it.
 4. Sign in on this Mac with a new app-specific password. Give each password a name that identifies the Mac, so that you can revoke it separately.
@@ -121,7 +121,7 @@ New messages open across the workspace beside the sidebar. Replies and forwards 
 
 The portable disk image includes Swift, AppKit and WebKit client code with a separate mail worker, a bundled subset of CPython 3.14.11 and OpenSSL 3.5.10. The worker uses TLS for IMAP and STARTTLS for SMTP. The app supplies credentials through a private pipe. See the third-party licences inside Contents/Resources/Notices in the app bundle.
 
-To build a new disk image from source, use a build Mac with Apple Command Line Tools and Python 3.11 or later. From the `macOS` source directory, run `./distribution/package.sh`. If `python3` refers to an older system interpreter, set `PYTHON` to your newer Python executable first. The build script downloads the official CPython package for extraction, verifies its signature and digest, and installs disk imaging tools into a temporary environment. It produces **build/Buddha-Mail-1.5.0.dmg**. Distribute the same image to all your Macs. Rebuilding can change the app signature and trigger another Keychain request.
+To build a new disk image from source, use a build Mac with Apple Command Line Tools and Python 3.11 or later. From the `macOS` source directory, run `./distribution/package.sh`. If `python3` refers to an older system interpreter, set `PYTHON` to your newer Python executable first. The build script downloads the official CPython package for extraction, verifies its signature and digest, and installs disk imaging tools into a temporary environment. It produces **build/Buddha-Mail-1.5.1.dmg**. Distribute the same image to all your Macs. Rebuilding can change the app signature and trigger another Keychain request.
 
 The following commands run local tests on an Apple silicon build machine. The domain tests use Node.js 20 or later.
 

@@ -66,8 +66,19 @@ try {
     assert.equal(await page.evaluate(()=>state.zenWork.tasks.length),2);
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('aside').isVisible(),true);
+    await click('compose');
+    await page.locator('#subject').fill('Save a draft for tomorrow');
+    await page.locator('#body').fill('Half a reply');
+    await page.locator('#zenTrack').uncheck();
+    await page.evaluate(()=>finish());
+    await click('zenHome');
+    await click('zenDraft');
+    assert.equal(await page.locator('#composer').isVisible(),true,'My day must reopen the draft');
+    assert.equal(await page.locator('#body').inputValue(),'Half a reply');
+    assert.equal(await page.locator('#zenTrack').isChecked(),false);
+    assert.equal(await page.evaluate(()=>state.drafts.length),1);
     assert.deepEqual(errors,[]);
-    console.log('PASS Classic, Zen, focus, next steps, follow-ups, batching, VIPs, persistence and Undo');
+    console.log('PASS Classic, Zen, focus, next steps, follow-ups, batching, VIPs, persistence, Undo and resuming a draft');
   } catch (error) {
     console.error(errors,(await page.locator('body').innerText()).slice(0,1100));
     throw error;

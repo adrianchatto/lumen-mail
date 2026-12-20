@@ -14,7 +14,7 @@ mkdir -p "$runtime/dist/downloads"
 chmod 700 "$runtime"
 cp server.mjs "$runtime/"
 cp dist/{index.html,main.js,packages.js,style.css,icon.png,stillness.png,tea.png,mist.png} "$runtime/dist/"
-for file in dist/downloads/{Buddha-Mail-1.5.0.dmg,Buddha-Mail-1.5.0-linux.tar.gz,Buddha-Mail-1.5.0-windows-x64.exe,Buddha-Mail-iPhone-1.3.zip,SHA256SUMS.txt,install.sh}; do
+for file in dist/downloads/{Buddha-Mail-1.5.1.dmg,Buddha-Mail-1.5.1-linux.tar.gz,Buddha-Mail-1.5.1-windows-x64.exe,Buddha-Mail-iPhone-1.3.zip,SHA256SUMS.txt,install.sh}; do
   if [[ -f "$file" ]]; then cp "$file" "$runtime/dist/downloads/"; fi
 done
 launchctl remove com.local.buddhamail.preview 2>/dev/null || true

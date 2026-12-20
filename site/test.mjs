@@ -5,9 +5,9 @@ import { chromium } from 'playwright-core';
 
 const url = process.env.BUDDHA_URL || new URL('./dist/index.html', import.meta.url).href;
 const packages = {
-  Mac: 'Buddha-Mail-1.5.0.dmg',
-  Windows: 'Buddha-Mail-1.5.0-windows-x64.exe',
-  Linux: 'Buddha-Mail-1.5.0-linux.tar.gz',
+  Mac: 'Buddha-Mail-1.5.1.dmg',
+  Windows: 'Buddha-Mail-1.5.1-windows-x64.exe',
+  Linux: 'Buddha-Mail-1.5.1-linux.tar.gz',
   iPhone: 'Buddha-Mail-iPhone-1.3.zip',
 };
 const browser = await chromium.launch({ channel: 'chrome', headless: true });

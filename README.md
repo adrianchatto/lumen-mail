@@ -6,7 +6,7 @@ Buddha Mail is an independent iCloud Mail client for Mac, Windows, Linux and iPh
 
 [Try Zen Mode in the interactive demo](https://adrianchatto.github.io/lumen-mail/#zen)
 
-[Download Buddha Mail](https://github.com/adrianchatto/lumen-mail/releases/tag/v1.5.0) · [Installation and upgrades](INSTALL.md) · [What changed](releases/v1.5.0.md)
+[Download Buddha Mail](https://github.com/adrianchatto/lumen-mail/releases/tag/v1.5.1) · [Installation and upgrades](INSTALL.md) · [What changed](releases/v1.5.1.md)
 
 ![Buddha Mail for Mac with the Stillness illustration at Inbox Zero](Previews/Mac-Stillness.png)
 
@@ -14,12 +14,12 @@ Buddha Mail is an independent iCloud Mail client for Mac, Windows, Linux and iPh
 
 | Platform | Download | Setup |
 | --- | --- | --- |
-| Mac 1.5.0 | [Universal DMG](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.0/Buddha-Mail-1.5.0.dmg) | [macOS 13 or later](macOS/README.md) |
-| Windows 1.5.0 | [x64 installer](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.0/Buddha-Mail-1.5.0-windows-x64.exe) | [Windows 10 or 11](INSTALL.md#windows) |
-| Linux 1.5.0 | [Desktop package](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.0/Buddha-Mail-1.5.0-linux.tar.gz) | [Ubuntu or Debian](INSTALL.md#linux) |
-| iPhone 1.3 | [Xcode project](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.0/Buddha-Mail-iPhone-1.3.zip) | [Build and sign on a Mac](iOS/Start%20Here.txt) |
+| Mac 1.5.1 | [Universal DMG](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.1/Buddha-Mail-1.5.1.dmg) | [macOS 13 or later](macOS/README.md) |
+| Windows 1.5.1 | [x64 installer](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.1/Buddha-Mail-1.5.1-windows-x64.exe) | [Windows 10 or 11](INSTALL.md#windows) |
+| Linux 1.5.1 | [Desktop package](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.1/Buddha-Mail-1.5.1-linux.tar.gz) | [Ubuntu or Debian](INSTALL.md#linux) |
+| iPhone 1.3 | [Xcode project](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.1/Buddha-Mail-iPhone-1.3.zip) | [Build and sign on a Mac](iOS/Start%20Here.txt) |
 
-The Mac app is ad hoc signed and has no Apple notarisation. The Windows installer is unsigned. Check the [SHA-256 manifest](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.0/SHA256SUMS.txt) before opening a download. The iPhone download requires Xcode and your own signing team.
+The Mac app is ad hoc signed and has no Apple notarisation. The Windows installer is unsigned. Check the [SHA-256 manifest](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.1/SHA256SUMS.txt) before opening a download. The iPhone download requires Xcode and your own signing team.
 
 ## Zen Mode
 

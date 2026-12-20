@@ -13,7 +13,7 @@ using System.Reflection;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle("Buddha Mail")]
-[assembly: AssemblyVersion("1.5.0.0")]
+[assembly: AssemblyVersion("1.5.1.0")]
 [assembly: AssemblyProduct("Buddha Mail")]
 [assembly: AssemblyDescription("Inbox zero. Inner peace.")]
 

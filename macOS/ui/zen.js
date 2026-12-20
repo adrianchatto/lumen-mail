@@ -94,7 +94,7 @@ const zen = (() => {
   }
   if(session&&d.mid&&current()?.mid===d.mid)queueMicrotask(advance);
  }
- function compose(){
+ function renderFollowUpOption(){
   $('zenCompose').innerHTML=on('wait')?'<label><input id="zenTrack" type="checkbox" checked> Remind me in '+config().days+' days if no one replies</label>':'';
  }
  function snoozed(m,wake){
@@ -275,7 +275,7 @@ const zen = (() => {
    else if(on('drafts')&&state.drafts.length)toast('Pick up an unfinished draft.','zenHome','My day');
   }
  },1000);
- return {on,settingsPanel,apply,upload,receive,ingest,held,navHTML,paint,controls,run,stop,sent,compose,snoozed,moved,bar,active:()=>!!session,serialize,config,work,today};
+ return {on,settingsPanel,apply,upload,receive,ingest,held,navHTML,paint,controls,run,stop,sent,compose:renderFollowUpOption,snoozed,moved,bar,active:()=>!!session,serialize,config,work,today};
 })();
 paths.lotus='M12 20C4 20 2 14 2 9c4 0 7 2 10 6 3-4 6-6 10-6 0 5-2 11-10 11ZM8 11c0-4 2-7 4-9 2 2 4 5 4 9M12 15v5';
 $('zenToggle').innerHTML=icon('lotus',20);
