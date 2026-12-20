@@ -207,7 +207,7 @@ struct Preferences:Codable {
     var aliases=[String]()
     var defaultFrom:String?
     var appearance:Appearance = .system
-    // Sender review is local profile state. Domains are normalized exact hosts;
+    // Sender history stays local. Explicit choices sync by exact sender domain.
     // decisions are "allowed", "declined", or "pending".
     var domainReview=DomainReview()
 
@@ -274,6 +274,7 @@ struct DomainReview:Codable, Equatable {
     var seededInbox=false
     var cursorValidity=""
     var cursorUID=0
+    var sharedDecisions: [String: SenderDecision]?
 
     func status(sender:String, ownAddresses:[String]=[]) -> String {
         guard let host=ReviewAddress.domain(of:sender) else { return "allowed" }
@@ -285,6 +286,12 @@ struct DomainReview:Codable, Equatable {
 
     mutating func decide(_ domain:String, _ decision:String) {
         guard let host=ReviewAddress.normalizeDomain(domain), ["allowed","declined","pending"].contains(decision) else { return }
+        var events = sharedDecisions ?? [:]
+        let prior = events[host]?.ms ?? 0
+        let timestamp = max(SenderDecision.now, prior < Int64.max ? prior + 1 : 0)
+        events[host] = SenderDecision(domain: host, decision: decision, ms: timestamp,
+                                      id: UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())
+        sharedDecisions = events
         decisions[host] = decision
     }
 

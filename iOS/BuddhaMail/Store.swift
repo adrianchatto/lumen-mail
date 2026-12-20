@@ -88,6 +88,10 @@ enum InboxZeroScene: String {
     @Published private(set) var searching = false
     @Published private(set) var searchNotice: String?
     @Published private(set) var zeroScene: InboxZeroScene?
+    @Published private(set) var reviewSyncFailed = false
+    @Published private(set) var syncingReview = false
+    private var syncReviewAgain = false
+    private var decisionCache: SenderDecisionSnapshot?
     private var inboxComplete = false
     @Published private(set) var undoTitle: String?
     private var pendingMove: Task<Void, Never>?
@@ -227,6 +231,7 @@ enum InboxZeroScene: String {
                 let preferences = try PhoneStorage.preferences(value.user)
                 try PhoneStorage.setLogin(value)
                 session = UUID()
+                resetReviewSync()
                 login = value
                 user = value.user
                 fileShelf = FileShelf(account: value.user)
@@ -235,6 +240,7 @@ enum InboxZeroScene: String {
                 loadCache()
                 accept(page, box: .inbox, older: false, name: nil)
                 if (try? await imap.discoverFolders()) != nil { customFolders = imap.folders }
+                await syncSenderDecisions(using: imap)
             }
             return true
         } catch {
@@ -269,7 +275,15 @@ enum InboxZeroScene: String {
             customFolders = []; composer=nil; notice=nil
         }catch{notice=error.localizedDescription}
     }
+    private func resetReviewSync() {
+        decisionCache = nil
+        reviewingDomain = nil
+        syncingReview = false
+        syncReviewAgain = false
+        reviewSyncFailed = false
+    }
     private func resetNavigation() {
+        resetReviewSync()
         pendingMove?.cancel()
         pendingMove = nil
         undoReview = nil
@@ -354,6 +368,7 @@ enum InboxZeroScene: String {
                 if mainInbox {
                     if !older, (try? await imap.discoverFolders()) != nil { customFolders = imap.folders }
                 } else { customFolders = imap.folders }
+                if !older { await syncSenderDecisions(using: imap) }
             }
         } catch {
             guard token == session, !Task.isCancelled, !(error is CancellationError) else { return }
@@ -578,6 +593,17 @@ enum InboxZeroScene: String {
         guard message.folder == .inbox, message.serverFolder == nil else { return .allowed }
         return DomainDecision(rawValue: prefs.domainReview.status(sender: message.address, ownAddresses: senderAddresses)) ?? .allowed
     }
+    func reviewDomain(of message: Message) -> String? {
+        guard message.isInbox, !senderAddresses.contains(where: {
+            $0.caseInsensitiveCompare(message.address.trimmed) == .orderedSame
+        }) else { return nil }
+        return ReviewAddress.domain(of: message.address)
+    }
+    var pendingReviewCount: Int { mail.filter { reviewStatus($0) == .pending }.count }
+    var hiddenReadCount: Int {
+        guard unread, folder == .inbox, customFolder == nil, query.isEmpty else { return 0 }
+        return current.filter { $0.read && !snoozed($0) && reviewStatus($0) == .allowed }.count
+    }
     func reviewDomains(_ decision: DomainDecision) -> [String] {
         var domains = Set(prefs.domainReview.decisions.filter { $0.value == decision.rawValue }.keys)
         if decision == .pending {
@@ -588,22 +614,99 @@ enum InboxZeroScene: String {
     }
     func reviewMessages(_ domain: String) -> [Message] {
         mail.filter {
-            $0.folder == .inbox && $0.serverFolder == nil && ReviewAddress.domain(of: $0.address) == domain
+            reviewDomain(of: $0) == domain
         }.sorted { $0.date > $1.date }
     }
+    private var reviewingDomain: String?
     var canUndoReview: Bool { undoReview != nil }
     func decide(_ domain: String, _ decision: DomainDecision) {
         guard pendingMove == nil else { notice = "Finish or undo the current move first."; return }
-        let previous = prefs.domainReview.decisions[domain]
-        prefs.domainReview.decide(domain, decision.rawValue)
+        guard let host = ReviewAddress.normalizeDomain(domain) else { return }
+        let previous = prefs.domainReview.decisions[host] ?? (prefs.domainReview.known.contains(host) ? "allowed" : "pending")
+        applyChoice(host, decision.rawValue)
+        reviewingDomain = host
         undoReview = { [weak self] in
-            self?.prefs.domainReview.decisions[domain] = previous
-            self?.updateZeroScene()
-            self?.save()
+            self?.applyChoice(host, previous)
+            self?.reviewingDomain = nil
         }
         undoTitle = "Sender review updated"
+    }
+
+    private func applyChoice(_ domain: String, _ value: String) {
+        prefs.domainReview.decide(domain, value)
         updateZeroScene()
         save()
+        guard login != nil, !demo else { return }
+        if syncingReview { syncReviewAgain = true }
+        else { Task { await syncSenderDecisions() } }
+    }
+
+    /// Merging never changes the active mailbox, search, unread filter or message flags.
+    @discardableResult
+    func mergeSenderDecisions(_ records: [SenderDecision]) -> [SenderDecision] {
+        let previous = prefs.domainReview
+        let uploads = prefs.domainReview.merge(records)
+        if previous != prefs.domainReview {
+            if let host = reviewingDomain, undoReview != nil,
+               previous.sharedDecisions?[host] != prefs.domainReview.sharedDecisions?[host] {
+                // A later choice on another device supersedes the local Undo affordance.
+                reviewingDomain = nil
+                undoTitle = nil
+                undoReview = nil
+            }
+            updateZeroScene()
+            save()
+        }
+        return uploads
+    }
+
+    /// Refreshes reuse the authenticated mailbox session. A local action or a foreground
+    /// poll while reading can also run independently. A failed pass leaves revisions on disk.
+    func syncSenderDecisions(using existing: IMAP? = nil) async {
+        guard let login, !demo, !syncingReview else { return }
+        let token = session
+        syncingReview = true
+        defer {
+            if token == session {
+                syncingReview = false
+                if syncReviewAgain {
+                    syncReviewAgain = false
+                    Task { await syncSenderDecisions() }
+                }
+            }
+        }
+        do {
+            if let existing { try await exchangeDecisions(existing, account: login.user, token: token) }
+            else {
+                try await MailClient(login: login).imap(discover: false) { imap in
+                    try await exchangeDecisions(imap, account: login.user, token: token)
+                }
+            }
+            if token == session { reviewSyncFailed = false }
+        } catch {
+            if token == session, !Task.isCancelled { reviewSyncFailed = true }
+        }
+    }
+
+    private func exchangeDecisions(_ imap: IMAP, account: String, token: UUID) async throws {
+        guard token == session, !Task.isCancelled else { return }
+        let review = prefs.domainReview
+        let hasChoices = !(review.sharedDecisions ?? [:]).isEmpty ||
+            review.decisions.values.contains { $0 == "allowed" || $0 == "declined" }
+        let snapshot = try await imap.readDecisionSnapshot(account: account, cached: decisionCache, canCreate: hasChoices)
+        guard token == session, !Task.isCancelled else { return }
+        decisionCache = snapshot
+        let uploads = mergeSenderDecisions(Array(snapshot.records.values))
+        for choice in uploads {
+            guard token == session, !Task.isCancelled else { return }
+            guard prefs.domainReview.sharedDecisions?[choice.domain] == choice else { continue }
+            try await imap.appendDecision(choice, account: account)
+        }
+    }
+
+    func refreshWhileActive() async {
+        if path.isEmpty && composer == nil && folder != .drafts { await refresh() }
+        else if !busy { await syncSenderDecisions() }
     }
     func addAlias(_ value: String) -> Bool {
         guard let address = ReviewAddress.validAddress(value) else {

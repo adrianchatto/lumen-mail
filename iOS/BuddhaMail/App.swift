@@ -47,10 +47,10 @@ struct RootView:View {
         }
         .task(id:phase){
             guard phase == .active else{return}
-            await store.refresh()
+            await store.refreshWhileActive()
             while !Task.isCancelled {
-                do{try await Task.sleep(nanoseconds:120_000_000_000)}catch{return}
-                await store.refresh()
+                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                await store.refreshWhileActive()
                 if store.demo {store.objectWillChange.send()}
             }
         }
@@ -347,6 +347,9 @@ struct InboxView:View {
     var messages:some View {
         let visible=store.visible
         return List {
+            if store.folder == .inbox && store.customFolder == nil && store.query.isEmpty && !selecting {
+                reviewSummary
+            }
             if grouped {
                 ForEach(Grouping.allCases){g in
                     let rows=visible.filter{store.group($0)==g}
@@ -371,7 +374,10 @@ struct InboxView:View {
             if visible.isEmpty && store.showInboxZero, let scene = store.zeroScene {
                 InboxZeroView(scene: scene).listRowSeparator(.hidden)
             } else if visible.isEmpty && !store.busy && !store.searching {
-                if store.offline && store.query.isEmpty {
+                if store.hiddenReadCount > 0 {
+                    ContentUnavailableView("No unread messages", systemImage: "envelope.open",
+                                           description: Text("Choose Show all to see mail you’ve already read.")).listRowSeparator(.hidden)
+                } else if store.offline && store.query.isEmpty {
                     ContentUnavailableView("No downloaded messages", systemImage: "icloud.slash",
                                            description: Text("Reconnect to check this mailbox.")).listRowSeparator(.hidden)
                 } else if store.more && store.query.isEmpty && !store.unread {
@@ -387,6 +393,45 @@ struct InboxView:View {
                 Button("Load older messages"){Task{await store.refresh(older:true)}}.disabled(store.busy)
             }
         }.listStyle(.plain).refreshable{await store.refresh()}
+    }
+    @ViewBuilder private var reviewSummary: some View {
+        let held = store.pendingReviewCount
+        if held > 0 {
+            Button { showReview = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "person.crop.circle.badge.questionmark").font(.title2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Sender review").font(.subheadline.weight(.semibold))
+                        Text(held == 1 ? "1 message waiting" : "\(held) messages waiting")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
+                }
+                .padding(12)
+                .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+            }
+            .buttonStyle(.borderless)
+            .accessibilityHint("Open held messages to allow or decline their sender domains.")
+            .listRowSeparator(.hidden)
+        }
+        let hidden = store.hiddenReadCount
+        if hidden > 0 {
+            HStack {
+                Text(hidden == 1 ? "Unread only hides 1 read message." : "Unread only hides \(hidden) read messages.")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("Show all") { store.unread = false }.buttonStyle(.borderless)
+            }.font(.footnote).listRowSeparator(.hidden)
+        }
+        if store.reviewSyncFailed {
+            HStack {
+                Label("Sender choices haven’t synced yet.", systemImage: "icloud.slash").foregroundStyle(.secondary)
+                Spacer()
+                Button("Retry") { Task { await store.syncSenderDecisions() } }
+                    .buttonStyle(.borderless).disabled(store.syncingReview)
+            }.font(.footnote).listRowSeparator(.hidden)
+        }
     }
     private var selectionBar: some View {
         HStack {
@@ -470,7 +515,7 @@ struct SettingsView:View {
                     if !store.demo {
                         Button("Update iCloud sign-in") { updateSignIn = true }.disabled(store.busy)
                     }
-                    Text(store.demo ? "Preview mail is fictional. Leaving preview clears its drafts.":"Refresh with a pull in any mailbox. Buddha Mail also checks the open mailbox every two minutes while active.").font(.footnote).foregroundStyle(.secondary)
+                    Text(store.demo ? "Preview mail is fictional. Leaving preview clears its drafts.":"Refresh with a pull in any mailbox. Buddha Mail checks the open mailbox and sender decisions every minute while active.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section{
                     Picker("Swipe left",selection:$store.prefs.left){ForEach(Swipe.allCases){Text($0.rawValue).tag($0)}}

@@ -1,6 +1,7 @@
 """Synchronous, serial native-action adapter for the portable Buddha Mail desktop UI."""
 import base64
 import copy
+import imaplib
 import os
 import re
 from urllib.parse import urlparse
@@ -61,6 +62,26 @@ class Backend:
             # The shared UI pauses repeated sign-in attempts based on this code.
             return {"connectionFailure": error.code, "phase": error.phase, "message": str(error)}
 
+    def _review_matches(self, state):
+        # 1.4.0 reviews had no owner field and belong to this profile's primary login.
+        review = state.get("domainReview")
+        return (isinstance(review, dict) and state.get("user", "") == self._user()
+                and review.get("account", self._user()) == self._user())
+
+    def _sync_domains(self, payload):
+        # Authenticate only with the profile. Do not forward aliases, mail, local
+        # paths or credentials supplied by the WebView to the account's journal.
+        if not self._user() or payload.get("account") != self._user():
+            raise BackendError("Sender decisions belong to a different account. Reopen Buddha Mail.")
+        records = payload.get("records")
+        fields = {"host", "decision", "ms", "id"}
+        if not isinstance(records, list) or any(not isinstance(r, dict) or set(r) != fields for r in records):
+            raise BackendError("Unable to sync these sender decisions.")
+        try:
+            return self._mail({"action": "domainSync", "records": records})
+        except (imaplib.IMAP4.error, OSError) as error:
+            raise engine.imap_problem(error, "mailbox") from None
+
     def _pins(self):
         return PinnedFiles(self.vault, self._saved, self._persist)
 
@@ -98,14 +119,18 @@ class Backend:
         action = p["action"]
         allowed = {"boot", "save", "connect", "disconnect", "pending", "organizer",
                    "link", "attach", "send", "page", "batch", "read", "star",
-                   "open", "file", "move", "accountLink", "tryUsername", "pinnedFiles"}
+                   "open", "file", "move", "accountLink", "tryUsername", "pinnedFiles", "domainSync"}
         if action not in allowed:
             raise BackendError("Unknown request.")
         if action == "boot":
             result = copy.deepcopy(self._saved.get("state") or {})
+            if not self._user() or not self._review_matches(result):
+                result.pop("domainReview", None)
             result["connected"] = bool(self._password())
             result["usernameMode"] = self._saved.get("usernameMode", "full")
             return result
+        if action == "domainSync":
+            return self._sync_domains(p)
         if action == "accountLink":
             url = "https://account.apple.com/" if p.get("apple") is True else "https://www.icloud.com/mail/"
             return bool(self.native.open_url(url))
@@ -120,6 +145,8 @@ class Backend:
             state = p.get("state")
             if not isinstance(state, dict):
                 raise BackendError("Unable to save.")
+            if "domainReview" in state and not self._review_matches(state):
+                raise BackendError("Could not save sender decisions for a different account.")
             state = copy.deepcopy(state)
             state["user"] = self._user()
             state.pop("password", None)
@@ -147,6 +174,8 @@ class Backend:
             except engine.Problem as exc:
                 raise BackendError(str(exc)) from exc
             state = copy.deepcopy(self._saved.get("state") or {})
+            if not self._user() or not self._review_matches(state):
+                state.pop("domainReview", None)
             state["user"] = address
             state["connected"] = True
             self._persist(dict(self._saved, state=state, password=password, usernameMode="full"))

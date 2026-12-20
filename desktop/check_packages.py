@@ -21,6 +21,8 @@ def verify(out, read):
     assert b'Inbox zero. Inner peace.' in read('ui/app.js')
     assert b'files.js' in read('ui/index.html') and b'files.css' in read('ui/index.html')
     assert b'pinnedFiles' in read('ui/files.js')
+    assert any(b'domainSync' in read('ui/' + p.name) for p in (out / 'ui').glob('*.js'))
+    assert b'domainSync' in read('engine.py') and b'domainSync' in read('backend.py')
     assert b'window.lumenClient.ready()' in read('ui/app.js')
     assert b'Keychain' not in read('ui/app.js')
     for name in ('engine.py', 'mail_html.py'):
@@ -39,6 +41,7 @@ def linux(out):
     root = location / PREFIX
     verify(out, lambda name: (root / name).read_bytes())
     assert (root / 'linux.py').read_bytes() == (HERE / 'linux.py').read_bytes()
+    assert b'domainSync' in (root / 'linux.py').read_bytes()
     assert (root / 'icon.png').read_bytes() == (HERE / 'icon.png').read_bytes()
     assert (root / 'install.sh').read_bytes() == (HERE / 'linux-install.sh').read_bytes()
     test_home = location / 'isolated home'
@@ -66,6 +69,7 @@ def windows(out):
         assert bundle.testzip() is None
         assert len(bundle.namelist()) == len(set(bundle.namelist()))
         assert all('..' not in name.split('/') and not name.startswith('/') for name in bundle.namelist())
+        assert 'domainSync'.encode('utf-16le') in bundle.read('Buddha Mail.exe')
         for file in (setup, bundle.read('Buddha Mail.exe')):
             assert file.startswith(b'MZ')
             assert 'Buddha Mail'.encode('utf-16le') in file

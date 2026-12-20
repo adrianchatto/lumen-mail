@@ -313,4 +313,114 @@ class LoginStatusTests(unittest.TestCase):
         self.check_failure(engine.imaplib.IMAP4.abort('session ended after login'),'imap-session-lost','mailbox')
         self.check_failure(engine.imaplib.IMAP4.error('[AUTHENTICATIONFAILED] unexpected after login'),'imap-protocol-error','mailbox')
 
+class DecisionMailbox:
+    """Minimal IMAP server for two independently cached clients. Never logs in."""
+    folder = '"Buddha Mail Decisions"'
+    def __init__(self):
+        self.created = False
+        self.rows = []
+        self.missing = False
+        self.interrupt = False
+
+    def select(self, folder, readonly):
+        assert folder == self.folder and readonly
+        return ('OK',[str(len(self.rows)).encode()]) if self.created else ('NO',[b'not found'])
+
+    def list(self,*args):
+        if args:
+            assert args == ('""',self.folder)
+        entries = [b'() "/" "Buddha Mail Decisions"'] if self.created else []
+        return 'OK', (entries or [None]) if args else entries+[b'() "/" "Projects"']
+
+    def create(self,folder):
+        assert folder == self.folder and not self.created
+        self.created = True
+        return 'OK',[]
+
+    def uid(self,op,*args):
+        if op == 'SEARCH':
+            assert args == (None,'UNDELETED','DRAFT','SMALLER','2048')
+            return 'OK',[b' '.join(str(i+1).encode() for i in range(len(self.rows)))]
+        assert op == 'FETCH' and args[1] == '(UID FLAGS BODY.PEEK[]<0.2048>)'
+        block = []
+        for identity in args[0].split(','):
+            if self.missing:continue
+            flags,raw = self.rows[int(identity)-1]
+            block += [((identity+' (UID '+identity+' FLAGS '+flags+' BODY[]<0> {1}').encode(),raw),b')']
+        return 'OK',block
+
+    def append(self,folder,flags,date,wire):
+        assert folder == self.folder and flags == r'(\Draft \Seen)' and date is None
+        self.rows.append((flags,wire))
+        if self.interrupt:
+            self.interrupt = False
+            raise OSError('connection dropped after storing the message')
+        return 'OK',[]
+
+    def logout(self):pass
+
+class DecisionTests(unittest.TestCase):
+    def setUp(self):
+        self.folder = DecisionMailbox()
+        self.user = 'sample@icloud.com'
+        self.old = dict(host='example.org',decision='allowed',ms=1,id='0'*32)
+        self.new = dict(self.old,decision='declined',ms=1710000000159,id='7'*32)
+
+    def sync(self,records,user=None):
+        with patch.object(engine,'login',return_value=self.folder):
+            return engine.request(dict(user=user or self.user,password='fixture',action='domainSync',records=records))['records']
+
+    def test_legacy_mac_to_phone_and_offline_reconnect(self):
+        self.assertEqual(self.sync([]),[])
+        self.assertFalse(self.folder.created)
+        self.assertEqual(self.sync([self.old,self.old]),[self.old])
+        self.assertEqual(self.sync([],'SAMPLE@me.com'),[self.old])
+        self.assertEqual(len(self.folder.rows),1)
+        self.assertEqual(self.sync([self.new]),[self.new])
+        self.assertEqual(self.sync([self.old]),[self.new])
+        self.assertEqual(len(self.folder.rows),2)
+        again = dict(self.new,decision='pending',ms=self.new['ms']+1,id='a'*32)
+        self.assertEqual(self.sync([again]),[again])
+        self.assertEqual(self.sync([self.old]),[again])
+        self.assertEqual(self.sync([self.new]),[again])
+        self.assertEqual(len(self.folder.rows),3)
+        self.assertEqual(self.sync([],'other@icloud.com'),[])
+        self.assertEqual(engine.display_boxes(engine.boxes(self.folder)),['Projects','Inbox'])
+        with self.assertRaises(engine.Problem):
+            engine.select(self.folder,engine.boxes(self.folder),engine.DECISION_BOX)
+
+    def test_stable_transaction_ids_and_partial_fetch_fail_closed(self):
+        self.folder.interrupt = True
+        with self.assertRaises(OSError):self.sync([self.new])
+        self.assertEqual(self.sync([self.new]),[self.new])
+        self.assertEqual(len(self.folder.rows),1)
+        self.folder.missing = True
+        with self.assertRaises(engine.Problem):self.sync([dict(self.new,ms=self.new['ms']+1)])
+        self.assertEqual(len(self.folder.rows),1)
+
+    def test_conflicting_devices_converge_in_either_order(self):
+        conflict = dict(self.new,id='a'*32,decision='allowed')
+        for pair in ([self.new,conflict],[conflict,self.new]):
+            self.folder = DecisionMailbox()
+            self.assertEqual(self.sync(pair),[conflict])
+            self.assertEqual(self.sync([self.new]),[conflict])
+        self.folder = DecisionMailbox()
+        declined = dict(self.old,decision='declined')
+        self.assertEqual(self.sync([self.old,declined]),[declined])
+
+    def test_exact_cross_platform_wire_rejects_external_mail_and_malformed_records(self):
+        raw = engine.decision_wire(self.user,self.old)
+        self.assertIn(b'<c1d2fd01e23c57bbe6ce307b0f0cce50f52e30d78875a46dedefa4401c4af46f@buddhamail.invalid>',raw)
+        self.assertEqual(engine.parse_decision('Sample@mac.com',raw),self.old)
+        self.assertIsNone(engine.parse_decision('someone@icloud.com',raw))
+        self.folder.created = True
+        self.folder.rows = [(r'(\Seen)',raw),(r'(\Draft \Deleted)',raw)]
+        for bad in (b'Received: delivery\r\n'+raw,raw+b'\r\n',raw.replace(b'allowed',b'declined'),b'\xff'*2048):
+            self.folder.rows.append((r'(\Draft \Seen)',bad))
+        self.assertEqual(self.sync([]),[])
+        for bad in (dict(self.old,decision='pending'),dict(self.old,ms=True),
+                    dict(self.new,ms=10**14),dict(self.old,host='not/a.host'),dict(self.old,host='../x'),
+                    dict(self.old,id='injected'),dict(self.old,email='private fixture')):
+            with self.assertRaises(engine.Problem):self.sync([bad])
+
 if __name__=='__main__':unittest.main()

@@ -6,7 +6,7 @@ trap 'rm -rf "$work"' EXIT
 export CLANG_MODULE_CACHE_PATH="$work/ModuleCache"
 export SWIFT_MODULECACHE_PATH="$work/SwiftModuleCache"
 plutil -lint BuddhaMail.xcodeproj/project.pbxproj
-core=(BuddhaMail/{MIME,MailClient,Models,Transport,HTMLDocument}.swift)
+core=(BuddhaMail/{MIME,MailClient,Models,Transport,HTMLDocument,SenderSync}.swift)
 xcrun swiftc -swift-version 5 -parse-as-library "${core[@]}" BuddhaMail/{Store,ParityStorage,FileShelf}.swift Checks/Tests.swift -o "$work/tests"
 "$work/tests"
 xcrun swiftc -swift-version 5 -parse-as-library "${core[@]}" Checks/ProtocolParity.swift -o "$work/protocol"

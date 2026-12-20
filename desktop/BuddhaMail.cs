@@ -13,7 +13,7 @@ using System.Reflection;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle("Buddha Mail")]
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.4.1.0")]
 [assembly: AssemblyProduct("Buddha Mail")]
 [assembly: AssemblyDescription("Inbox zero. Inner peace.")]
 
@@ -141,7 +141,7 @@ sealed class BuddhaMail : Form {
         }
         if (check) Environment.ExitCode=14;
         if (op=="pending") pending = (bool)request["active"];
-        bool changes = op=="file" || op=="pinnedFiles" || op=="tryUsername" || op=="save" || op=="send" || op=="batch" || op=="connect" || op=="disconnect" || op=="move" || op=="read" || op=="star";
+        bool changes = op=="domainSync" || op=="file" || op=="pinnedFiles" || op=="tryUsername" || op=="save" || op=="send" || op=="batch" || op=="connect" || op=="disconnect" || op=="move" || op=="read" || op=="star";
         if (changes) writes++;
         await queue.WaitAsync();
         try {

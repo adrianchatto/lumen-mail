@@ -8,6 +8,40 @@ struct SavedAttachment:FileDocument {
     init(configuration:ReadConfiguration)throws{data=configuration.file.regularFileContents ?? Data()}
     func fileWrapper(configuration:WriteConfiguration)throws -> FileWrapper{FileWrapper(regularFileWithContents:data)}
 }
+private struct SenderDomainActions: View {
+    @EnvironmentObject var store: InboxStore
+    let domain: String
+    let status: DomainDecision
+
+    var body: some View {
+        if status == .pending {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Review this sender", systemImage: "person.crop.circle.badge.questionmark")
+                    .font(.subheadline.weight(.semibold))
+                Text("This choice applies to all mail from \(domain).").font(.footnote).foregroundStyle(.secondary)
+                HStack {
+                    Button("Allow") { store.decide(domain, .allowed) }.buttonStyle(.borderedProminent)
+                    Button("Decline", role: .destructive) { store.decide(domain, .declined) }.buttonStyle(.bordered)
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+                .padding(14).background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+        } else {
+            Menu {
+                Button("Allow") { store.decide(domain, .allowed) }
+                Button("Decline", role: .destructive) { store.decide(domain, .declined) }
+                Button("Review again") { store.decide(domain, .pending) }
+            } label: {
+                HStack {
+                    Image(systemName: status == .allowed ? "checkmark.circle" : "minus.circle")
+                    Text(verbatim: domain)
+                    Text(status == .allowed ? "Allowed" : "Declined").foregroundStyle(.secondary)
+                    Image(systemName: "chevron.down").font(.caption2)
+                }.font(.footnote.weight(.medium)).frame(minHeight: 32)
+            }.accessibilityHint("Change how this sender domain is handled.")
+        }
+    }
+}
+
 struct ReaderView:View {
     let id:String
     @EnvironmentObject var store:InboxStore
@@ -41,6 +75,9 @@ struct ReaderView:View {
                                 if !m.cc.isEmpty{Text(verbatim:"Cc  "+m.cc)}
                                 if !m.replyTo.isEmpty{Text(verbatim:"Reply to  "+m.replyTo)}
                             }.font(.footnote).textSelection(.enabled).foregroundStyle(.secondary)
+                        }
+                        if let domain = store.reviewDomain(of: m) {
+                            SenderDomainActions(domain: domain, status: store.reviewStatus(m))
                         }
                         Divider()
                         if m.partial {

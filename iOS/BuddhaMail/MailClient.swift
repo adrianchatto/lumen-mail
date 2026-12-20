@@ -120,6 +120,7 @@ final class IMAP {
             guard !flags.contains("\\NOSELECT"),!flags.contains("\\NONEXISTENT") else{continue}
             let path=Self.unquote(part)
             guard !path.isEmpty, path.rangeOfCharacter(from:.controlCharacters)==nil else{continue}
+            guard path.caseInsensitiveCompare(SenderDecision.mailbox) != .orderedSame else { continue }
             selectable.append(path)
             for box in [Mailbox.sent,.trash,.archive] {
                 if flags.contains("\\"+box.rawValue.uppercased()){special[box]=path}

@@ -124,3 +124,56 @@ test('inbox previously synced to zero still flags a new domain',()=>{
   gate.ingest(state,'Inbox',{valid:'1',rows:[message('amy@fresh.test')]});
   assert.equal(gate.status(state,message('amy@fresh.test')),'pending');
 });
+
+test('only explicit legacy choices migrate and Review again is a durable decision',()=>{
+  const row={...message('team@example.org'),read:true};
+  const mac={user:'owner@icloud.com',rows:[row],domainReview:{
+    version:1,decisions:{'example.org':'allowed','old.test':'declined','new.test':'pending'},known:{'history.test':true}}};
+  const phone={user:'owner@me.com',rows:[row],domainReview:{decisions:{'example.org':'pending'}}};
+  const legacy=gate.records(mac);
+  assert.equal(legacy.length,2);
+  assert.ok(legacy.every(item=>item.id==='0'.repeat(32)&&item.ms===1));
+  assert.equal(gate.records(phone).length,0);
+  assert.equal(gate.status(phone,row),'pending');
+  assert.ok(gate.merge(phone,legacy));
+  assert.equal(gate.status(phone,row),'allowed');
+  assert.equal(row.read,true);
+  assert.equal(gate.merge(phone,legacy),false);
+  gate.decide(phone,'example.org','pending');
+  const reconnected=JSON.parse(JSON.stringify(phone));
+  assert.ok(gate.merge(mac,gate.records(reconnected)));
+  assert.equal(gate.status(mac,row),'pending');
+  assert.equal(gate.merge(mac,legacy),false);
+  assert.equal(gate.status(mac,row),'pending');
+  gate.decide(mac,'example.org','declined');
+  assert.ok(gate.merge(phone,gate.records(mac)));
+  assert.equal(gate.status(phone,row),'declined');
+});
+
+test('review owner follows iCloud aliases but never a different account',()=>{
+  const state={user:'shared@me.com',rows:[]};
+  gate.decide(state,'fixture.test','allowed');
+  const orig=gate.records(state);
+  state.user='SHARED@icloud.com';
+  assert.deepEqual(gate.records(state),orig);
+  assert.equal(state.domainReview.account,state.user);
+  state.user='second@icloud.com';
+  assert.deepEqual(gate.records(state),[]);
+  assert.equal(gate.status(state,message('sender@fixture.test')),'pending');
+});
+
+test('a stale device, equal-time conflicts and an in-flight reply cannot undo a later edit',()=>{
+  const state={user:'sample@icloud.com',rows:[]};
+  const old={host:'a.test',decision:'allowed',ms:100,id:'2'.repeat(32)};
+  const newer={...old,decision:'declined',id:'3'.repeat(32)};
+  for (const order of [[old,newer],[newer,old]]){
+    const other={rows:[]};
+    gate.merge(other,order);
+    assert.deepEqual(gate.records(other),[newer]);
+  }
+  gate.merge(state,[old]);
+  gate.decide(state,'a.test','pending');
+  assert.equal(gate.merge(state,[newer]),false);
+  assert.equal(gate.status(state,message('sender@a.test')),'pending');
+  assert.equal(gate.merge(state,[null,{...newer,ms:Date.now()+86400001},{...newer,host:'evil.test/path'}]),false);
+});

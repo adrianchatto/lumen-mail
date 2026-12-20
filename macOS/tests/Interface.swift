@@ -400,7 +400,41 @@ extension App {
         closeDialog();ok(!!$('theme-choice'),'Return to settings');closeDialog();
         const next=specimen('new@sunrise-studio.test',11);
         integrate('Inbox',page([next,later,a,b,c,initial]));navigate('Review');$('toast').hidden=true;
-        await settle();return 'Domain review, undo and local persistence passed';
+        await settle();
+        const saveAPI=api;
+        connected=true;next.read=true;box='Inbox';filter='Unread';render();
+        const event={host:'sunrise-studio.test',decision:'allowed',ms:1,id:'0'.repeat(32)};
+        let shared=[event],syncCalls=0;
+        api=async(action,p)=>{
+          if(action==='save')return saveAPI(action,p);
+          if(action==='domainSync'){
+            ok(p.account===state.user,'native sync scoped to primary account');syncCalls++;
+            return {records:shared}
+          }
+          if(action==='page')return page([next,later,a,b,c,initial]);
+          throw Error('Unexpected operation: '+action)
+        };
+        await syncDomains();
+        ok(filter==='Unread'&&!shown.includes(next)&&$('notice').textContent.includes('read hidden'),'Intentional Unread filter retained');
+        click('[data-do=filter-All]');ok(shown.includes(next)&&next.read,'Approved message appears, still read');
+        select(key(next));click('[data-do=mailMore]');
+        ok(!!document.querySelector('#pop [data-decision=pending]'),'Review again available from email');
+        $('pop').hidden=true;
+        shared=[{...event,ms:1234567890000,id:'1'.repeat(32),decision:'declined'}];
+        await syncDomains();
+        ok(!shown.includes(next)&&domainGate.status(state,next)==='declined','Remote decline re-evaluates visible list');
+        offline=true;
+        await applyDomain(event.host,'pending');
+        const local=state.domainReview.records[event.host];
+        ok(local.decision==='pending'&&syncCalls===2,'Offline review saved without live requests');
+        shared=[{...event,ms:local.ms-1,id:'2'.repeat(32)}];
+        window.dispatchEvent(new Event('online'));await settle();
+        ok(!offline&&syncCalls===3&&domainGate.status(state,next)==='pending','Reconnect retries without resurrecting older allow');
+        api=async()=>{throw Error('Decision folder unavailable')};await syncDomains();
+        ok(!offline&&domainSyncError,'A decisions folder failure does not disable the Inbox');
+        connected=false;domainSyncError=false;api=saveAPI;
+        navigate('Review');$('toast').hidden=true;
+        return 'Sender review, cross-device changes, read filters, offline retry and local persistence passed';
         """#
         web.callAsyncJavaScript(tests,arguments:[:],in:nil,in:.page){result in
             switch result {
@@ -551,6 +585,7 @@ extension App {
                 ok(!('usernameMode' in params.state),'Username preference stays outside the mailbox cache');
                 return true
             }
+            if(action==='domainSync')return {records:params.records};
             attempts.push([action,params.mode]);
             return {rows:[other],valid:'56',more:false,usernameMode:'short'}
         };
@@ -580,11 +615,12 @@ extension App {
                 user:'sample@icloud.com',usernameMode:'full',page:{rows:[other],valid:'56',more:false}
             };
             if(action==='save')return true;
+            if(action==='domainSync')return {records:[]};
             throw Error('Unexpected additional request');
         };
         await login(true);
         ok(state.user==='sample@icloud.com'&&state.drafts===drafts&&state.rules===localRules,'Successful alias reconnect preserves drafts and rules');
-        ok(JSON.stringify(reconnectCalls)==='["reconnect","save"]','Reconnect uses one refresh and persists the established account');
+        ok(JSON.stringify(reconnectCalls)==='["reconnect","save","domainSync"]','Reconnect refreshes mail and syncs the established account');
         return 'Formatted reader, network policy, unread state, IMAP statuses and Mac reconnect passed';
         """#
         web.callAsyncJavaScript(tests,arguments:["canary":canary],in:nil,in:.page){result in

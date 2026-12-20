@@ -47,10 +47,17 @@ struct DomainReviewView: View {
                     }.buttonStyle(.bordered)
                 } header: { Text(verbatim: domain) }
             }
-            Text("Decisions stay on this iPhone. Declining a sender domain keeps its messages here for review.")
+            if store.reviewSyncFailed {
+                Button("Retry sender sync", systemImage: "arrow.clockwise") {
+                    Task { await store.syncSenderDecisions() }
+                }.disabled(store.syncingReview)
+            }
+            Text(store.demo ? "Sample choices clear when you exit preview."
+                 : "Allow, Decline and Review again sync through this iCloud Mail account. Declined mail stays here. Offline choices sync when you reconnect.")
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .navigationTitle("Sender Review")
+        .refreshable { await store.syncSenderDecisions() }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
             if store.canUndoReview {

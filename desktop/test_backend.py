@@ -121,6 +121,72 @@ class BackendTests(unittest.TestCase):
         sent = self.request.call_args.args[0]
         self.assertEqual(sent["password"], "abcd-efgh-ijkl-mnop")
 
+    def test_domain_sync_uses_only_primary_login_and_review_records(self):
+        self.connected()
+        self.vault.value["usernameMode"] = "short"
+        self.subject = backend.Backend(self.vault, self.native)
+        record = {"host": "studio.test", "decision": "allowed", "ms": 1, "id": "0" * 32}
+        request = {"action": "domainSync", "account": "person@icloud.com", "records": [record]}
+        for account in (None, "other@icloud.com", "alias@example.com", "person"):
+            with self.assertRaises(backend.BackendError):
+                self.subject.handle(dict(request, account=account))
+        for records in (None, "bad", [dict(record, password="not a record")], [{}]):
+            with self.assertRaises(backend.BackendError):
+                self.subject.handle(dict(request, records=records))
+        self.request.assert_not_called()
+        self.request.return_value = {"records": [record]}
+        result = self.subject.handle(dict(request, user="other@icloud.com", password="forged",
+                                          imapUsernameMode="full", rows=[{"body": "sample mail"}]))
+        self.assertEqual(result, {"records": [record]})
+        self.request.assert_called_once_with({"action": "domainSync", "user": "person@icloud.com",
+                                             "password": self.vault.value["password"],
+                                             "imapUsernameMode": "short", "records": [record]})
+        self.subject.handle({"action": "disconnect"})
+        self.request.reset_mock()
+        with self.assertRaises(backend.BackendError):
+            self.subject.handle(request)
+        self.request.assert_not_called()
+
+    def test_domain_cache_preserves_legacy_approvals_and_rejects_foreign_owner(self):
+        self.connected()
+        state = self.vault.value["state"]
+        # Existing profiles had no account field on the review itself.
+        state["domainReview"] = {"decisions": {"studio.test": "allowed", "next.test": "pending"}}
+        self.subject = backend.Backend(self.vault, self.native)
+        self.assertEqual(self.subject.handle({"action": "boot"})["domainReview"], state["domainReview"])
+        foreign = dict(state["domainReview"], account="other@icloud.com")
+        for invalid in (dict(state, user="other@icloud.com"), dict(state, domainReview=foreign)):
+            with self.assertRaises(backend.BackendError):
+                self.subject.handle({"action": "save", "state": invalid})
+        self.assertEqual(self.vault.saved, [])
+        self.vault.value["state"]["domainReview"] = foreign
+        self.subject = backend.Backend(self.vault, self.native)
+        self.assertNotIn("domainReview", self.subject.handle({"action": "boot"}))
+        self.request.assert_not_called()
+
+    def test_offline_domain_decision_survives_restart_and_reconnect(self):
+        self.connected()
+        account = "person@icloud.com"
+        record = {"host": "studio.test", "decision": "pending", "ms": 1800000000000, "id": "a" * 32}
+        review = {"account": account, "decisions": {"studio.test": "pending"}, "records": {"studio.test": record}}
+        self.subject.handle({"action": "save", "state": {"user": account, "domainReview": review}})
+        sync = {"action": "domainSync", "account": account, "records": [record]}
+        self.request.side_effect = backend.engine.ConnectionProblem("imap-unavailable", "connect")
+        self.assertEqual(self.subject.handle(sync)["connectionFailure"], "imap-unavailable")
+        self.subject = backend.Backend(self.vault, self.native)
+        self.assertEqual(self.subject.handle({"action": "boot"})["domainReview"], review)
+        self.subject.handle({"action": "disconnect"})
+        self.request.side_effect = None
+        self.request.return_value = {"rows": []}
+        credentials = {"action": "connect", "address": account, "password": "aaaa-bbbb-cccc-dddd"}
+        with self.assertRaises(backend.BackendError):
+            self.subject.handle(dict(credentials, address="other@icloud.com"))
+        self.subject.handle(credentials)
+        self.assertEqual(self.subject.handle({"action": "boot"})["domainReview"], review)
+        self.request.return_value = {"records": [record]}
+        self.assertEqual(self.subject.handle(sync), {"records": [record]})
+        self.assertEqual(self.request.call_args.args[0]["password"], credentials["password"])
+
     def test_send_requires_approved_sender_without_generic_confirmation(self):
         self.connected()
         with self.assertRaises(backend.BackendError):
@@ -316,6 +382,72 @@ class BackendTests(unittest.TestCase):
             self.subject.handle({"action": "organizer"})
         with self.assertRaises(backend.BackendError):
             self.subject.handle({"action": "exec"})
+
+
+class DomainSyncTests(unittest.TestCase):
+    def test_portable_clients_exchange_decisions_without_touching_inbox(self):
+        # Only the IMAP server is simulated. Exercise both adapters' shared
+        # request, serialization, merge, offline cache and reconnect paths.
+        account = "person@icloud.com"
+        journal = []
+        offline = False
+
+        class Mailbox:
+            def select(_, name, readonly):
+                self.assertEqual(name, '"Buddha Mail Decisions"')
+                self.assertTrue(readonly)
+                if offline:
+                    raise OSError("synthetic link failure")
+                return "OK", [str(len(journal)).encode()]
+
+            def uid(_, op, *args):
+                if op == "SEARCH":
+                    self.assertIn("DRAFT", args)
+                    return "OK", [b" ".join(str(i + 1).encode() for i in range(len(journal)))]
+                self.assertEqual(op, "FETCH")
+                self.assertIn("BODY.PEEK", args[1])
+                return "OK", [((uid + r" (UID " + uid + r" FLAGS (\Draft \Seen)").encode(), journal[int(uid)-1])
+                              for uid in args[0].split(",")]
+
+            def append(_, name, flags, date, raw):
+                self.assertEqual(name, '"Buddha Mail Decisions"')
+                self.assertIn(r"\Draft", flags)
+                journal.append(raw)
+                return "OK", [b"saved"]
+
+            def logout(_):
+                pass
+
+        def device(owner):
+            return Vault({"state": {"user": owner}, "password": "abcd-efgh-ijkl-mnop"})
+
+        def exchange(vault, *records):
+            client = backend.Backend(vault, Native())
+            return client.handle({"action": "domainSync", "account": vault.value["state"]["user"],
+                                  "records": list(records)})
+
+        windows, linux = device(account), device(account)
+        approved = dict(host="studio.test", decision="allowed", ms=1, id="0" * 32)
+        declined = dict(approved, decision="declined", ms=1700000000000, id="1" * 32)
+        again = dict(declined, decision="pending", ms=1700000000010, id="2" * 32)
+        with patch.object(backend.engine, "login", return_value=Mailbox()):
+            exchange(windows, approved)
+            self.assertEqual(exchange(linux)["records"], [approved])
+            exchange(linux, declined)
+            self.assertEqual(exchange(windows, approved)["records"], [declined])
+            offline = True
+            client = backend.Backend(windows, Native())
+            review = {"account": account, "records": {"studio.test": again}, "decisions": {"studio.test": "pending"}}
+            client.handle({"action": "save", "state": {"user": account, "domainReview": review}})
+            self.assertEqual(exchange(windows, again)["connectionFailure"], "imap-session-lost")
+            self.assertEqual(len(journal), 2)
+            offline = False
+            restored = backend.Backend(windows, Native()).handle({"action": "boot"})
+            exchange(windows, *restored["domainReview"]["records"].values())
+            self.assertEqual(exchange(linux, declined)["records"], [again])
+            # Even a copied journal is ignored by a different account.
+            self.assertEqual(exchange(device("other@icloud.com"))["records"], [])
+            self.assertEqual(len(journal), 3)
 
 
 if __name__ == "__main__":

@@ -452,6 +452,10 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
             switch action {
             case "save":
                 guard var state=p["state"] as? Dict else {throw Failure("Unable to save.")}
+                if let review=state["domainReview"] as? Dict,
+                   (state["user"] as? String ?? "") != user || (review["account"] as? String ?? user) != user {
+                    throw Failure("Sender decisions belong to a different account. Reopen Buddha Mail.")
+                }
                 state["user"]=user
                 let checked=senders(state)
                 guard checked == (state["aliases"] as? [String] ?? []) else {throw Failure("Check your sending addresses in Settings.")}
@@ -493,6 +497,14 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
                     do {try putSecret("iCloud · "+self.user,nil);self.pass="";self.session=UUID();self.previewWindow?.close();self.previewWindow=nil;reply(true,nil)}
                     catch {reply(nil,error.localizedDescription)}
                 }
+            case "domainSync":
+                guard !pass.isEmpty, !user.isEmpty, p["account"] as? String == user,
+                      let records = p["records"] as? [Dict] else {
+                    throw Failure("Reconnect this iCloud account to sync sender decisions.")
+                }
+                // Only the active profile may pick credentials. The worker fixes
+                // the folder and validates each record before any IMAP write.
+                request(["action":"domainSync", "records":records],reply)
             case "pinnedFiles":try pinnedFiles(p,reply:reply)
             case "attach":
                 let picker=NSOpenPanel();picker.allowsMultipleSelection=true;picker.canChooseDirectories=false

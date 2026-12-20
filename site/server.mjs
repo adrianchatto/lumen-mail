@@ -5,8 +5,8 @@ const port=Number(process.env.PORT ?? 8765);
 if(!Number.isInteger(port)||port<1||port>65535)throw new Error('Invalid PORT');
 const hosts=['127.0.0.1:'+port,'localhost:'+port];
 const files=['index.html','main.js','packages.js','style.css','icon.png',
-  'stillness.png','tea.png','mist.png',...['Buddha-Mail-1.4.0.dmg','Buddha-Mail-1.4.0-linux.tar.gz',
-  'Buddha-Mail-1.4.0-windows-x64.exe','Buddha-Mail-iPhone-1.2.zip','SHA256SUMS.txt','install.sh'].map(n=>'downloads/'+n)];
+  'stillness.png','tea.png','mist.png',...['Buddha-Mail-1.4.1.dmg','Buddha-Mail-1.4.1-linux.tar.gz',
+  'Buddha-Mail-1.4.1-windows-x64.exe','Buddha-Mail-iPhone-1.2.1.zip','SHA256SUMS.txt','install.sh'].map(n=>'downloads/'+n)];
 const types={'.html':'text/html; charset=utf-8','.css':'text/css','.js':'text/javascript','.png':'image/png','.txt':'text/plain','.gz':'application/gzip','.zip':'application/zip'};
 http.createServer((req,res)=>{
  const fail=n=>{res.writeHead(n);res.end()};

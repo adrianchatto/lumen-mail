@@ -1,6 +1,6 @@
 'use strict';
 
-// Review is a local view over Inbox. Domain choices never issue IMAP commands.
+// Review filters the Inbox locally. Sync writes only to a dedicated decisions folder.
 const foldedDomains=new Set();
 const isReviewView=()=>box==='Review'||box==='Declined';
 const isAccepted=m=>domainGate.status(state,m)==='allowed';
@@ -42,28 +42,72 @@ function closeDialog(){
   settingsPanel=null;$('overlay').hidden=true;
  }
 }
+let domainSyncing=false,domainAgain=false,domainSyncError=false,lastDomainCheck=0,domainEpoch=0;
+function resetDomainSession(){
+ domainEpoch++;lastDomainCheck=0;domainAgain=false;domainSyncError=false;lastDomainChange=null;
+}
+function refreshDomainManager(){
+ if($('overlay').hidden||!$('overlay').querySelector('.sr-manage-head'))return;
+ const input=document.querySelector('[data-sender-filter]'),value=input.value,focused=input===document.activeElement;
+ const top=document.querySelector('.sr-domain-list').scrollTop;
+ senderReview.manage();
+ const field=document.querySelector('[data-sender-filter]');
+ field.value=value;field.dispatchEvent(new Event('input'));if(focused)field.focus();
+ document.querySelector('.sr-domain-list').scrollTop=top;
+}
+async function syncDomains(){
+ if(!connected||offline||!state.user||signInPaused())return;
+ if(domainSaving||domainSyncing){domainAgain=true;return}
+ const account=state.user,epoch=domainEpoch,review=domainGate.initialize(state);
+ const currentSession=()=>epoch===domainEpoch&&connected&&state.user===account&&state.domainReview===review;
+ domainSyncing=true;domainAgain=false;lastDomainCheck=Date.now();
+ try{
+  const result=await api('domainSync',{account,records:domainGate.records(state)});
+  if(!currentSession())return;
+  if(domainSaving){domainAgain=true;return}
+  if(!Array.isArray(result?.records))throw Error('Sender decisions are unavailable.');
+  domainSyncError=false;
+  // Merge into live state so that a newer edit made while waiting cannot
+  // be overwritten by an older reply or by an offline device reconnecting.
+  if(domainGate.merge(state,result.records)){
+   if(lastDomainChange&&review.records[lastDomainChange.host]?.id!==lastDomainChange.id)lastDomainChange=null;
+   updateGoal();render();await save();
+  }
+ }catch(e){
+  // A failure in the private folder must never take the regular Inbox offline.
+  if(currentSession())domainSyncError=true;
+ }finally{
+  domainSyncing=false;
+  if(currentSession())refreshDomainManager();
+  if(domainAgain&&!domainSaving)syncDomains();
+ }
+}
+function resumeMailbox(force=false){
+ if(!connected||!loaded||syncing||busy||activeSend||signInPaused())return;
+ if(!force&&Date.now()-lastDomainCheck<30000)return;
+ sync('Inbox','resume',true);
+}
 async function applyDomain(host,decision,manage=false,undo=false){
  if(domainSaving)return;
- const previous=state.domainReview.decisions[host]||'pending';
- if(previous===decision||!domainGate.decide(state,host,decision))return;
+ const review=domainGate.initialize(state);
+ const prior=review.decisions[host],record=review.records[host];
+ const previous=prior||(Object.hasOwn(review.known,host)?'allowed':'pending');
+ if((previous===decision&&record)||!domainGate.decide(state,host,decision))return;
  domainSaving=true;
  const oldGoal=state.zeroArt;
  try{
   updateGoal();await save();
  }catch(e){
-  domainGate.decide(state,host,previous);
+  if(prior)review.decisions[host]=prior;else delete review.decisions[host];
+  if(record)review.records[host]=record;else delete review.records[host];
   state.zeroArt=oldGoal;render();throw e;
  }finally{domainSaving=false}
- lastDomainChange=undo?null:{host,previous};
+ lastDomainChange=undo?null:{host,previous,id:review.records[host].id};
  selection.clear();foldedDomains.delete(host);
  render();
- if(manage&&!$('overlay').hidden&&$('overlay').querySelector('.sr-manage-head')){
-  const value=document.querySelector('[data-sender-filter]').value;
-  senderReview.manage();
-  const field=document.querySelector('[data-sender-filter]');
-  field.value=value;field.dispatchEvent(new Event('input'));
- }
- toast(host+(decision==='allowed'?' accepted.':decision==='declined'?' declined.':' returned to Review.'),undo?null:'undoDomain','Undo');
+ if(manage)refreshDomainManager();
+ toast(host+(decision==='allowed'?' allowed.':decision==='declined'?' declined.':' returned to Review.'),undo?null:'undoDomain','Undo');
+ syncDomains();
 }
 function undoDomain(){
  if(lastDomainChange)return applyDomain(lastDomainChange.host,lastDomainChange.previous,true,true);

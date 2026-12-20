@@ -263,7 +263,7 @@ class App:
             return
         if action == 'pending':
             self.pending = bool(request.get('active'))
-        writing = action in ('file','pinnedFiles','tryUsername','batch','connect','disconnect','save','send','move','read','star')
+        writing = action in ('domainSync','file','pinnedFiles','tryUsername','batch','connect','disconnect','save','send','move','read','star')
         if writing:
             self.writes += 1
 

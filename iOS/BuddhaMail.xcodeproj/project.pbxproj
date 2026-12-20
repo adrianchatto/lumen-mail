@@ -16,6 +16,7 @@
 		B9B08609B78127313DDC2341 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 6731E79BDEB128D1DBF5E031 /* Assets.xcassets */; };
 		D8A7EE352EA0B18726720840 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4F8804DD2F5D58F3A806DB61 /* Foundation.framework */; };
 		EB28C8FF468A69C9E0FD133A /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = BCA8D45E777A5CFF6982CEB3 /* Models.swift */; };
+		4C9BF50434CD1DE4A145A1B5 /* SenderSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5317651982B71B858AF25DC9 /* SenderSync.swift */; };
 		1849C0120E5128E6BBE383D9 /* HTMLDocument.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7EDB70C5572C762287CF3ED7 /* HTMLDocument.swift */; };
 		D7D4B3B40E15CE291BD82270 /* ParityStorage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 140C2FDAFD7A838379212D9F /* ParityStorage.swift */; };
 		9F99A5900000000000000004 /* AttachmentViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F99A5900000000000000003 /* AttachmentViews.swift */; };
@@ -32,6 +33,7 @@
 		9E90BE9ACCCC920BD163F852 /* Buddha Mail.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "Buddha Mail.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		9EEFA48423A261A8F62B95A5 /* App.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		BCA8D45E777A5CFF6982CEB3 /* Models.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		5317651982B71B858AF25DC9 /* SenderSync.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SenderSync.swift; sourceTree = "<group>"; };
 		CBC8CEA82C929E97BAE8DAD0 /* Transport.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Transport.swift; sourceTree = "<group>"; };
 		CDFF75E4C53464312196A3AC /* Store.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Store.swift; sourceTree = "<group>"; };
 		DF5D99EFD6098D0EDDB88A72 /* Reader.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Reader.swift; sourceTree = "<group>"; };
@@ -89,6 +91,7 @@
 				302E427D811F481448C7E9E1 /* MIME.swift */,
 				FD6D02CC4F34F9122AEC6ED8 /* MailClient.swift */,
 				BCA8D45E777A5CFF6982CEB3 /* Models.swift */,
+				5317651982B71B858AF25DC9 /* SenderSync.swift */,
 				DF5D99EFD6098D0EDDB88A72 /* Reader.swift */,
 				CDFF75E4C53464312196A3AC /* Store.swift */,
 				CBC8CEA82C929E97BAE8DAD0 /* Transport.swift */,
@@ -184,6 +187,7 @@
 				464872C08359C5DC3C273AF7 /* MIME.swift in Sources */,
 				9B5354B8FE3AD76A8974852A /* MailClient.swift in Sources */,
 				EB28C8FF468A69C9E0FD133A /* Models.swift in Sources */,
+				4C9BF50434CD1DE4A145A1B5 /* SenderSync.swift in Sources */,
 				446F0E4D53EB4265D0AE5539 /* Reader.swift in Sources */,
 				8365C8BF1B14A3AA1D9F12F8 /* Store.swift in Sources */,
 				1849C0120E5128E6BBE383D9 /* HTMLDocument.swift in Sources */,
@@ -261,7 +265,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Buddha Mail";
@@ -272,7 +276,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.2;
+				MARKETING_VERSION = 1.2.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.lumenmail.personal.ios.a8c1745f;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -351,7 +355,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 6;
+				CURRENT_PROJECT_VERSION = 7;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_KEY_CFBundleDisplayName = "Buddha Mail";
@@ -362,7 +366,7 @@
 				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
-				MARKETING_VERSION = 1.2;
+				MARKETING_VERSION = 1.2.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.lumenmail.personal.ios.a8c1745f;
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

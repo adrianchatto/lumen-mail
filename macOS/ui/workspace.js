@@ -1,7 +1,7 @@
 'use strict';
 const standardFolders=['Inbox','Sent','Drafts','Archive','Junk','Trash'];
 function mailFolders(){
- return [...new Set([...standardFolders,...(state.boxes||[])])].filter(v=>typeof v==='string'&&v.length);
+ return [...new Set([...standardFolders,...(state.boxes||[])])].filter(v=>typeof v==='string'&&v.length&&v.toLowerCase()!=='buddha mail decisions');
 }
 function setSpace(name){
  for(const button of $('spaces').children)button.setAttribute('aria-pressed',button.dataset.do===name?'true':'false');
@@ -29,7 +29,7 @@ function openLinkedMail(id){
 function mailMenu(el,m){
  if(!m)return;
  const folders=mailFolders().filter(k=>k!==m.box);
- menu(el,action('createTask','Create reminder…','','tasks')+action('createNote','Save to Notes…','','draft')+
+ menu(el,senderReview.actions(m)+action('createTask','Create reminder…','','tasks')+action('createNote','Save to Notes…','','draft')+
  '<small>Move to</small>'+folders.map(k=>'<button data-do="moveTo" data-to="'+esc(k)+'">'+icon(nav[k]||'folder',16)+'<span class="cut">'+esc(k)+'</span></button>').join(''));
 }
 function selectAllMail(){

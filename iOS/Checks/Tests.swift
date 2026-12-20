@@ -142,6 +142,7 @@ final class ScriptedWire:MailWire {
         try await verifyFiles()
         try verifyAttachmentReminder(first)
         try await verifyDefaultInbox()
+        try verifySenderSync()
         let preview = InboxStore(moveDelay: 0.03)
         preview.preview()
         await preview.apply(.archive, to: preview.visible)
@@ -163,6 +164,101 @@ final class ScriptedWire:MailWire {
         try await Task.sleep(for: .milliseconds(100))
         try check(preview.showInboxZero && preview.zeroScene == .stillness, "A new clear alternates the scene")
         preview.disconnect()
+    }
+
+    @MainActor static func verifySenderSync() throws {
+        let account = "sample@icloud.com"
+        let domain = "example.org"
+        let id = String(repeating: "4", count: 32)
+        let legacy = SenderDecision(domain: domain, decision: "allowed", ms: 1, id: SenderDecision.legacyID)
+        let bytes = legacy.wire(account: account)
+        let source = String(decoding: bytes, as: UTF8.self)
+        try check(source.contains("<c1d2fd01e23c57bbe6ce307b0f0cce50f52e30d78875a46dedefa4401c4af46f@buddhamail.invalid>") &&
+                  source.contains("BMD1 af2bdbe1aa9b6ec1e2ade1d694f41fc71a831d0268e9891562113d8a62add1bf example.org allowed 1 "),
+                  "iPhone writes the exact desktop sender-decision fixture")
+        try check(SenderDecision.parse(bytes, account: "SAMPLE@me.com") == legacy &&
+                  SenderDecision.parse(bytes, account: "sample@mac.com") == legacy,
+                  "Primary iCloud login and its legacy suffixes agree")
+        try check(SenderDecision.parse(bytes, account: "other@icloud.com") == nil &&
+                  SenderDecision.parse(bytes, account: "sample@example.org") == nil &&
+                  SenderDecision.accountID("sample@example.org") == nil &&
+                  legacy.wire(account: "sample@example.org").isEmpty,
+                  "Another account and an unsupported login cannot share a sender decision")
+        let tampered = source.replacingOccurrences(of: "allowed", with: "declined")
+        for text in ["Received: by bad.example\r\n" + source, source + "extra", tampered, source.replacingOccurrences(of: "\r\n", with: "\n")] {
+            try check(SenderDecision.parse(Data(text.utf8), account: account) == nil, "Only an exact canonical record can change a choice")
+        }
+        let now = SenderDecision.now
+        let invalid = [
+            SenderDecision(domain: domain, decision: "pending", ms: 1, id: SenderDecision.legacyID),
+            SenderDecision(domain: domain, decision: "allowed", ms: 1, id: id),
+            SenderDecision(domain: domain, decision: "allowed", ms: 10, id: SenderDecision.legacyID),
+            SenderDecision(domain: domain, decision: "allowed", ms: now + 86_400_001, id: id),
+            SenderDecision(domain: domain, decision: "invalid", ms: 10, id: id),
+            SenderDecision(domain: "example.org/evil", decision: "allowed", ms: 10, id: id)
+        ]
+        try check(invalid.allSatisfy { SenderDecision.parse($0.wire(account: account), account: account, now: now) == nil },
+                  "Reject invalid domains, legacy pending, invalid ids, unknown statuses and future records")
+        let oldData = Data(#"{"decisions":{"example.org":"allowed","skip.test":"pending"},"known":["history.test"],"seeded":true,"seededInbox":true,"cursorValidity":"1","cursorUID":20}"#.utf8)
+        var desktop = try JSONDecoder().decode(DomainReview.self, from: oldData)
+        let oldUploads = desktop.merge([])
+        try check(oldUploads == [legacy], "Migrate existing approvals without uploading history or automatic pending")
+        let phone = InboxStore()
+        phone.preview()
+        var read = phone.current[0]
+        read.address = "person@example.org"
+        read.sender = "Taylor"
+        read.read = true
+        read.uid = 100
+        phone.accept(Page(rows: [read], before: nil, validity: read.validity), box: .inbox, older: false, name: nil)
+        try check(phone.pendingReviewCount == 1 && phone.showInboxZero && phone.reviewMessages(domain).first?.id == read.id,
+                  "Open a held read message from the pending count at Inbox Zero")
+        phone.unread = true
+        let reply = phone.mergeSenderDecisions(oldUploads)
+        try check(reply.isEmpty && phone.pendingReviewCount == 0 && phone.visible.isEmpty &&
+                  phone.unread && phone.hiddenReadCount == 1 && !phone.showInboxZero,
+                  "A Mac approval preserves Unread only and identifies the exact hidden read count")
+        phone.unread = false
+        try check(phone.visible.first?.id == read.id && phone.visible.first?.read == true && !phone.showInboxZero,
+                  "The previously approved Mac message appears on iPhone without being marked unread")
+        phone.query = "Taylor"
+        phone.decide(domain, .declined)
+        let offline = try JSONEncoder().encode(phone.prefs)
+        let rebooted = try JSONDecoder().decode(Preferences.self, from: offline)
+        var returning = rebooted.domainReview
+        let changes = returning.merge(oldUploads)
+        try check(changes.count == 1 && changes[0].decision == "declined" && phone.query == "Taylor",
+                  "An offline iPhone choice survives restart and the search filter stays intact")
+        let sentBack = desktop.merge(changes)
+        try check(sentBack.isEmpty && desktop.status(sender: read.address) == "declined",
+                  "Reconnecting propagates the newer iPhone decline to desktop")
+        desktop.decide(domain, "pending")
+        let again = desktop.merge(changes)
+        phone.query = ""
+        phone.mergeSenderDecisions(again)
+        try check(phone.pendingReviewCount == 1 && phone.canUndoReview == false && phone.showInboxZero,
+                  "Remote Review again restores the count and supersedes an older Undo")
+        phone.decide(domain, .allowed)
+        let newer = phone.mergeSenderDecisions(again)
+        desktop.merge(newer)
+        try check(newer.count == 1 && desktop.status(sender: read.address) == "allowed" && phone.visible.count == 1,
+                  "Allowing a held email on iPhone returns the message on both devices")
+        phone.undo()
+        let undone = phone.mergeSenderDecisions(newer)
+        try check(undone.count == 1 && undone[0].decision == "pending" && undone[0].ms > newer[0].ms,
+                  "Undo is a newer Review again event even during a rapid edit")
+        var other = DomainReview(decisions: [domain: "declined"])
+        let migrationConflict = other.merge([legacy])
+        try check(migrationConflict.first?.decision == "declined", "Conflicting legacy choices resolve to decline")
+        let a = SenderDecision(domain: domain, decision: "pending", ms: now, id: String(repeating: "a", count: 32))
+        let b = SenderDecision(domain: domain, decision: "allowed", ms: now, id: String(repeating: "b", count: 32))
+        other.merge([b, a, a, legacy])
+        try check(other.sharedDecisions?[domain] == b && other.merge([a, b]).isEmpty,
+                  "Duplicate and out-of-order events converge deterministically without re-uploading")
+        phone.disconnect()
+        phone.preview()
+        try check(phone.pendingReviewCount == 0 && phone.prefs.domainReview.sharedDecisions == nil, "Sample mode clears decision state")
+        phone.disconnect()
     }
 
     @MainActor static func verifyDefaultInbox() async throws {

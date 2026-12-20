@@ -25,6 +25,7 @@ function applyConnectionFailure(result) {
 }
 async function api(action,data={}) {
  const result=await bridge.postMessage({...data,action});
+ if(result?.connectionFailure&&action==='domainSync')throw Error(result.message);
  if(result?.connectionFailure)throw applyConnectionFailure(result);
  return result
 }
@@ -174,11 +175,15 @@ function render(refreshReader=true){
  $('filter').classList.toggle('on',filter!=='All');
  $('tabs').innerHTML=screening?reviewTabs():box==='Inbox'&&!q?action('smart','Smart',smart?'selected':'','spark')+action('all','All mail',smart?'':'selected','list'):'';
  $('notice').innerHTML=filter!=='All'?esc(filter)+' only'+action('filter-All','Clear'):q?(searchHits?'iCloud and saved results':'Searching saved mail')+(connected&&!searchHits&&!screening?action('remote','Search iCloud '+realBox()):''):'';
+ if(box==='Inbox'&&!q&&filter==='Unread'){
+  const read=state.rows.filter(m=>m.read&&mailVisible(m)&&activeInbox(m)).length;
+  if(read)$('notice').innerHTML='Unread only · '+read+' read hidden'+action('filter-All','Show all');
+ }
  if(box==='Inbox'&&!q&&filter==='All'&&!zero){
   const count=domainGroups(state.rows.filter(m=>mailVisible(m)&&domainGate.status(state,m)==='pending')).size;
   if(count)$('notice').innerHTML=icon('review',16)+count+(count===1?' new domain':' new domains')+action('nav-Review','Review');
  }
- if(screening&&!q&&filter==='All')$('notice').innerHTML=(box==='Review'?'New domains':'Held on this Mac')+action('manageDomains','Manage');
+ if(screening&&!q&&filter==='All')$('notice').innerHTML=(box==='Review'?'New domains':'Declined domains')+action('manageDomains','Manage');
  sidebar();
  const y=$('list').scrollTop;
  const list=sections.map(([k,v])=>{
@@ -236,7 +241,7 @@ function modal(content){$('overlay').innerHTML='<div class="dialog">'+content+'<
 function account(msg=connectionIssue?.message||''){
  const choice=canTryUsername()?action('tryUsername',alternateUsername()==='short'?'Try short username':'Try full email address','stroke'):'';
  modal('<div class="flex welcome"><img src="icon.png" class="app-mark" width="52" height="52" alt=""><div><strong>Buddha Mail</strong><small>Inbox zero. Inner peace.</small></div><div class="space"></div>'+button('close','x','Close')+'</div><h3>'+(connected?'iCloud Mail':reconnectMode?'Reconnect iCloud Mail':'Connect iCloud Mail')+'</h3>'+(state.user?'<div class="address">'+esc(state.user)+'</div>':'')+(msg?'<div class="source">'+esc(msg)+'</div>':'')+
- (connected?'<p>Last sync '+when(state.synced,true)+'. Buddha Mail checks your inbox every two minutes while open. Snoozes sync through iCloud Mail. Pins, smart groups and new drafts stay on this Mac.</p>'+choice+action('reconnect','Update sign-in','stroke')+action('disconnect','Disconnect this Mac','stroke'):
+ (connected?'<p>Last sync '+when(state.synced,true)+'. Buddha Mail checks your inbox every two minutes while open. Snoozes and sender decisions sync through iCloud Mail. Pins, smart groups and new drafts stay on this Mac.</p>'+choice+action('reconnect','Update sign-in','stroke')+action('disconnect','Disconnect this Mac','stroke'):
  '<p>'+(state.rows.length?'Saved on this Mac · '+when(state.synced||state.snapshot,true)+'. ':'')+'Use an app-specific password to read and send mail. Keep your regular Apple Account password private.</p><ol><li>Open your Apple Account and go to <b>Sign-In and Security</b>.</li><li>Choose <b>App-Specific Passwords</b> and generate one for Buddha Mail.</li><li>Enter it in the secure Mac dialog. Your login Keychain stores it.</li></ol>'+action('apple','Open Apple Account','stroke','link')+action(reconnectMode?'reconnect':'login','Enter app-specific password','primary','cloud'))+
  action('icloud','Open iCloud Mail online','more'))
 }
@@ -246,10 +251,13 @@ async function login(reconnect=false){
  try{
   let auth=await api(reconnect?'reconnect':'connect');
   if(!auth){if(reconnect)account();return}
+  const returning=!!state.user;
+  resetDomainSession();
   state.user=auth.user;connected=true;offline=false;liveMailReady=false;reconnectMode=false;connectionIssue=null;
   rememberUsername(auth);
   integrate('Inbox',auth.page);await save();
-  box='Inbox';filter='All';$('search').value='';selected='';render();liveMailReady=true;toast('Connected to iCloud Mail.');
+  if(!returning){box='Inbox';filter='All';$('search').value='';selected=''}
+  liveMailReady=true;render();toast('Connected to iCloud Mail.');syncDomains();
  }catch(e){account(e.message)}
  finally{syncing=false;sidebar()}
 }
@@ -281,7 +289,7 @@ async function sync(folder=realBox(),mode='',quiet=false){
  const alternate=tryUsername?alternateUsername():null;
  if(!connected){if(!quiet)account();return}
  if(tryUsername?!canTryUsername():signInPaused()){if(!quiet&&connectionIssue)fail(connectionIssue);return}
- if(quiet&&offline)return;
+ if(quiet&&offline&&mode!=='resume')return;
  if(busy){queuedBox=folder;if(!quiet)toast('Refreshing after your mail changes.');return}
  if(syncing){if(!quiet)toast('Mail is updating. Please try again in a moment.');return}
  syncing=true;sidebar();document.querySelector('[data-do="refresh"]').classList.add('loading');
@@ -298,12 +306,13 @@ async function sync(folder=realBox(),mode='',quiet=false){
   else {
    integrate(folder, page, mode === 'older');
    if(folder === 'Inbox') await migrateSnoozes(page.rows);
-   if(searchHits && mode !== 'older') searchHits = null;
+   if(searchHits && mode !== 'older' && !quiet) searchHits = null;
    save();
   }
   let fresh=state.rows.find(m=>key(m)===selected);
   render(firstLivePage||!quiet||!!previous&&!!fresh&&(previous.read!==fresh.read||previous.flagged!==fresh.flagged));
   liveMailReady=true;
+  if(mode!=='older'&&mode!=='remote')syncDomains();
  }catch(e){
   offline=true;liveMailReady=false;
   if(e.code==='auth-rejected')rejectedUsernameModes.add(alternate||usernameMode);
@@ -515,6 +524,7 @@ async function run(op,el){
  if(fileShelf.actions.has(cmd))return fileShelf.handle(cmd,arg,el);
  if(op==='browseDisk'){closeDialog();await pickAttachment();return}
  if(op==='sendAnyway'){if($('overlay').hidden||!$('overlay').contains(el))return;closeDialog();await send(true);return}
+ if(op==='retryDomainSync'){if(offline||!connected){closeDialog();if(connected)resumeMailbox(true);else account()}else await syncDomains();return}
  if(op==='manageDomains'){openDomainManager();return}
  if(op==='decideDomain'){await applyDomain(el.dataset.domain,el.dataset.decision,el.dataset.manage==='true');return}
  if(op==='undoDomain'){await undoDomain();return}
@@ -545,7 +555,7 @@ async function run(op,el){
  if(op==='apple'||op==='icloud'){await api('accountLink',{apple:op==='apple'});return}
  if(op==='login'||op==='reconnect'){await login(op==='reconnect');return}
  if(op==='disconnect'){
-  if(await api('disconnect')){connected=false;offline=false;liveMailReady=false;connectionIssue=null;inboxTotal=null;$('overlay').hidden=true;render();toast('Disconnected. Your saved mail remains on this Mac.')}
+  if(await api('disconnect')){resetDomainSession();connected=false;offline=false;liveMailReady=false;connectionIssue=null;inboxTotal=null;$('overlay').hidden=true;render();toast('Disconnected. Your saved mail remains on this Mac.')}
   return
  }
  if(op==='compose'){compose();return}
@@ -625,12 +635,17 @@ async function boot(){
  const {connected:configured,usernameMode:mode,reconnectMode:repair,...data}=await api('boot');
  connected=!!configured;reconnectMode=!!repair;rememberUsername({usernameMode:mode});
  Object.assign(state,data);state.pages=Object.assign(Object.create(null),state.pages);
+ // Drop cached metadata that an older app might have indexed as ordinary mail.
+ state.rows=state.rows.filter(m=>m.box?.toLowerCase()!=='buddha mail decisions');
  domainGate.initialize(state);
  applyTheme(state.theme);loaded=true;render();
  if(connected)sync('Inbox','',true);
  else if(reconnectMode)login(true);
  else if(!state.rows.length)account();
- setInterval(()=>{if(connected&&!offline&&!syncing&&!busy&&!activeSend)sync('Inbox','',true)},120000);
+ setInterval(()=>resumeMailbox(true),120000);
+ window.addEventListener('online',()=>resumeMailbox(true));
+ window.addEventListener('focus',()=>resumeMailbox());
+ document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeMailbox()});
  setInterval(()=>{
   const expired = Object.keys(state.snooze).filter(k => state.snooze[k] <= Date.now());
   if(expired.length) {

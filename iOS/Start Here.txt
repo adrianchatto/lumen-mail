@@ -1,4 +1,4 @@
-BUDDHA MAIL FOR IPHONE    •    1.2 (build 6)
+BUDDHA MAIL FOR IPHONE    •    1.2.1 (build 7)
 Inbox zero. Inner peace.
 
 Install or update from your Mac
@@ -28,9 +28,17 @@ With a free Personal Team, provisioning expires after seven days. Connect the ph
 What syncs
 
 • Buddha Mail uses Apple’s IMAP and SMTP servers directly. Archive, Trash and read status change your iCloud mailbox. Reading alone leaves mail unread.
-• Pull down to refresh. The open mailbox also refreshes while the app is active. Search finds recent matches across server folders, including attachment names. There are no background push notifications.
+• Pull down to refresh. The open mailbox and sender decisions also refresh every minute while the app is active. Search finds recent matches across server folders, including attachment names. There are no background push notifications.
 • Your app-specific password stays in your iPhone Keychain. Snoozes sync through iCloud Mail. Drafts, pins, swipe settings and sender groups stay on this iPhone.
 • The reader displays HTML and inline images. Remote images stay blocked until you choose to load them for the open message. Compose sends plain text and accepts files up to 14 MB total. Open unusually large incoming messages at iCloud.com.
+
+Sender review
+
+• Tap Sender review in the Inbox to open the messages waiting for a decision, including mail that is already read. The review count stays visible at Inbox Zero. You can also choose Mailboxes → Sender Review.
+• In a held message, tap Allow or Decline for the sender’s exact domain. In an allowed or declined message, tap the domain to change the choice or choose Review again. Declining keeps mail available under Declined. It does not delete mail or block delivery.
+• Choose Show all to reveal read messages when Unread only is enabled. Sync preserves the active filter, search, read flags and snoozes.
+• Use the same primary iCloud Mail login on each updated device. Existing explicit approvals and declines sync on the first successful refresh. Leave both apps open online for a minute or pull to refresh. Offline changes retry automatically. The newest explicit choice wins. If two older apps disagree without timestamps, Decline wins until you choose again.
+• Buddha Mail saves small draft records directly in a folder named Buddha Mail Decisions in your iCloud Mail account. They contain the sender domain, choice, time, account hash and record identifiers. They are never sent. Other mail apps may show this folder. Leave it in place for sync. Automatic sender history stays on each device.
 
 Files and attachments
 
@@ -42,7 +50,7 @@ Files and attachments
 Desktop features on iPhone
 
 • Open Mailboxes to browse custom server folders, select messages for bulk actions, review sender domains, or open Reminders. Archive marks messages as read by default. Settings lets you turn that off.
-• Use Undo within four seconds to cancel a move. Archive, Trash and moves leave messages recoverable from their destination. Sender review choices stay on this iPhone.
+• Use Undo within four seconds to cancel a move. Archive, Trash and moves leave messages recoverable from their destination.
 • Settings lets you choose System, Light or Dark and add sending aliases already authorised in iCloud Mail. Use the From picker when composing.
 • Downloaded recent mail stays available offline. A fully loaded Inbox with no messages needing attention alternates between two illustrations of the Buddha meditating by a lotus pond and enjoying tea under a pine tree. Snoozed and review-held messages stay in their own views. Searches, unread-only filters and offline views do not trigger Inbox Zero.
 • From a message’s More menu, create a Reminder or share the message to Notes. Reminders access requires your permission.

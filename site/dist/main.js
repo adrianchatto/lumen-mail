@@ -195,22 +195,22 @@ $('#reset-inbox').onclick = () => { reset(); $('#clear-inbox').focus({preventScr
 reset();
 
 const guides = {
-  Mac: ['1.4.0','Universal DMG','Buddha-Mail-1.4.0.dmg','Download for Mac',
+  Mac: ['1.4.1','Universal DMG','Buddha-Mail-1.4.1.dmg','Download for Mac',
     'macOS 13 or later on Apple silicon or Intel. The mail runtime is included.',[
       'Quit any previous version, check the download against the checksums and open the DMG in Finder.',
       'Drag Buddha Mail to Applications. Eject the disk image and open the installed app.',
       'This build is locally signed and has no Apple notarisation. If blocked, review <a href="https://support.apple.com/en-us/102445">Apple’s guidance</a> and verify the source before approving it. Keep your existing Keychain entries.']],
-  Windows: ['1.4.0','x64 EXE','Buddha-Mail-1.4.0-windows-x64.exe','Download for Windows',
+  Windows: ['1.4.1','x64 EXE','Buddha-Mail-1.4.1-windows-x64.exe','Download for Windows',
     '64-bit Windows 10 or 11 with .NET Framework 4.8 and the <a href="https://developer.microsoft.com/en-us/microsoft-edge/webview2/">Edge WebView2 Evergreen Runtime</a>.',[
-      'Quit any previous version. This installer is unsigned. In PowerShell, compare the result with the supplied checksum before running it.<pre>Get-FileHash .\\Buddha-Mail-1.4.0-windows-x64.exe -Algorithm SHA256</pre>',
+      'Quit any previous version. This installer is unsigned. In PowerShell, compare the result with the supplied checksum before running it.<pre>Get-FileHash .\\Buddha-Mail-1.4.1-windows-x64.exe -Algorithm SHA256</pre>',
       'Run the verified EXE and confirm installation for your current Windows account.',
       'Open Buddha Mail from the Start menu. If WebView2 is missing, install the Evergreen Runtime from Microsoft.']],
-  Linux: ['1.4.0','TAR.GZ','Buddha-Mail-1.4.0-linux.tar.gz','Download for Linux',
+  Linux: ['1.4.1','TAR.GZ','Buddha-Mail-1.4.1-linux.tar.gz','Download for Linux',
     'Ubuntu 24.04 or Debian 12 with a graphical desktop and an unlocked keyring.',[
       'Install the desktop dependencies in Terminal.<pre>sudo apt-get update &amp;&amp; sudo apt-get install -y python3 python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-poppler-0.18 python3-gi-cairo python3-cryptography libsecret-tools gnome-keyring</pre>',
-      'Save the package and checksums together. Quit any previous version and run as your regular user in a fresh folder.<pre>grep "  Buddha-Mail-1.4.0-linux.tar.gz$" SHA256SUMS.txt | sha256sum -c - &amp;&amp;\ntar -xzf Buddha-Mail-1.4.0-linux.tar.gz &amp;&amp;\nsh Buddha-Mail-1.4.0/install.sh</pre>',
+      'Save the package and checksums together. Quit any previous version and run as your regular user in a fresh folder.<pre>grep "  Buddha-Mail-1.4.1-linux.tar.gz$" SHA256SUMS.txt | sha256sum -c - &amp;&amp;\ntar -xzf Buddha-Mail-1.4.1-linux.tar.gz &amp;&amp;\nsh Buddha-Mail-1.4.1/install.sh</pre>',
       'Open Buddha Mail from Applications. After installing a new desktop keyring, you may need to sign out and back in.']],
-  iPhone: ['1.2','Xcode project','Buddha-Mail-iPhone-1.2.zip','Get iPhone project',
+  iPhone: ['1.2.1','Xcode project','Buddha-Mail-iPhone-1.2.1.zip','Get iPhone project',
     'You’ll need a Mac with Xcode, an Apple Account and an iPhone running iOS 17 or later.',[
       'On your Mac, check the ZIP against the checksums and unzip it. Open BuddhaMail.xcodeproj in Xcode.',
       'Select the BuddhaMail target. Under Signing &amp; Capabilities, select your Apple development team. Keep the same bundle ID and team when updating.',

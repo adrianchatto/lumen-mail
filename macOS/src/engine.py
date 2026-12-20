@@ -13,6 +13,7 @@ from mail_html import format_message, web_url
 CTX = ssl.create_default_context()
 MAILBOXES = {'Inbox':'INBOX', 'Sent':'Sent Messages', 'Archive':'Archive', 'Trash':'Deleted Messages', 'Junk':'Junk', 'Drafts':'Drafts'}
 MAX_MESSAGE = 34*1024*1024
+DECISION_BOX = 'Buddha Mail Decisions'
 class Problem(Exception): pass
 
 IMAP_MESSAGES = {
@@ -185,6 +186,7 @@ def boxes(im):
         if token.startswith(b'"') and token.endswith(b'"'):token=token[1:-1].replace(b'\\"',b'"').replace(b'\\\\',b'\\')
         name=mailbox_wire(token)
         display=decode_mailbox(token)
+        if display.casefold()==DECISION_BOX.casefold():continue
         for box,default in MAILBOXES.items():
             if ('\\'+box).lower().encode() in flags:found[box]=name
             elif display.lower()==default.lower():found.setdefault(box,name)
@@ -466,12 +468,135 @@ def send(im,folders,user,pw,p):
     except Exception:warn='Sent, but the copy in Sent could not be confirmed.'
     if failed:warn='Sent only to accepted recipients. Rejected: '+', '.join(failed)
     return dict(ok=True,warning=warn)
+# Immutable sender decisions live in one private IMAP mailbox. Nothing is sent
+# over SMTP or written to an Inbox message. The digest identifies the canonical
+# bytes, not the author. Trust comes from authenticated access to this mailbox,
+# the Draft flag and rejecting any message with additional or delivery headers.
+_LEGACY_ID = '0' * 32
+
+def _decision_scope(user):
+    match = re.fullmatch(r'([^@\s]+)@(?:icloud|me|mac)\.com', user.strip().lower())
+    if not match:
+        raise Problem('Connect with your primary iCloud address to sync sender decisions.')
+    return hashlib.sha256(match[1].encode('utf8')).hexdigest()
+
+def _valid_decision(record):
+    if not isinstance(record, dict) or set(record) != {'host','decision','ms','id'}:
+        return False
+    host, decision, ms, ident = (record[k] for k in ('host','decision','ms','id'))
+    if (not isinstance(host,str) or not 3 <= len(host) <= 253 or '.' not in host or
+        not all(re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?', label) for label in host.split('.'))):
+        return False
+    if (decision not in ('allowed','declined','pending') or type(ms) is not int or
+        not 1 <= ms <= int(time.time()*1000) + 86400000 or
+        not isinstance(ident,str) or not re.fullmatch('[0-9a-f]{32}',ident)):
+        return False
+    return (ident == _LEGACY_ID and decision != 'pending') if ms == 1 else ident != _LEGACY_ID
+
+def decision_wire(user,record):
+    if not _valid_decision(record):
+        raise Problem('Invalid sender decision.')
+    body = 'BMD1 {} {host} {decision} {ms} {id}'.format(_decision_scope(user),**record)
+    digest = hashlib.sha256(body.encode('ascii')).hexdigest()
+    return ('From: Buddha Mail <decisions@buddhamail.invalid>\r\n'
+            'Subject: Buddha Mail decision v1\r\n'
+            f'Message-ID: <{digest}@buddhamail.invalid>\r\n\r\n{body}\r\n').encode('ascii')
+
+def parse_decision(user,raw):
+    if not isinstance(raw,bytes) or len(raw) >= 2048:
+        return None
+    try:
+        line = raw.split(b'\r\n\r\n',1)[1].decode('ascii').removesuffix('\r\n')
+        version, scope, host, decision, ms, ident = line.split(' ')
+        if version != 'BMD1' or not re.fullmatch(r'[0-9]{1,15}',ms) or scope != _decision_scope(user):
+            return None
+        record = dict(host=host,decision=decision,ms=int(ms),id=ident)
+        if _valid_decision(record) and raw == decision_wire(user,record):
+            return record
+    except (IndexError,ValueError):
+        pass
+    return None
+
+def _decision_version(record):
+    return record['ms'],record['id'],record['decision']
+
+def _remote_decisions(im,user):
+    found = {}
+    search = guard(im.uid('SEARCH',None,'UNDELETED','DRAFT','SMALLER','2048'))
+    if not search or not isinstance(search[0],bytes):
+        raise Problem('Unable to check saved sender decisions.')
+    ids = search[0].split()
+    if any(not re.fullmatch(rb'[1-9]\d{0,9}',uid) for uid in ids):
+        raise Problem('Unable to check saved sender decisions.')
+    for offset in range(0,len(ids),100):
+        chunk = ids[offset:offset+100]
+        fetched = guard(im.uid('FETCH',b','.join(chunk).decode('ascii'),'(UID FLAGS BODY.PEEK[]<0.2048>)'))
+        unseen = set(chunk)
+        for i,item in enumerate(fetched):
+            if not isinstance(item,tuple):
+                continue
+            meta,raw = item
+            if i+1 < len(fetched) and isinstance(fetched[i+1],bytes):
+                meta += b' ' + fetched[i+1]
+            uid = re.search(rb'\bUID\s+(\d+)\b',meta,re.I)
+            flags = re.search(rb'\bFLAGS\s*\(([^)]*)\)',meta,re.I)
+            if not uid or uid[1] not in unseen or not flags:
+                continue
+            unseen.remove(uid[1])
+            flags = flags[1].lower().split()
+            if b'\\draft' not in flags or b'\\deleted' in flags:
+                continue
+            record = parse_decision(user,raw)
+            if not record:
+                continue
+            host = record['host']
+            if host not in found or _decision_version(record) > _decision_version(found[host]):
+                found[host] = record
+        # Never upload stale state on a partial read. Retry a fresh snapshot.
+        if unseen:
+            raise Problem('Could not read all saved sender decisions. Try refreshing again.')
+    return found
+
+def sync_domains(im,user,records):
+    _decision_scope(user)
+    if not isinstance(records,list) or not all(_valid_decision(record) for record in records):
+        raise Problem('Invalid sender decision.')
+    local = {}
+    for record in records:
+        host = record['host']
+        if host not in local or _decision_version(record) > _decision_version(local[host]):
+            local[host] = record
+    folder = quote(DECISION_BOX)
+    # Never create a folder merely by signing in. Two new clients may race
+    # CREATE, so try EXAMINE again even when the server reports ALREADYEXISTS.
+    status, data = im.select(folder,readonly=True)
+    if status != 'OK':
+        if status != 'NO':
+            guard((status,data))
+        listed = guard(im.list('""',folder))
+        if any(listed):
+            raise Problem('Your sender decisions folder is unavailable.')
+        if not local:
+            return {'records':[]}
+        created = im.create(folder)
+        if created[0] not in ('OK','NO'):
+            guard(created)
+        guard(im.select(folder,readonly=True))
+    found = _remote_decisions(im,user)
+    for host,record in sorted(local.items()):
+        if host in found and _decision_version(found[host]) >= _decision_version(record):
+            continue
+        guard(im.append(folder,r'(\Draft \Seen)',None,decision_wire(user,record)))
+        found[host] = record
+    return {'records':[found[host] for host in sorted(found)]}
+
 def request(p):
     action=p['action']
     if action=='snapshot':return [from_snapshot(m,p['box']) for m in p['messages']]
     user=p['user'];pw=p['password']
     im=login(user,pw,p.get('imapUsernameMode','full'))
     try:
+        if action=='domainSync':return sync_domains(im,user,p.get('records'))
         folders=boxes(im)
         if action=='page':return page(im,folders,p)
         if action=='send':return send(im,folders,user,pw,p)

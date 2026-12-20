@@ -38,7 +38,66 @@ private final class ParityWire:MailWire {
 }
 
 @main struct ProtocolParity {
+    private static func verifyDecisionWire() async throws {
+        let account = "sample@icloud.com"
+        let item = SenderDecision(domain: "example.org", decision: "allowed", ms: 1, id: SenderDecision.legacyID)
+        let payload = item.wire(account: account)
+        let literal = "{\(payload.count)}"
+        let start = ["* OK [UIDVALIDITY 81] current", "A1 OK", "* SEARCH 7", "A2 OK"]
+        let first = ParityWire(start + ["* 1 FETCH (BODY[]<0> \(literal)", " FLAGS (\\Draft) UID 7)", "A3 OK",
+                                         "* OK [UIDVALIDITY 81] current", "A4 OK", "* SEARCH 7", "A5 OK",
+                                         "* OK [UIDVALIDITY 88] changed", "A6 OK", "* SEARCH 7", "A7 OK",
+                                         "* 1 FETCH (UID 7 FLAGS (\\Draft \\Seen) BODY[]<0> \(literal)", ")", "A8 OK"],
+                               literals: [payload, payload])
+        try first.secure()
+        let imap = IMAP(first)
+        let result = try await imap.readDecisionSnapshot(account: account, cached: nil, canCreate: true)
+        try require(result.records[7] == item && first.written[0].contains("EXAMINE \"Buddha Mail Decisions\"") &&
+                    first.written[1].contains("UID SEARCH UNDELETED DRAFT SMALLER 2048") &&
+                    first.written[2].contains("BODY.PEEK[]<0.2048>"),
+                    "Parse a decision with flags and UID after its literal using bounded, read-only IMAP")
+        let cached = try await imap.readDecisionSnapshot(account: account, cached: result, canCreate: true)
+        try require(cached.records[7] == item && first.written.count == 5, "Polling skips unchanged UIDs")
+        let changed = try await imap.readDecisionSnapshot(account: account, cached: cached, canCreate: true)
+        try require(changed.records[7] == item && first.written.count == 8, "Changing UIDVALIDITY forces a fresh read")
+        for attributes in ["UID 7", "FLAGS (\\Draft)"] {
+            let broken = ParityWire(start + ["* 1 FETCH (\(attributes) BODY[]<0> \(literal)", ")", "A3 OK"], literals: [payload])
+            try broken.secure()
+            let records = try? await IMAP(broken).readDecisions(account: account)
+            try require(records == nil && broken.written.count == 3, "Incomplete FETCH metadata stops reconciliation before any stale upload")
+        }
+        for flags in ["\\Draft \\Deleted", "\\Seen"] {
+            let unsafe = ParityWire(start + ["* 1 FETCH (UID 7 FLAGS (\(flags)) BODY[]<0> \(literal)", ")", "A3 OK"], literals: [payload])
+            try unsafe.secure()
+            let records = try await IMAP(unsafe).readDecisions(account: account)
+            try require(records.isEmpty, "Ignore deleted and non-draft messages in the decision folder")
+        }
+        let wrongUID = ParityWire(["* OK [UIDVALIDITY 81]", "A1 OK", "* SEARCH 7 xyz", "A2 OK"])
+        try wrongUID.secure()
+        let malformed = try? await IMAP(wrongUID).readDecisions(account: account)
+        try require(malformed == nil && wrongUID.written.count == 2, "A malformed SEARCH cannot trigger a stale upload")
+        let retry = ParityWire(["A1 NO missing", "A2 OK", "A3 NO already exists", "* OK [UIDVALIDITY 12]", "A4 OK",
+                                "* SEARCH", "A5 OK", "+ ready", "A6 OK"])
+        try retry.secure()
+        let writer = IMAP(retry)
+        let empty = try await writer.readDecisions(account: account)
+        try await writer.appendDecision(item, account: account)
+        try require(empty.isEmpty && retry.written[2].contains("CREATE") && retry.written[3].contains("EXAMINE") &&
+                    retry.written[5].contains("APPEND \"Buddha Mail Decisions\" (\\Draft \\Seen) \(literal)") &&
+                    Data(retry.written[6].utf8) == payload,
+                    "Concurrent creation recovers and writes one canonical draft with no SMTP delivery")
+        let noChoices = ParityWire(["A1 NO missing", "A2 OK"])
+        try noChoices.secure()
+        _ = try await IMAP(noChoices).readDecisionSnapshot(account: account, cached: nil, canCreate: false)
+        try require(noChoices.written.count == 2, "No remote folder is created before the first explicit decision")
+        let inaccessible = ParityWire(["A1 NO denied", "* LIST () \"/\" \"Buddha Mail Decisions\"", "A2 OK"])
+        try inaccessible.secure()
+        let unavailable = try? await IMAP(inaccessible).readDecisions(account: account)
+        try require(unavailable == nil && inaccessible.written.count == 2, "A denied folder cannot trigger an upload")
+    }
+
     static func main() async throws {
+        try await verifyDecisionWire()
         let login=Login(user:"test@icloud.com",password:"aaaa-bbbb-cccc-dddd")
         let message=Data("From: Test <test@example.test>\r\nX-Original-To: alias@example.test\r\nDelivered-To: test@icloud.com\r\nSubject: Older message\r\n\r\nHello".utf8)
         let inboxFirst = ParityWire(["* OK IMAP", "A1 OK", "* OK [UIDVALIDITY 8]", "A2 OK",
@@ -74,6 +133,7 @@ private final class ParityWire:MailWire {
         try require(shared == cleared && migrate.written.count == 2, "Migration respects the other device’s cancellation")
         let server=ParityWire([
             "* OK IMAP","A1 OK","* CAPABILITY IMAP4REV1 MOVE UIDPLUS","A2 OK",
+            "* LIST () \"/\" \"Buddha Mail Decisions\"",
             "* LIST (\\Noselect) \"/\" \"Parent\"",
             "* LIST () \"/\" \"Parent/Project &AOk-\"",
             "* LIST () \"/\" \"Team \\\"Notes\\\"\"",

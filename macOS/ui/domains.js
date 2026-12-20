@@ -26,14 +26,39 @@
 
   function domain(message) { return message ? domainFromAddress(message.fromAddr) : ''; }
 
+  const legacyID = '0'.repeat(32);
+  function accountKey(user) {
+    return (user || '').trim().toLowerCase().replace(/@(icloud|mac|me)\.com$/,'@icloud.com');
+  }
+
   function ensure(state) {
-    if (!state.domainReview || typeof state.domainReview !== 'object') {
+    const owner = state.user || '';
+    const prior = state.domainReview;
+    if (!prior || typeof prior !== 'object' || Array.isArray(prior) ||
+        (typeof prior.account === 'string' && prior.account !== owner && accountKey(prior.account) !== accountKey(owner))) {
       state.domainReview = { version: 1, decisions: {}, known: {}, cursor: { valid: '', uid: 0 }, seeded: false };
     }
     const review = state.domainReview;
     if (!review.decisions || typeof review.decisions !== 'object') review.decisions = {};
     if (!review.known || typeof review.known !== 'object') review.known = {};
     if (!review.cursor || typeof review.cursor !== 'object') review.cursor = { valid: '', uid: 0 };
+    review.account = owner;
+    if (review.version !== 2 || !review.records || typeof review.records !== 'object' || Array.isArray(review.records)) {
+      review.records = {};
+      // A legacy 'pending' might be an automatically held message. Only the
+      // two explicit choices can migrate. Never upload known sender history.
+      for (const [value,decision] of Object.entries(review.decisions)) {
+        const host=normalizeDomain(value);
+        if (!['allowed','declined'].includes(decision) || !host) continue;
+        if (value !== host) delete review.decisions[value];
+        const legacy={host,decision,ms:1,id:legacyID};
+        if (newer(legacy,review.records[host])) {
+          review.records[host] = legacy;
+          review.decisions[host] = decision;
+        }
+      }
+      review.version = 2;
+    }
     return review;
   }
 
@@ -122,8 +147,42 @@
     const review = initialize(state);
     const host = normalizeDomain(value);
     if (!host || !['allowed', 'declined', 'pending'].includes(decision)) return false;
+    const ms = Math.max(Date.now(), (review.records[host]?.ms || 0) + 1);
+    review.records[host] = {host,decision,ms,id:crypto.randomUUID().replaceAll('-','')};
     review.decisions[host] = decision;
     return true;
+  }
+
+  function valid(record) {
+    if (!record || typeof record !== 'object') return false;
+    const {host,decision,ms,id} = record;
+    return !!host && normalizeDomain(host) === host && ['allowed','declined','pending'].includes(decision) &&
+      Number.isSafeInteger(ms) && ms >= 1 && ms <= Date.now() + 86400000 &&
+      typeof id === 'string' && /^[0-9a-f]{32}$/.test(id) &&
+      (ms === 1 ? id === legacyID && decision !== 'pending' : id !== legacyID);
+  }
+
+  function newer(a,b) {
+    if (!b || a.ms !== b.ms) return !b || a.ms > b.ms;
+    return a.id !== b.id ? a.id > b.id : a.decision > b.decision;
+  }
+
+  function records(state) {
+    const review = ensure(state);
+    return Object.values(review.records).filter(valid).map(({host,decision,ms,id})=>({host,decision,ms,id}));
+  }
+
+  function merge(state, incoming) {
+    const review = ensure(state);
+    let changed = false;
+    for (const item of incoming) {
+      if (!valid(item) || !newer(item,review.records[item.host])) continue;
+      const {host,decision,ms,id} = item;
+      review.records[host] = {host,decision,ms,id};
+      review.decisions[host] = decision;
+      changed = true;
+    }
+    return changed;
   }
 
   function domains(state, decision) {
@@ -131,7 +190,7 @@
     return Object.keys(decisions).filter(host => Object.hasOwn(decisions, host) && decisions[host] === decision).sort();
   }
 
-  const api = { domain, initialize, ingest, status, decide, domains };
+  const api = { domain, initialize, ingest, status, decide, domains, records, merge };
   root.domainGate = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
