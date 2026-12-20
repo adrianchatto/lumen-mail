@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs the Buddha Mail release for the current user.
 set -euo pipefail
-version=1.3.0
+version=1.4.0
 repo=adrianchatto/lumen-mail
 base="Buddha-Mail-$version"
 case "$(uname -s)" in
@@ -91,7 +91,9 @@ else
 import gi, cryptography
 gi.require_version("Gtk","3.0")
 gi.require_version("WebKit2","4.1")
-from gi.repository import Gtk, WebKit2
+gi.require_version("Poppler","0.18")
+gi.require_foreign("cairo")
+from gi.repository import Gtk, WebKit2, Poppler
 PY
   [[ -x /usr/bin/secret-tool ]] || { echo "Install libsecret-tools before continuing." >&2; exit 1; }
   tar xzf "$package" -C "$work"

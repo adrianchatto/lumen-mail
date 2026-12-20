@@ -222,7 +222,7 @@ function reader(){
  (m.box==='Trash'?'':button('trash','trash','Move to Trash','danger'))+
  '<div class="sep"></div>'+button('reply','reply','Reply (R)')+button('forward','forward','Forward (F)')+button('mailMore','more','Move, create reminder or save note');
  let links=m.links?.length?'<details><summary>Links in this message ('+m.links.length+')</summary>'+m.links.map((l,i)=>'<button class="link" data-do="link-'+i+'">'+icon('link',16)+'<span class="cut">'+esc(l.title)+'</span><small class="cut">'+esc(l.host)+'</small></button>').join('')+'</details>':'';
- let files=m.files.map((f,i)=>'<button class="file" data-do="file-'+i+'">'+icon('clip')+'<span class="cut">'+esc(f.name)+'</span><small>'+(f.size?Math.ceil(f.size/1024)+' KB':'Attachment')+'</small>'+icon('download',16)+'</button>').join('');
+ let files=fileShelf.markup(m.files);
  let recipients=m.to.map(v=>senders().some(a=>a.toLowerCase()===v.toLowerCase())?'me':v).join(', ');
  let sender=local?'Local draft':m.name||m.fromAddr||'Unknown sender';
  const tags='<div class="tags">'+(m.box==='Inbox'?'<button class="pill color" data-do="category" style="--accent:'+tag[1]+'">'+icon(tag[0],14)+cat+icon('down',12)+'</button>':'<span class="pill">'+(local?'Draft':esc(m.box))+'</span>')+(pin?'<span class="pill pin">'+icon('pin',12)+'Pinned</span>':'')+(sleepy(m)?'<span class="pill">Until '+when(snoozeWake(m),true)+'</span>':'')+'</div>';
@@ -416,12 +416,12 @@ function outgoingBody(d){
 function draftData(){
  if(!editing)return null;
  let draft={fromAddress:$('from').value,id:editing.id,mid:editing.mid,date:Date.now(),files:attachments.map(f=>f.name),
- quote:editing.quote,includeQuote:$('includeQuote').checked};
+ quote:editing.quote,inheritedSubject:editing.inheritedSubject,includeQuote:$('includeQuote').checked};
  for(let k of fieldIDs)draft[k]=$(k).value;
  return draft;
 }
-async function persist(){
- if(!editing||activeSend)return;
+async function persist(duringSend=false){
+ if(!editing||activeSend&&duringSend!==true)return;
  let d=draftData();
  if(!fieldIDs.some(k=>d[k])&&!d.files.length&&!state.drafts.some(v=>v.id===d.id))return;
  state.drafts=[d,...state.drafts.filter(v=>v.id!==d.id)];
@@ -445,12 +445,13 @@ function compose(kind='new',m){
    d.cc=[...new Set([...m.to,...m.cc])].filter(s=>!skip.includes(s.toLowerCase())).join(', ');
   }
   d.subject=((fwd?/^fw(d)?:/i:/^re:/i).test(m.subject)?'':fwd?'Fwd: ':'Re: ')+m.subject;
+  d.inheritedSubject=d.subject;
   if(!fwd)d.mid=m.mid;
   d.quote=fwd?'---------- Forwarded message ----------\nFrom: '+m.fromAddr+'\nDate: '+when(m.date,true)+'\nSubject: '+m.subject+'\nTo: '+m.to.join(', ')+'\n\n'+m.body:
   'On '+when(m.date,true)+', '+(m.name||m.fromAddr)+' <'+m.fromAddr+'> wrote:\n'+m.body.split('\n').map(s=>'> '+s).join('\n');
   if(m.partial||fwd&&m.files.length)toast((m.partial?'Only the saved excerpt is included. ':'')+(fwd&&m.files.length?'Add any attachments manually.':''));
  }
- editing={id:d.id,mid:d.mid||'',quote:d.quote||''};
+ editing={id:d.id,mid:d.mid||'',quote:d.quote||'',inheritedSubject:d.inheritedSubject||''};
  $('quote').hidden=!editing.quote;$('quotedText').textContent=editing.quote;
  $('includeQuote').checked=d.includeQuote!==false;showQuote(false);
  attachments=(d.files||[]).map(name=>({name,id:''}));
@@ -474,20 +475,36 @@ function finish(discard=false){
  for(let k of fieldIDs)$(k).value='';
  render(box==='Drafts')
 }
-async function send(){
- if(!editing||activeSend)return;
- let d=draftData();
+async function send(override=false){
+ if(!editing||activeSend||!$('overlay').hidden)return;
+ const d=draftData();
  if(!d.to.trim()&&!d.cc.trim()&&!d.bcc.trim()){toast('Enter at least one recipient.');return}
  if(attachments.some(f=>!f.id)){toast('Remove and reattach saved files before sending.');return}
- await persist();
- if(!connected){account('Your draft is saved. Connect to iCloud, then click Send again.');return}
- activeSend=true;$('composer').inert=true;$('draftStatus').textContent='Confirming send…';
+ if(!connected){await persist();account('Your draft is saved. Connect to iCloud, then click Send again.');return}
+ if(!override&&!attachments.length&&mentionsAttachment(d)){
+  modal('<div class="flex"><div class="cloud">'+icon('clip',24)+'</div><span class="space"></span>'+button('close','x','Back to message')+'</div>'+
+   '<h3>Forgot an attachment?</h3><p>You mentioned an attachment, but no files are attached.</p>'+
+   action('browseDisk','Attach a file','primary','clip')+action('sendAnyway','Send anyway','more'));
+  $('overlay').querySelector('[data-do=browseDisk]').focus();
+  return;
+ }
+ // Claim this send synchronously, before even the first draft save yields.
+ activeSend=true;clearTimeout(savingTimer);$('composer').inert=true;
  try{
-  const {quote,includeQuote,...message}=d;
-  let res=await api('send',{...message,body:outgoingBody(d),ids:attachments.map(f=>f.id)});
+  await persist(true);
+  $('draftStatus').textContent='Sending…';
+  const {quote,includeQuote,inheritedSubject,...message}=d;
+  const res=await api('send',{...message,body:outgoingBody(d),ids:attachments.map(f=>f.id)});
   if(res?.ok){finish(true);toast(res.warning||'Message sent.');if(box==='Sent')sync('Sent','',true)}
  }catch(e){fail(e)}
- finally{activeSend=false;$('composer').inert=false;$('draftStatus').textContent='Saved locally'}
+ finally{activeSend=false;$('composer').inert=false;$('draftStatus').textContent=editing?'Draft':' '}
+}
+async function pickAttachment(){
+ const draft=editing;
+ if(!draft)return;
+ const chosen=await api('attach');
+ if(editing!==draft||activeSend||!chosen?.length)return;
+ attachments=attachments.concat(chosen);showAttachments();await persist();
 }
 function confirmDiscard(id){
  modal('<h3>Discard this draft?</h3><p>This removes the draft from this Mac.</p>'+action('discardYes-'+id,'Discard draft','primary')+action('close','Keep draft','more'))
@@ -495,6 +512,9 @@ function confirmDiscard(id){
 async function run(op,el){
  let m=current(),[cmd,arg]=op.split('-');
  if(activeSend)return;
+ if(fileShelf.actions.has(cmd))return fileShelf.handle(cmd,arg,el);
+ if(op==='browseDisk'){closeDialog();await pickAttachment();return}
+ if(op==='sendAnyway'){if($('overlay').hidden||!$('overlay').contains(el))return;closeDialog();await send(true);return}
  if(op==='manageDomains'){openDomainManager();return}
  if(op==='decideDomain'){await applyDomain(el.dataset.domain,el.dataset.decision,el.dataset.manage==='true');return}
  if(op==='undoDomain'){await undoDomain();return}
@@ -542,7 +562,7 @@ async function run(op,el){
   else{state.drafts=state.drafts.filter(v=>v.id!==id);save();render()}
   return
  }
- if(op==='attach'){attachments=attachments.concat(await api('attach'));showAttachments();persist();return}
+ if(op==='attach'){await pickAttachment();return}
  if(cmd==='remove'){attachments.splice(+arg,1);showAttachments();persist();return}
  if(op==='send'){await send();return}
  if(op==='quickarchive'||op==='quickpin'){await change(shown.find(v=>key(v)===el.closest('.row').dataset.key),op.slice(5));return}
@@ -561,23 +581,18 @@ async function run(op,el){
  if(cmd==='later'){await later(m,+arg);return}
  if(['reply','replyAll','forward','edit'].includes(op)){compose(op,m);return}
  if(cmd==='link'){await api('link',{url:m.links[+arg].url});return}
- if(cmd==='file'){
-  if(!connected){account('Connect to download attachments from iCloud.');return}
-  if(!m.uid){toast('Refreshing the mailbox. Open the attachment again.');await sync(m.box);return}
-  if(m.partial){toast('Wait for the full message to load.');return}
-  toast('Downloading attachment…');let saved=await api('file',{...refs(m),index:m.files[+arg].index});$('toast').hidden=true;if(saved)toast('Attachment saved.');return
- }
+
 }
 document.addEventListener('click',e=>{
  let el=e.target.closest('[data-do]');
  if(!el||!$('pop').contains(el))$('pop').hidden=true;
  if(e.target===$('overlay'))closeDialog();
- if(!el||!loaded)return;
+ if(!el||!loaded||!$('overlay').hidden&&!$('overlay').contains(el))return;
  if($('pop').contains(el))$('pop').hidden=true;
  if($('toast').contains(el))$('toast').hidden=true;
  run(el.dataset.do,el).catch(fail)
 });
-$('search').addEventListener('input',()=>{selection.clear();if(editing)finish();filter='All';searchHits=null;selected='';$('list').scrollTop=0;render()});
+$('search').addEventListener('input',()=>{if(activeSend)return;selection.clear();if(editing)finish();filter='All';searchHits=null;selected='';$('list').scrollTop=0;render()});
 $('composer').addEventListener('input',()=>{clearTimeout(savingTimer);$('draftStatus').textContent='Saving…';savingTimer=setTimeout(persist,280)});
 window.addEventListener('resize',()=>$('pop').hidden=true);
 function shortcut(k){
@@ -590,7 +605,7 @@ function shortcut(k){
 }
 document.addEventListener('keydown',e=>{
  if(!loaded||activeSend)return;
- if(!$('organizer').hidden&&$('overlay').hidden)return;
+ if(!$('organizer').hidden&&$('overlay').hidden){if(e.key==='Escape'&&fileShelf.visible())showMail();return}
  if(e.key==='Enter'&&e.target.matches('a[role=link]')){e.target.click();return}
  if(e.key==='Escape'){
   if(!$('overlay').hidden)closeDialog();

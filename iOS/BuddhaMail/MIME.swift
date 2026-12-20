@@ -187,9 +187,9 @@ enum MIME {
             let attached = kind(disposition) == "attachment"
             let inline = !attached && !cid.isEmpty && inlineTypes.contains(media)
                 && (related || kind(disposition) == "inline" || file == nil)
-            if attached || (file != nil && !inline && !root) {
+            if attached || media == "application/pdf" || (file != nil && !inline && !root) {
                 guard let raw = partial ? Data() : transferDecoded(bytes, fields, partial: false) else { return BodyParts() }
-                let hint = decoded((file ?? "Attachment").replacing(#"^utf-8'[^']*'"#, ""))
+                let hint = decoded((file ?? (media == "application/pdf" ? "Attachment.pdf" : "Attachment")).replacing(#"^utf-8'[^']*'"#, ""))
                 let safe = (hint.removingPercentEncoding ?? hint).replacing(#"[/\\:\x00-\x1f]"#, "_")
                 message.files.append(Enclosure(name: safe.isEmpty ? "Attachment" : String(safe.prefix(150)), bytes: raw))
                 return BodyParts()

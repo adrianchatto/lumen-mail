@@ -25,8 +25,11 @@ class Windows:
     def open_url(self, url):
         return native('link', url=url)
 
-    def pick_files(self):
-        return native('pick')
+    def pick_files(self, pin=False):
+        return native('pick', pin=pin)
+
+    def preview_file(self, filename, mime, data):
+        return native('preview', filename=filename, mime=mime, data=base64.b64encode(data).decode('ascii'))
 
     def save_file(self, filename, data):
         return native('save', filename=filename, data=base64.b64encode(data).decode('ascii'))

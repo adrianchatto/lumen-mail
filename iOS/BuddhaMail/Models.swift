@@ -71,11 +71,38 @@ struct Draft:Identifiable,Codable {
     var id=UUID()
     var to="",cc="",bcc="",subject="",body="",original="",inReplyTo=""
     var from:String?
+    var inheritedSubject: String?
     var includeOriginal=true
     var files:[Enclosure]=[]
     var modified=Date()
     var empty:Bool { to+cc+bcc+subject+body == "" && files.isEmpty }
 }
+extension Draft {
+    var needsAttachmentReminder: Bool {
+        guard files.isEmpty else { return false }
+        var text = [String]()
+        let legacyReply = inheritedSubject == nil && !original.isEmpty &&
+            subject.range(of: #"(?i)^\s*(?:re|fwd?):"#, options: .regularExpression) != nil
+        if subject != inheritedSubject && !legacyReply { text.append(subject) }
+        // The original reply/forward is held separately. Also ignore pasted
+        // quotation blocks, signatures and inherited headers in the editor.
+        for line in body.components(separatedBy: .newlines) {
+            let trimmed = line.trimmed
+            if trimmed.hasPrefix(">") { continue }
+            if trimmed == "--" || trimmed.range(of: #"(?i)^(?:on .+ wrote:|[- ]*(?:original|forwarded) message[- ]*|begin forwarded message:)$"#, options: .regularExpression) != nil { break }
+            text.append(trimmed)
+        }
+        let negative = #"(?i)\b(?:no (?:files? )?attach(?:ed|ments?)|without (?:an? |any )?attachments?|not (?:an? )?attach(?:ed|ing|ments?)|nothing (?:is )?attached|(?:do not|don’t|don't) attach|(?:haven't|haven’t|didn't|didn’t) attach(?:ed)?)\b"#
+        let requests = #"(?i)\b(?:(?:please|kindly|(?:could|would|can|will) you(?: please)?(?: mind)?)\s+(?:attach(?:ing)?\b|(?:send|forward|share|include)\b[^.?!\n]{0,100}\bas (?:an? )?attachments?\b)|(?:please |kindly )?(?:let me know|tell me) if (?:you|i) should attach\b)"#
+        let mention = #"(?i)\b(?:attach(?:ed|ing|ments?)?|enclos(?:ed|ing|ures?)|please find (?:the |my |our |your )?(?:file|document|pdf|spreadsheet|invoice|report)|(?:i[’']?ve |i have |we have |we[’']?ve )?included (?:an? |the |my |our )?(?:files?|pdfs?|documents?|spreadsheets?))\b"#
+        return text.contains { line in
+            let clean = line.replacingOccurrences(of: requests, with: "", options: .regularExpression)
+                .replacingOccurrences(of: negative, with: "", options: .regularExpression)
+            return clean.range(of: mention, options: .regularExpression) != nil
+        }
+    }
+}
+
 enum ReplyMode {case reply,all,forward}
 struct Message:Identifiable, Codable {
     var folder:Mailbox
@@ -120,6 +147,7 @@ struct Message:Identifiable, Codable {
         let forward=mode == .forward
         let prefix=forward ? "Fwd: " : "Re: "
         d.subject=(subject.lowercased().hasPrefix(prefix.lowercased()) ? "" : prefix)+subject
+        d.inheritedSubject = d.subject
         if !forward {
             d.to=folder == .sent ? to : (replyTo.isEmpty ? address : replyTo)
             d.inReplyTo=mid

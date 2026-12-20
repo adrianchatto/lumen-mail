@@ -1,5 +1,7 @@
 import Cocoa
 import WebKit
+import PDFKit
+import CryptoKit
 extension App {
     func qaMailbox()->Dict {
         let fixtures=[
@@ -66,7 +68,43 @@ extension App {
         }
         print("Editable reconnect address accepts legacy aliases and rejects unrelated mailboxes")
     }
+    func testNativeFiles() throws {
+        let dir=fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {try? fm.removeItem(at:dir)}
+        let shelf=FileShelf(directory:dir,key:SymmetricKey(size:.bits256))
+        let sample=NSView(frame:NSRect(x:0,y:0,width:220,height:100))
+        let file=FileCopy("../../Review.pdf",sample.dataWithPDF(inside:sample.bounds))
+        let preview=try FilePreview.view(for:file)
+        precondition(file.name=="Review.pdf" && preview is PDFView)
+        let html=Data("<script>throw Error()</script>".utf8)
+        for name in ["index.html","script.command","fake.pdf","fake.jpg"] {
+            precondition((try? FilePreview.view(for:FileCopy(name,html))) == nil)
+        }
+        let list=try shelf.add([file,file],source:"mail")
+        precondition(list.count==1)
+        let id=list[0].id.uuidString
+        let reopened=FileShelf(directory:dir,key:shelf.key)
+        let saved=try reopened.copy(id)
+        let raw=try Data(contentsOf:dir.appendingPathComponent(id+".sealed"))
+        let index=try Data(contentsOf:dir.appendingPathComponent("Index.sealed"))
+        precondition(saved.bytes==file.bytes && raw.range(of:Data("%PDF-".utf8))==nil)
+        precondition(index.range(of:Data(file.name.utf8))==nil)
+        precondition((try? FileShelf(directory:dir,key:SymmetricKey(size:.bits256)).entries())==nil)
+        let parts=try reopened.attachments([id])
+        precondition(parts[0]["data"] as? String==file.bytes.base64EncodedString())
+        let local=dir.appendingPathComponent("Shopping.txt")
+        try Data("Tea and milk".utf8).write(to:local)
+        let picked=try reopened.pick([local])
+        try fm.removeItem(at:local)
+        let text=try reopened.copy(picked[0].id.uuidString)
+        let textView=try FilePreview.view(for:text)
+        precondition(picked.count==2 && textView is NSScrollView)
+        let rest=try reopened.unpin(id)
+        precondition(rest.count==1 && (try? shelf.copy(id))==nil)
+        print("Native PDF and text previews, unsupported files, encrypted pin persistence, deduplication, attachment and unpin passed")
+    }
     func startTests() {
+        do {try testNativeFiles()} catch {print(error);exit(1)}
         testReconnectAddress()
         testIMAPUsernamePolicy()
         do {
@@ -100,7 +138,7 @@ extension App {
         web.evaluateJavaScript("typeof loaded !== 'undefined' && loaded && !!document.querySelector('.chosen')") { result,err in
             if (result as? Bool)==true {
                 if CommandLine.arguments.contains("--formatted-only") { self.testFormattedMail() }
-                else { self.capture("inbox"){ self.runTests() } } }
+                else { self.capture("inbox"){ self.testFiles() } } }
             else {DispatchQueue.main.asyncAfter(deadline:.now()+0.25){self.waitForMailbox()}}
         }
     }
@@ -112,6 +150,70 @@ extension App {
                 try? png.write(to:URL(fileURLWithPath:"build/"+name+".png"))
             } else {print(error ?? "Snapshot failed")}
             then()
+        }
+    }
+    func testFiles() {
+        let js=#"""
+        const ok=(c,label)=>{if(!c)throw Error(label)};
+        const invoke=op=>run(op,document.querySelector('[data-do="'+op+'"]'));
+        for(const body of ['I have attached the agenda','I’m attaching our plans','Please find the PDF','Enclosed is a map','See attachments']){
+          ok(mentionsAttachment({body}),body);
+        }
+        for(const body of ['Thanks!','No attachments here','I haven’t attached anything','Please attach it','Can you attach a map?',
+           'Would you mind attaching it?','Please send this as an attachment','Thanks\n> See attached','Okay\n-- \nAttached is a PDF',
+           'Thanks\nOn Monday Pat wrote:\nFile attached','Begin forwarded message:\nEnclosed is a map']){
+          ok(!mentionsAttachment({body}),body);
+        }
+        ok(mentionsAttachment({subject:'Agenda attached'}),'subject mention');
+        ok(!mentionsAttachment({subject:'Re: attached',inheritedSubject:'Re: attached',quote:'Please see attached'}),'old subject and quote');
+        const orig=api,oldRows=state.rows,oldSelected=selected,oldWide=state.wideEditor,oldDrafts=state.drafts;
+        const sent=[],operations=[],pins=[{id:'p1',name:'Review notes.pdf',size:5678,source:'mail'}];
+        api=async(action,p)=>{
+          if(action==='send'){sent.push(p);return {ok:true}}
+          if(action==='file'){operations.push([p.index,p.mode]);return p.mode==='pin'?pins:true}
+          if(action==='pinnedFiles'){
+            if(p.op==='pick')pins.push({id:'p2',name:'Travel itinerary.txt',size:1203,source:'local'});
+            if(p.op==='attach')return {id:'handle',name:pins[0].name};
+            if(p.op==='unpin')pins.splice(pins.findIndex(f=>f.id===p.id),1);
+            return pins;
+          }
+          return orig(action,p);
+        };
+        connected=true;
+        const msg={...current(),valid:'42',uid:123,files:[{name:'Review notes.pdf',size:5678,index:3}]};
+        state.rows=[msg];selected=key(msg);render();
+        await invoke('file-0');await invoke('saveFile-0');await invoke('pinFile-0');
+        ok(JSON.stringify(operations)==='[[3,"preview"],[3,"save"],[3,"pin"]]','attachment handling and MIME index');
+        await invoke('Files');await invoke('pickFiles');
+        ok(fileShelf.visible()&&document.querySelectorAll('.shelf-results .file-row').length===2,'two file sources');
+        const filterInput=document.querySelector('.shelf-search input');
+        filterInput.value='review';filterInput.dispatchEvent(new Event('input'));
+        ok(document.querySelectorAll('.shelf-results .file-row').length===1,'search pins');
+        await invoke('mailPin-0');
+        ok(editing&&attachments[0].id==='handle','compose from pin');
+        $('to').value='recipient@example.test';$('body').value='Here’s the attached file.';
+        await send();ok(sent.length===1&&sent[0].ids[0]==='handle','deliver with pin');
+        compose();$('to').value='recipient@example.test';$('body').value='Hi there!';
+        await Promise.all([send(),send()]);ok(sent.length===2&&!editing,'direct send only once');
+        compose();$('to').value='recipient@example.test';$('body').value='See attached.';
+        await send();ok(sent.length===2&&!$('overlay').hidden&&!!document.querySelector('[data-do=sendAnyway]'),'missing attachment reminder');
+        await invoke('sendAnyway');ok(sent.length===3&&!editing,'send anyway');
+        compose();await invoke('attachPin');await invoke('choosePin-0');
+        ok(attachments[0].id==='handle','attach from composer');finish(true);
+        await invoke('Files');await invoke('removePin-1');await invoke('confirmUnpin');
+        ok(document.querySelectorAll('.shelf-results .file-row').length===1,'unpin');
+        await invoke('pickFiles');
+        api=orig;connected=false;state.rows=oldRows;selected=oldSelected;state.drafts=oldDrafts;state.wideEditor=oldWide;
+        $('toast').hidden=true;render();
+        return 'File controls, composer pins, send reminder exceptions and double-send prevention passed';
+        """#
+        web.callAsyncJavaScript(js,arguments:[:],in:nil,in:.page){result in
+            switch result {
+            case .failure(let error):print((error as NSError).userInfo);exit(1)
+            case .success(let answer):print(answer);self.capture("files"){
+                self.web.evaluateJavaScript("showMail();render()"){_,_ in self.runTests()}
+            }
+            }
         }
     }
     func runTests(){

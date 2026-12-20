@@ -209,7 +209,12 @@ def rawparts(m):
         except Exception:name=None
         if name or part.get_content_disposition()=='attachment':
             data=part.get_payload(decode=True) or b''
-            result.append(({'name':name or 'Attachment','size':len(data),'index':len(result)},data))
+            # Keep the index stable across list, preview, pin and Save As.
+            content_type=part.get_content_type().lower()
+            if not name:
+                fallback={'application/pdf':'.pdf','image/png':'.png','image/jpeg':'.jpg','image/gif':'.gif','text/plain':'.txt'}
+                name='Attachment'+fallback.get(content_type,'')
+            result.append(({'name':name,'type':content_type,'size':len(data),'index':len(result)},data))
     return result
 SNOOZE_PREFIX = '$LumenSnooze-v1-'
 
@@ -325,8 +330,11 @@ def fetch_one(im,p,valid):
             flags,raw=row
             if p['action']=='file':
                 files=rawparts(email.message_from_bytes(raw,policy=email.policy.default))
-                item,blob=files[int(p['index'])]
-                return dict(name=item['name'],data=base64.b64encode(blob).decode())
+                index=p.get('index')
+                if type(index) is not int or not 0<=index<len(files):
+                    raise Problem('This attachment is unavailable. Refresh the message and try again.')
+                item,blob=files[index]
+                return dict(name=item['name'],type=item['type'],data=base64.b64encode(blob).decode())
             return parse(raw,flags,p['box'],int(uid),valid)
     raise Problem('Message unavailable. Refresh and try again.')
 def modify(im,folders,p):
@@ -424,6 +432,18 @@ def compose(user,p):
         if size>14*1024*1024:raise Problem('Attachments must total 14 MB or less.')
         mt=(mimetypes.guess_type(path.name)[0] or 'application/octet-stream').split('/')
         m.add_attachment(path.read_bytes(),maintype=mt[0],subtype=mt[1],filename=path.name)
+    # Native clients supply decrypted copies directly over the private worker
+    # pipe. Neither the web view nor a temporary file sees the file contents.
+    for pinned in p.get('pinnedAttachments',[]):
+        name=pinned.get('name','')
+        if not name or any(c in name for c in ('/',chr(92),chr(0),'\r','\n')) or name in ('.','..'):
+            raise Problem('Check the pinned filename.')
+        try:data=base64.b64decode(pinned['data'],validate=True)
+        except (ValueError,KeyError,TypeError):raise Problem('Reattach the pinned file before sending.')
+        size+=len(data)
+        if size>14*1024*1024:raise Problem('Attachments must total 14 MB or less.')
+        mt=(mimetypes.guess_type(name)[0] or 'application/octet-stream').split('/')
+        m.add_attachment(data,maintype=mt[0],subtype=mt[1],filename=name)
     return m,list(dict.fromkeys(dest))
 def send(im,folders,user,pw,p):
     m,dest=compose(user,p);sender=str(m['From']);wire=m.as_bytes()

@@ -8,7 +8,7 @@ OUT = Path(os.environ.get('BUDDHA_MAIL_BUILD', os.environ.get('LUMEN_BUILD', HER
 OUT.mkdir(parents=True, exist_ok=True)
 ASSETS = OUT / 'artifacts'
 ASSETS.mkdir(exist_ok=True)
-VERSION = '1.3.0'
+VERSION = '1.4.0'
 PREFIX = 'Buddha-Mail-' + VERSION
 
 
@@ -46,7 +46,7 @@ def shared(root):
         if source.name=='index.html':
             text=text.replace('<script defer src="app.js">','<link rel="stylesheet" href="desktop.css"><script defer src="desktop.js"></script><script defer src="app.js">')
             for label in ('Tasks','Notes'):
-                text=text.replace('data-do="'+label+'"','data-do="'+label+'" title="Open in iCloud on the web"').replace('>'+label+'</button>','>'+label+' ↗</button>')
+                text=text.replace('data-do="'+label+'"','data-do="'+label+'" title="Open in iCloud on the web"')
         if source.name=='app.js':
             text=text.replace('bridge=window.webkit.messageHandlers.lumen','bridge=window.lumenClient')
             text=text.replace('else if(!state.rows.length)account();','else if(!state.rows.length){account();window.lumenClient.ready()}')
@@ -69,7 +69,7 @@ def shared(root):
 
 
 def worker(folder):
-    for file in ('vault.py','backend.py'):
+    for file in ('vault.py','backend.py','documents.py'):
         shutil.copyfile(HERE/file,folder/file)
     for name in ('engine.py', 'mail_html.py'):
         shutil.copyfile(MAC/'src'/name, folder/name)

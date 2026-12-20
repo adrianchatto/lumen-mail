@@ -80,6 +80,34 @@ class Tests(unittest.TestCase):
         self.server.raw=msg.as_bytes()
         self.assertEqual(self.act('open')['files'][0]['name'],path.name)
         self.assertEqual(self.act('file',index=0)['data'],'dGV4dA==')
+    def test_mime_files_and_stale_indices(self):
+        msg=email.message.EmailMessage()
+        msg.set_content('Two attachments')
+        msg.add_attachment(b'%PDF-1.7 synthetic',maintype='application',subtype='pdf')
+        msg.add_attachment(b'hello',maintype='text',subtype='plain',filename='Notes.txt')
+        self.server.raw=msg.as_bytes()
+        files=self.act('open')['files']
+        self.assertEqual([f['index'] for f in files],[0,1])
+        self.assertEqual(files[0]['name'],'Attachment.pdf')
+        self.assertEqual(self.act('file',index=0)['type'],'application/pdf')
+        self.assertEqual(base64.b64decode(self.act('file',index=1)['data']),b'hello')
+        for index in [None,-1,True,2,'1']:
+            with self.assertRaises(engine.Problem):self.act('file',index=index)
+    def test_pinned_attachments(self):
+        pin=dict(name='Notes.pdf',data=base64.b64encode(b'%PDF-1.7 synthetic').decode())
+        msg,_=engine.compose(USER,{**self.p,'pinnedAttachments':[pin]})
+        [(info,blob)]=engine.rawparts(msg)
+        self.assertEqual(info['name'],pin['name'])
+        self.assertEqual(info['type'],'application/pdf')
+        self.assertEqual(blob,base64.b64decode(pin['data']))
+        for invalid in [{**pin,'data':'*'},{**pin,'name':'../escape.pdf'},{**pin,'name':'bad\r\n.pdf'}]:
+            with self.assertRaises(engine.Problem):engine.compose(USER,{**self.p,'pinnedAttachments':[invalid]})
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'Too large.txt'
+            path.write_bytes(b'x'*18)
+            with patch.object(engine.base64,'b64decode',return_value=b'x'*(14*1024*1024)):
+                with self.assertRaisesRegex(engine.Problem,'14 MB'):
+                    engine.compose(USER,{**self.p,'paths':[str(path)],'pinnedAttachments':[pin]})
     def test_read_archive(self):
         self.act('read',on=True);self.assertEqual(self.server.moves[-1],('STORE','51','+FLAGS.SILENT','(\\Seen)'))
         self.act('move',target='Archive');self.assertEqual(self.server.moves[-1],('MOVE','51','"Archive"'))

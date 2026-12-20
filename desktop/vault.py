@@ -1,6 +1,8 @@
 """Encrypted, per-user local profile. No secrets in the WebView or arguments."""
 import ctypes
+import hashlib
 import json
+import re
 import os
 from pathlib import Path
 import subprocess
@@ -50,6 +52,54 @@ class Vault:
                                input=key, capture_output=True, timeout=90, check=True)
             self.fernet = Fernet(key)
         return self.fernet
+
+    def _pin_location(self, owner, pin_id):
+        if not owner or not re.fullmatch(r'[a-f0-9]{32}', pin_id):
+            raise RuntimeError('Invalid pinned file reference.')
+        account = hashlib.sha256(owner.encode('utf8')).hexdigest()
+        path = self.file.parent / 'pinned' / account / (pin_id + '.sealed')
+        # Include both identifiers inside authenticated ciphertext to detect swapped files.
+        return path, (account + '/' + pin_id + '/').encode('ascii')
+
+    def write_pin(self, owner, pin_id, data):
+        path, header = self._pin_location(owner, pin_id)
+        try:
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            blob = dpapi(header + data, True) if sys.platform == 'win32' else self.cipher().encrypt(header + data)
+            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
+                temp = Path(output.name)
+                try:
+                    output.write(blob)
+                    output.flush()
+                    os.fsync(output.fileno())
+                except Exception:
+                    output.close()
+                    temp.unlink(missing_ok=True)
+                    raise
+            try:
+                os.replace(temp, path)
+            finally:
+                temp.unlink(missing_ok=True)
+        except Exception as error:
+            raise RuntimeError('Could not protect the file. Check your keyring and available storage.') from error
+
+    def read_pin(self, owner, pin_id):
+        path, header = self._pin_location(owner, pin_id)
+        try:
+            blob = path.read_bytes()
+            plain = dpapi(blob, False) if sys.platform == 'win32' else self.cipher().decrypt(blob)
+            if not plain.startswith(header):
+                raise ValueError()
+            return plain[len(header):]
+        except Exception as error:
+            raise RuntimeError('Could not unlock this file. Check your keyring or pin a new copy.') from error
+
+    def remove_pin(self, owner, pin_id):
+        path, _ = self._pin_location(owner, pin_id)
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            raise RuntimeError('Could not remove the pinned file. Check storage permissions.') from error
 
     def load(self):
         if not self.file.exists():

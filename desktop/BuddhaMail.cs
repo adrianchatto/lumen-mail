@@ -13,7 +13,7 @@ using System.Reflection;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle("Buddha Mail")]
-[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyVersion("1.4.0.0")]
 [assembly: AssemblyProduct("Buddha Mail")]
 [assembly: AssemblyDescription("Inbox zero. Inner peace.")]
 
@@ -141,7 +141,7 @@ sealed class BuddhaMail : Form {
         }
         if (check) Environment.ExitCode=14;
         if (op=="pending") pending = (bool)request["active"];
-        bool changes = op=="tryUsername" || op=="save" || op=="send" || op=="batch" || op=="connect" || op=="disconnect" || op=="move" || op=="read" || op=="star";
+        bool changes = op=="file" || op=="pinnedFiles" || op=="tryUsername" || op=="save" || op=="send" || op=="batch" || op=="connect" || op=="disconnect" || op=="move" || op=="read" || op=="star";
         if (changes) writes++;
         await queue.WaitAsync();
         try {
@@ -165,7 +165,11 @@ sealed class BuddhaMail : Form {
                     break;
                 }
                 string answer;
-                try { answer = json.Serialize(new { value = Native(packet) }); }
+                try {
+                    object value = (string)packet["native"] == "preview"
+                        ? (object)await Preview(packet) : Native(packet);
+                    answer = json.Serialize(new { value });
+                }
                 catch (Exception ex) { answer = json.Serialize(new { error = ex.Message }); }
                 var bytes=Encoding.UTF8.GetBytes(answer+"\n");
                 await worker.StandardInput.BaseStream.WriteAsync(bytes,0,bytes.Length);
@@ -181,6 +185,79 @@ sealed class BuddhaMail : Form {
         }
     }
 
+    // The document never enters the mailbox WebView. Use a separate private PDF renderer
+    // without a host bridge, script access, downloads, outbound navigation or network requests.
+    async Task<bool> Preview(Dictionary<string,object> packet) {
+        string mime = (string)packet["mime"];
+        byte[] data = Convert.FromBase64String((string)packet["data"]);
+        using (var window = new Form {
+            Text = "Preview — " + (string)packet["filename"], StartPosition = FormStartPosition.CenterParent,
+            Size = new Size(Math.Min(920, Width), Math.Min(820, Height)), MinimizeBox = false, KeyPreview = true
+        }) {
+            window.KeyDown += (s,e) => { if (e.KeyCode == Keys.Escape) window.Close(); };
+            if (mime == "text/plain") {
+                window.Controls.Add(new TextBox {
+                    Multiline = true, ReadOnly = true, Dock = DockStyle.Fill, ScrollBars = ScrollBars.Vertical,
+                    Text = Encoding.UTF8.GetString(data).TrimStart((char)0xfeff).Replace("\r\n","\n").Replace("\n","\r\n"),
+                    Font = SystemFonts.MessageBoxFont, BackColor = SystemColors.Window
+                });
+                window.ShowDialog(this);
+                return true;
+            }
+            if (mime == "image/png" || mime == "image/jpeg") {
+                using (var input = new MemoryStream(data, false))
+                using (var image = Image.FromStream(input, false, true)) {
+                    window.Controls.Add(new PictureBox { Image = image, Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom });
+                    window.ShowDialog(this);
+                    return true;
+                }
+            }
+            if (mime != "application/pdf") throw new InvalidOperationException("Unsupported preview format.");
+            var preview = new WebView2 { Dock = DockStyle.Fill };
+            window.Controls.Add(preview);
+            var env = browser.CoreWebView2.Environment;
+            var options = env.CreateCoreWebView2ControllerOptions();
+            options.ProfileName = "DocumentPreview";
+            options.IsInPrivateModeEnabled = true;
+            // The dialog is shown only after its restricted viewer is ready.
+            _ = preview.Handle;
+            await preview.EnsureCoreWebView2Async(env, options);
+            var view = preview.CoreWebView2;
+            view.Settings.IsScriptEnabled = false;
+            view.Settings.AreHostObjectsAllowed = false;
+            view.Settings.IsWebMessageEnabled = false;
+            view.Settings.AreDevToolsEnabled = false;
+            view.Settings.AreDefaultContextMenusEnabled = false;
+            view.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            view.LaunchingExternalUriScheme += (s,e) => e.Cancel = true;
+            view.Settings.HiddenPdfToolbarItems = CoreWebView2PdfToolbarItems.Save | CoreWebView2PdfToolbarItems.SaveAs;
+            view.PermissionRequested += (s,e) => e.State = CoreWebView2PermissionState.Deny;
+            view.NewWindowRequested += (s,e) => e.Handled = true;
+            view.DownloadStarting += (s,e) => e.Cancel = true;
+            const string url = "https://preview.invalid/document.pdf";
+            view.NavigationStarting += (s,e) => e.Cancel = e.Uri.Split('#')[0] != url;
+            view.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,
+                CoreWebView2WebResourceRequestSourceKinds.All);
+            view.WebResourceRequested += (s,e) => {
+                if (e.Request.Uri == url && e.Request.Method == "GET") {
+                    e.Response = env.CreateWebResourceResponse(new MemoryStream(data, false), 200, "OK",
+                        "Content-Type: application/pdf\r\nContent-Disposition: inline\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff");
+                } else {
+                    e.Response = env.CreateWebResourceResponse(null, 403, "Blocked", "");
+                }
+            };
+            view.NavigationCompleted += (s,e) => {
+                if (!e.IsSuccess && !window.IsDisposed && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) {
+                    MessageBox.Show(window, "Could not preview this PDF. Try Save As instead.", "Buddha Mail");
+                    window.Close();
+                }
+            };
+            window.Shown += (s,e) => view.Navigate(url);
+            window.ShowDialog(this);
+            return true;
+        }
+    }
+
     object Native(Dictionary<string,object> p) {
         switch ((string)p["native"]) {
             case "confirm":
@@ -192,7 +269,7 @@ sealed class BuddhaMail : Form {
                 Process.Start(new ProcessStartInfo(u.AbsoluteUri) { UseShellExecute=true });
                 return true;
             case "pick":
-                using (var dialog = new OpenFileDialog { Multiselect=true,Title="Attach files" }) {
+                using (var dialog = new OpenFileDialog { Multiselect=true,Title=(bool)p["pin"] ? "Pin files" : "Attach files" }) {
                     return dialog.ShowDialog(this)==DialogResult.OK ? dialog.FileNames : new string[0];
                 }
             case "save":

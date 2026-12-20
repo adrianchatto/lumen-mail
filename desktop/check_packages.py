@@ -19,11 +19,13 @@ def verify(out, read):
         assert read('ui/' + name) == (MAC / 'ui' / name).read_bytes()
     assert b'<title>Buddha Mail</title>' in read('ui/index.html')
     assert b'Inbox zero. Inner peace.' in read('ui/app.js')
+    assert b'files.js' in read('ui/index.html') and b'files.css' in read('ui/index.html')
+    assert b'pinnedFiles' in read('ui/files.js')
     assert b'window.lumenClient.ready()' in read('ui/app.js')
     assert b'Keychain' not in read('ui/app.js')
     for name in ('engine.py', 'mail_html.py'):
         assert read(name) == (MAC / 'src' / name).read_bytes()
-    for name in ('backend.py', 'vault.py'):
+    for name in ('backend.py', 'vault.py', 'documents.py'):
         assert read(name) == (HERE / name).read_bytes()
 
 

@@ -1,0 +1,13 @@
+**
+!Dockerfile
+!nginx.conf
+!dist/
+dist/*
+!dist/index.html
+!dist/main.js
+!dist/packages.js
+!dist/style.css
+!dist/icon.png
+!dist/stillness.png
+!dist/tea.png
+!dist/mist.png

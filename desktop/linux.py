@@ -81,11 +81,121 @@ class Native:
             output.write(data)
         return True
 
-    def pick_files(self):
-        return self.on_main(self._pick_files)
+    def preview_file(self, filename, mime, data):
+        return self.on_main(lambda: self._preview_file(filename, mime, data))
 
-    def _pick_files(self):
-        dialog = Gtk.FileChooserDialog(title='Attach files', transient_for=self.window, action=Gtk.FileChooserAction.OPEN)
+    def _preview_file(self, filename, mime, data):
+        # Render in a modal window without navigation, HTML, external handlers or disk files.
+        dialog = Gtk.Dialog(title='Preview — ' + filename, transient_for=self.window,
+                            modal=True, destroy_with_parent=True)
+        try:
+            dialog.set_default_size(min(900, self.window.get_allocated_width()),
+                                    min(780, self.window.get_allocated_height()))
+            dialog.add_button('Close', Gtk.ResponseType.CLOSE)
+            box = dialog.get_content_area()
+            scroll = Gtk.ScrolledWindow()
+            scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
+            if mime == 'application/pdf':
+                self._pdf(box, scroll, data)
+            elif mime in ('image/png', 'image/jpeg'):
+                from gi.repository import GdkPixbuf
+                loader = GdkPixbuf.PixbufLoader.new_with_mime_type(mime)
+                def fit_image(decoder, width, height):
+                    factor = min(1.0, 850 / max(1, width), 680 / max(1, height))
+                    decoder.set_size(max(1, int(width * factor)), max(1, int(height * factor)))
+                loader.connect('size-prepared', fit_image)
+                loader.write(data)
+                loader.close()
+                pixbuf = loader.get_pixbuf()
+                if not pixbuf:
+                    raise RuntimeError('This image could not be decoded.')
+                scroll.add(Gtk.Image.new_from_pixbuf(pixbuf.apply_embedded_orientation()))
+            elif mime == 'text/plain':
+                view = Gtk.TextView(editable=False, cursor_visible=False, wrap_mode=Gtk.WrapMode.WORD_CHAR)
+                view.set_left_margin(16)
+                view.set_right_margin(16)
+                view.get_buffer().set_text(data.decode('utf-8-sig'))
+                scroll.add(view)
+            else:
+                raise RuntimeError('Unsupported preview format.')
+            box.pack_start(scroll, True, True, 0)
+            dialog.show_all()
+            dialog.run()
+            return True
+        except GLib.Error as error:
+            raise RuntimeError('Unable to preview this file. Try Save As instead.') from error
+        finally:
+            dialog.destroy()
+
+    @staticmethod
+    def _pdf(box, scroll, data):
+        try:
+            gi.require_version('Poppler', '0.18')
+            gi.require_foreign('cairo')
+            from gi.repository import Poppler
+        except (ImportError, ValueError) as error:
+            raise RuntimeError('PDF preview requires gir1.2-poppler-0.18 and python3-gi-cairo. Use Save As for now.') from error
+        document = Poppler.Document.new_from_bytes(GLib.Bytes.new(data), None)
+        count = document.get_n_pages()
+        if count < 1:
+            raise RuntimeError('This PDF has no pages to display.')
+        controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        controls.set_border_width(8)
+        page_number = Gtk.SpinButton.new_with_range(1, count, 1)
+        page_number.set_numeric(True)
+        previous, following = Gtk.Button(label='Previous'), Gtk.Button(label='Next')
+        smaller, larger = Gtk.Button(label='Zoom out'), Gtk.Button(label='Zoom in')
+        for widget in (previous, page_number, Gtk.Label(label='of ' + str(count)), following, smaller, larger):
+            controls.pack_start(widget, False, False, 0)
+        box.pack_start(controls, False, False, 0)
+        canvas = Gtk.DrawingArea()
+        scroll.add(canvas)
+        zoom = 1.0
+        page = None
+        scale = 1.0
+
+        def display(*_):
+            nonlocal page, scale
+            number = page_number.get_value_as_int()
+            page = document.get_page(number - 1)
+            width, height = page.get_size()
+            if not 0 < width < 100000 or not 0 < height < 100000:
+                raise RuntimeError('Invalid PDF page size.')
+            scale = min(zoom * 760 / width, 6000 / max(width, height))
+            canvas.set_size_request(max(1, int(width * scale)), max(1, int(height * scale)))
+            previous.set_sensitive(number > 1)
+            following.set_sensitive(number < count)
+            smaller.set_sensitive(zoom > .5)
+            larger.set_sensitive(zoom < 3)
+            scroll.get_vadjustment().set_value(0)
+            canvas.queue_draw()
+
+        def magnify(factor):
+            nonlocal zoom
+            zoom = min(3, max(.5, zoom * factor))
+            display()
+
+        def draw(widget, cr):
+            cr.set_source_rgb(1, 1, 1)
+            cr.paint()
+            cr.translate(max(0, (widget.get_allocated_width() - page.get_size()[0] * scale) / 2), 0)
+            cr.scale(scale, scale)
+            page.render(cr)
+            return True
+
+        previous.connect('clicked', lambda _: page_number.set_value(page_number.get_value() - 1))
+        following.connect('clicked', lambda _: page_number.set_value(page_number.get_value() + 1))
+        smaller.connect('clicked', lambda _: magnify(.8))
+        larger.connect('clicked', lambda _: magnify(1.25))
+        page_number.connect('value-changed', display)
+        canvas.connect('draw', draw)
+        display()
+
+    def pick_files(self, pin=False):
+        return self.on_main(lambda: self._pick_files(pin))
+
+    def _pick_files(self, pin):
+        dialog = Gtk.FileChooserDialog(title='Pin files' if pin else 'Attach files', transient_for=self.window, action=Gtk.FileChooserAction.OPEN)
         dialog.set_select_multiple(True)
         dialog.add_buttons('Cancel', Gtk.ResponseType.CANCEL, 'Open', Gtk.ResponseType.ACCEPT)
         paths = dialog.get_filenames() if dialog.run() == Gtk.ResponseType.ACCEPT else []
@@ -153,7 +263,7 @@ class App:
             return
         if action == 'pending':
             self.pending = bool(request.get('active'))
-        writing = action in ('tryUsername','batch','connect','disconnect','save','send','move','read','star')
+        writing = action in ('file','pinnedFiles','tryUsername','batch','connect','disconnect','save','send','move','read','star')
         if writing:
             self.writes += 1
 

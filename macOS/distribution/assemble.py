@@ -43,7 +43,7 @@ if app.is_dir():shutil.rmtree(app)
 for d in (bin,res/'ui',libs,licenses):d.mkdir(parents=True)
 info=plistlib.loads((src/'Info.plist').read_bytes())
 (contents/'Info.plist').write_bytes(plistlib.dumps(info))
-for name in ('app.js','gestures.js','index.html','style.css','selection.js','organizer.js','organizer.css','workspace.js','workspace.css','actions.js','domains.js','review.js','review.css','inbox.js','inbox.css','mail-reader.js',
+for name in ('app.js','gestures.js','index.html','style.css','selection.js','organizer.js','organizer.css','workspace.js','workspace.css','actions.js','domains.js','review.js','review.css','inbox.js','inbox.css','mail-reader.js','files.css','files.js',
              'stillness.png','tea.png','icon.png'):copy(src/'ui'/name,res/'ui'/name)
 for name in ('engine.py','mail_html.py'):copy(src/'src'/name,res/name)
 # Optional personal build setting. Never used for authentication.
@@ -89,7 +89,7 @@ run('clang','-O2','-arch','arm64','-arch','x86_64','-mmacosx-version-min=13.0',
 link_inside(bin/'BuddhaEngine')
 for cpu in ['arm64','x86_64']:
     run('swiftc','-target',cpu+'-apple-macosx13.0','-D','PORTABLE','-O',
-        src/'src/main.swift',src/'src/Trackpad.swift',src/'src/AppleServices.swift',src/'src/MailImages.swift','-o',out/('BuddhaMail-'+cpu))
+        src/'src/main.swift',src/'src/Trackpad.swift',src/'src/AppleServices.swift',src/'src/MailImages.swift',src/'src/Files.swift','-o',out/('BuddhaMail-'+cpu))
 run('lipo','-create',out/'BuddhaMail-arm64',out/'BuddhaMail-x86_64','-output',bin/'BuddhaMail')
 run('codesign','--force','--sign','-','--timestamp=none',app)
 run('codesign','--verify','--deep','--strict',app)

@@ -4,10 +4,10 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; frame-src 'self' about:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="organizer.css"><link rel="stylesheet" href="workspace.css">
-<link rel="stylesheet" href="review.css"><link rel="stylesheet" href="inbox.css">
+<link rel="stylesheet" href="review.css"><link rel="stylesheet" href="inbox.css"><link rel="stylesheet" href="files.css">
 <script defer src="domains.js"></script><script defer src="mail-reader.js"></script><script defer src="app.js"></script><script defer src="workspace.js"></script><script defer src="actions.js"></script>
 <script defer src="review.js"></script><script defer src="inbox.js"></script>
-<script defer src="gestures.js"></script><script defer src="selection.js"></script><script defer src="organizer.js"></script></head>
+<script defer src="gestures.js"></script><script defer src="selection.js"></script><script defer src="organizer.js"></script><script defer src="files.js"></script></head>
 <body>
 <aside>
 <div class="drag"></div>
@@ -16,6 +16,7 @@
 <button data-do="Mail" aria-pressed="true"><i data-i="mail"></i>Mail</button>
 <button data-do="Tasks" aria-pressed="false"><i data-i="tasks"></i>Tasks</button>
 <button data-do="Notes" aria-pressed="false"><i data-i="draft"></i>Notes</button>
+<button data-do="Files" aria-pressed="false"><i data-i="folder"></i>Files</button>
 </div>
 <button class="primary compose" data-do="compose"><i data-i="compose"></i>Compose<span>⌘N</span></button>
 <nav id="folders"></nav>
@@ -33,6 +34,7 @@
 <header class="composeBar">
  <button id="send" class="primary" title="Send (⌘Return)" data-do="send"><i data-i="send"></i>Send</button>
  <button class="toolLabel" title="Attach files" data-do="attach"><i data-i="clip"></i><span>Attach</span></button>
+ <button class="toolLabel" title="Attach a pinned file" aria-label="Attach a pinned file" data-do="attachPin"><i data-i="pin"></i><span>Pinned</span></button>
  <button class="toolLabel danger" title="Discard draft" data-do="discard"><i data-i="trash"></i><span>Discard</span></button>
  <div class="space"></div>
  <button class="icon" id="expand" data-do="expand" title="Expand editor"><i data-i="expand"></i></button>

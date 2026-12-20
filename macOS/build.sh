@@ -4,10 +4,10 @@ cd "$(dirname "$0")"
 out="$HOME/Library/Caches/com.local.buddhamail.build"
 mkdir -p "$out" build
 app="$out/Buddha Mail.app"
-flags=(-O src/main.swift src/Trackpad.swift src/AppleServices.swift src/MailImages.swift)
+flags=(-O src/main.swift src/Trackpad.swift src/AppleServices.swift src/MailImages.swift src/Files.swift)
 if [[ "${1-}" == "--test" ]]; then
   app="$out/Buddha Test.app"
-  flags=(-D QA src/main.swift src/Trackpad.swift src/AppleServices.swift src/MailImages.swift tests/Interface.swift)
+  flags=(-D QA src/main.swift src/Trackpad.swift src/AppleServices.swift src/MailImages.swift src/Files.swift tests/Interface.swift)
 fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/ui"
 cp Info.plist "$app/Contents/"

@@ -67,6 +67,7 @@ enum InboxZeroScene: String {
 }
 
 @MainActor final class InboxStore:ObservableObject {
+    @Published private(set) var fileShelf = FileShelf()
     @Published var prefs=Preferences()
     @Published var demo=false
     @Published var user=""
@@ -87,6 +88,7 @@ enum InboxZeroScene: String {
     @Published private(set) var searching = false
     @Published private(set) var searchNotice: String?
     @Published private(set) var zeroScene: InboxZeroScene?
+    private var inboxComplete = false
     @Published private(set) var undoTitle: String?
     private var pendingMove: Task<Void, Never>?
     private var undoReview: (() -> Void)?
@@ -111,11 +113,15 @@ enum InboxZeroScene: String {
         senderAddresses.first { $0.caseInsensitiveCompare(prefs.defaultFrom ?? "") == .orderedSame } ?? user
     }
     var showInboxZero: Bool {
-        zeroScene != nil && folder == .inbox && customFolder == nil && query.trimmed.isEmpty
-            && !unread && !offline && undoTitle == nil && !more && !mail.contains(where: \.isInbox)
+        signedIn && zeroScene != nil && inboxComplete && folder == .inbox && customFolder == nil
+            && query.isEmpty && !unread && !offline && !searching && !more && pendingMove == nil && visible.isEmpty
     }
-    private func updateZeroScene(confirmedEmpty: Bool) {
-        guard confirmedEmpty else { zeroScene = nil; return }
+    private func updateZeroScene() {
+        // Review and snoozed mail are outside the working inbox. Never infer
+        // completion from a search, cache, paginated subset or failed refresh.
+        guard inboxComplete, !offline, !mail.contains(where: {
+            $0.isInbox && !snoozed($0) && reviewStatus($0) == .allowed
+        }) else { zeroScene = nil; return }
         guard zeroScene == nil else { return }
         zeroScene = lastZeroScene?.next ?? .stillness
         lastZeroScene = zeroScene
@@ -205,6 +211,7 @@ enum InboxZeroScene: String {
             if let value=try PhoneStorage.loadLogin(){
                 prefs=try PhoneStorage.preferences(value.user)
                 login=value;user=value.user
+                fileShelf = FileShelf(account: value.user)
                 loadCache()
                 await refresh()
             }
@@ -222,11 +229,10 @@ enum InboxZeroScene: String {
                 session = UUID()
                 login = value
                 user = value.user
+                fileShelf = FileShelf(account: value.user)
                 prefs = preferences
                 folder = .inbox
                 loadCache()
-                offline = false
-                syncFailure = nil
                 accept(page, box: .inbox, older: false, name: nil)
                 if (try? await imap.discoverFolders()) != nil { customFolders = imap.folders }
             }
@@ -237,7 +243,7 @@ enum InboxZeroScene: String {
         }
     }
     func preview(){
-        guard !busy else{return}
+        guard !busy, login == nil else{return}
         resetNavigation()
         session=UUID();demo=true;user="alex@example.com";folder = .inbox;prefs=Preferences()
         let sample=[
@@ -250,7 +256,9 @@ enum InboxZeroScene: String {
         mail=sample.enumerated().map{ i,s in
             Message(folder:.inbox,uid:i+1,validity:1,subject:s.1,sender:s.0,address:"preview\(i)@example.com",to:user,date:Date().addingTimeInterval(-Double(i+1)*1860),body:s.2,read:i==1)
         }
+        mail[0].files = [Enclosure(name: "Studio agenda.txt", bytes: Data("Studio review\n\n1. Layouts and type\n2. Print samples\n3. Next steps".utf8))]
         ingestReview(Page(rows: mail, before: nil, validity: 1), box: .inbox, name: nil, older: false)
+        inboxComplete = true
     }
     func disconnect(){
         guard !busy else{return}
@@ -267,6 +275,8 @@ enum InboxZeroScene: String {
         undoReview = nil
         undoTitle = nil
         customFolder = nil
+        fileShelf = FileShelf()
+        inboxComplete = false
         zeroScene = nil
         offline = false
         syncFailure = nil
@@ -292,7 +302,9 @@ enum InboxZeroScene: String {
         resetFolderFilters()
         await refresh()
     }
-    private func accept(_ page: Page, box: Mailbox, older: Bool, name: String?) {
+    func accept(_ page: Page, box: Mailbox, older: Bool, name: String?) {
+        offline = false
+        syncFailure = nil
         let cached = mail.filter { $0.folder == box && $0.serverFolder == name }
         ingestReview(page, box: box, name: name, older: older)
         let retained = Set(page.rows.map(\.id))
@@ -302,7 +314,7 @@ enum InboxZeroScene: String {
             guard message.folder == box, message.serverFolder == name else { return false }
             if message.validity != page.validity || retained.contains(message.id) { return true }
             if let serverPath, message.sourceServerPath != serverPath { return true }
-            return !older && (firstUID.map { message.uid >= $0 } ?? true)
+            return !older && (page.before == nil || (firstUID.map { message.uid >= $0 } ?? true))
         }
         let oldByID = Dictionary(uniqueKeysWithValues: cached.map { ($0.id, $0) })
         mail += page.rows.map { row in
@@ -317,8 +329,9 @@ enum InboxZeroScene: String {
         validity = page.validity
         pagePath = serverPath ?? pagePath
         more = previous != nil
-        if name == nil && box == .inbox && !older {
-            updateZeroScene(confirmedEmpty: page.rows.isEmpty && page.before == nil)
+        if name == nil && box == .inbox {
+            inboxComplete = page.before == nil
+            updateZeroScene()
         }
         persistCache()
     }
@@ -335,8 +348,6 @@ enum InboxZeroScene: String {
                 let page = try await imap.page(box, before: limit, expected: expected,
                                                serverFolder: name, expectedPath: expectedPath)
                 guard token == session, !Task.isCancelled else { return }
-                offline = false
-                syncFailure = nil
                 accept(page, box: box, older: older, name: name)
                 if mainInbox { await migrateSnoozes(in: page.rows, using: imap) }
                 reportSync("success")
@@ -346,12 +357,16 @@ enum InboxZeroScene: String {
             }
         } catch {
             guard token == session, !Task.isCancelled, !(error is CancellationError) else { return }
-            offline = true
-            zeroScene = nil
-            let failure = error as? InboxSyncError ?? .inbox
-            syncFailure = failure
-            reportSync(String(describing: failure))
+            recordFailure(error as? InboxSyncError ?? .inbox)
         }
+    }
+
+    func recordFailure(_ failure: InboxSyncError) {
+        offline = true
+        inboxComplete = false
+        zeroScene = nil
+        syncFailure = failure
+        reportSync(String(describing: failure))
     }
 
     private func reportSync(_ stage: String) {
@@ -402,6 +417,7 @@ enum InboxZeroScene: String {
                     prefs.snoozes[message.id] = snoozed(message) ? nil : wake
                     if path.last == message.id { path.removeLast() }
                 }
+                updateZeroScene()
                 return
             }
             guard let login, !offline else { notice = "Reconnect to iCloud Mail before updating a snooze."; return }
@@ -429,6 +445,7 @@ enum InboxZeroScene: String {
         fresh.snoozeKeyword = keyword
         update(fresh)
         prefs.snoozes[message.id] = nil
+        updateZeroScene()
         save()
         persistCache()
     }
@@ -529,8 +546,9 @@ enum InboxZeroScene: String {
             }
         }
         // Sample mail is the complete local mailbox. Real mail requires server confirmation.
-        if demo && target != nil {
-            updateZeroScene(confirmedEmpty: !mail.contains(where: \.isInbox))
+        if target != nil {
+            if !demo && items.contains(where: \.isInbox) { inboxComplete = false }
+            updateZeroScene()
         }
         save()
         persistCache()
@@ -580,9 +598,11 @@ enum InboxZeroScene: String {
         prefs.domainReview.decide(domain, decision.rawValue)
         undoReview = { [weak self] in
             self?.prefs.domainReview.decisions[domain] = previous
+            self?.updateZeroScene()
             self?.save()
         }
         undoTitle = "Sender review updated"
+        updateZeroScene()
         save()
     }
     func addAlias(_ value: String) -> Bool {

@@ -56,6 +56,7 @@ struct RootView:View {
         }
         .sheet(isPresented:$settings){ SettingsView() }
         .editor(item:$store.composer)
+        .environmentObject(store.fileShelf)
         .alert("Buddha Mail",isPresented:Binding(get:{store.notice != nil},set:{if !$0{store.notice=nil}})){
             Button("OK"){store.notice=nil}
         }message:{Text(store.notice ?? "")}
@@ -117,6 +118,10 @@ private struct InboxZeroView: View {
             Text(scene == .stillness ? "Your inbox is clear. Take a breath." : "Your inbox is clear. Time for tea.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+            if store.mail.contains(where: { $0.isInbox }) {
+                Text("Snoozed messages and mail held for sender review stay in their own views.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             if store.demo {
                 Button {
                     store.switchPreviewScene()
@@ -233,6 +238,7 @@ struct InboxView:View {
     @State private var selected = Set<String>()
     @State private var showReview = false
     @State private var showReminders = false
+    @State private var showFiles = false
     private var selectedRows: [Message] { store.visible.filter { selected.contains($0.id) } }
     private var grouped:Bool {store.folder == .inbox && store.customFolder == nil && store.prefs.smart && store.query.isEmpty && !selecting}
     var body:some View {
@@ -245,11 +251,15 @@ struct InboxView:View {
                 }.font(.subheadline.weight(.medium)).padding(.horizontal).padding(.vertical,8).background(Color.accentColor.opacity(0.09))
             }
             if store.folder == .inbox && store.customFolder == nil && store.query.isEmpty && !selecting {
-                Picker("Inbox view",selection:$store.prefs.smart){
-                    Text("Smart").tag(true)
-                    Text("All mail").tag(false)
-                }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical,8)
-                    .onChange(of:store.prefs.smart){_,_ in store.save()}
+                HStack(spacing: 16) {
+                    Picker("Inbox view",selection:$store.prefs.smart){
+                        Text("Smart").tag(true)
+                        Text("All mail").tag(false)
+                    }.pickerStyle(.segmented)
+                        .onChange(of:store.prefs.smart){_,_ in store.save()}
+                    Button("Files", systemImage: "folder") { showFiles = true }
+                        .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                }.padding(.horizontal).padding(.vertical, 2)
             }
             if store.offline {
                 HStack(alignment: .top) {
@@ -277,6 +287,7 @@ struct InboxView:View {
         .task(id: store.query) { await store.searchServer() }
         .onChange(of: store.folderTitle) { _, _ in finishSelection() }
         .onChange(of: store.query) { _, _ in finishSelection() }
+        .sheet(isPresented: $showFiles) { MailFilesView() }
         .sheet(isPresented: $showReview) { NavigationStack { DomainReviewView() } }
         .sheet(isPresented: $showReminders) {
             NavigationStack {
@@ -297,6 +308,7 @@ struct InboxView:View {
                         }
                     }
                     Divider()
+                    Button("Files", systemImage: "folder") { showFiles = true }
                     Button { showReview = true } label: { Label("Sender Review", systemImage: "person.crop.rectangle") }
                     if !store.demo {
                         Button { showReminders = true } label: { Label("Reminders", systemImage: "checklist") }
@@ -359,7 +371,17 @@ struct InboxView:View {
             if visible.isEmpty && store.showInboxZero, let scene = store.zeroScene {
                 InboxZeroView(scene: scene).listRowSeparator(.hidden)
             } else if visible.isEmpty && !store.busy && !store.searching {
-                ContentUnavailableView(store.query.isEmpty ? "No messages":"No matches",systemImage:store.query.isEmpty ? "tray":"magnifyingglass",description:Text(store.searching ? "Searching iCloud Mail." : "Pull down to refresh or try another folder.")).listRowSeparator(.hidden)
+                if store.offline && store.query.isEmpty {
+                    ContentUnavailableView("No downloaded messages", systemImage: "icloud.slash",
+                                           description: Text("Reconnect to check this mailbox.")).listRowSeparator(.hidden)
+                } else if store.more && store.query.isEmpty && !store.unread {
+                    ContentUnavailableView("No recent messages", systemImage: "tray",
+                                           description: Text("Load older messages to check the rest of the inbox.")).listRowSeparator(.hidden)
+                } else {
+                    ContentUnavailableView(store.query.isEmpty ? "No messages" : "No matches",
+                                           systemImage: store.query.isEmpty ? "tray" : "magnifyingglass",
+                                           description: Text("Pull down to refresh or try another folder.")).listRowSeparator(.hidden)
+                }
             }
             if store.more && store.query.isEmpty {
                 Button("Load older messages"){Task{await store.refresh(older:true)}}.disabled(store.busy)

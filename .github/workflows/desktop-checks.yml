@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       confirmation:
-        description: 'Leave blank to run checks only. To release, type Publish Buddha Mail 1.3.0'
+        description: 'Leave blank to run checks only. To release, type Publish Buddha Mail 1.4.0'
         type: string
         required: false
         default: ''
@@ -12,6 +12,34 @@ on:
 permissions:
   contents: read
 jobs:
+  website:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Smoke test the isolated public site
+        run: |
+          set -euo pipefail
+          docker compose up -d --build --wait --wait-timeout 75
+          base=http://127.0.0.1:18765
+          for f in index.html main.js packages.js style.css icon.png stillness.png tea.png mist.png; do
+            curl --fail --silent --show-error "$base/$f" | cmp "dist/$f" -
+          done
+          curl -fsS "$base/" | cmp dist/index.html -
+          curl -fsSI "$base/" | grep -i 'Content-Security-Policy:'
+          for f in .env server.mjs downloads/install.sh Dockerfile; do
+            test "$(curl -sS -o /dev/null -w '%{http_code}' "$base/$f")" = 404
+          done
+      - name: Show web server status and stop
+        if: always()
+        run: |
+          docker compose logs --tail=30
+          docker compose down
   windows:
     runs-on: windows-2025
     timeout-minutes: 8
@@ -30,14 +58,14 @@ jobs:
       - name: Start installed WebView2 with an empty test profile
         shell: pwsh
         run: |
-          $exe = (Get-ChildItem 'desktop/build/artifacts/Buddha-Mail-1.3.0-windows-x64.exe').FullName
+          $exe = (Get-ChildItem 'desktop/build/artifacts/Buddha-Mail-1.4.0-windows-x64.exe').FullName
           $app = Start-Process -FilePath $exe -ArgumentList '--check-setup' -PassThru -Wait
           if ($app.ExitCode -ne 0) { throw "Windows setup failed with exit code $($app.ExitCode)" }
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'adrianchatto/lumen-mail' && inputs.confirmation == 'Publish Buddha Mail 1.3.0'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'adrianchatto/lumen-mail' && inputs.confirmation == 'Publish Buddha Mail 1.4.0'
         with:
           name: buddha-windows
-          path: desktop/build/artifacts/Buddha-Mail-1.3.0-windows-x64.exe
+          path: desktop/build/artifacts/Buddha-Mail-1.4.0-windows-x64.exe
           if-no-files-found: error
           retention-days: 1
   linux:
@@ -50,7 +78,7 @@ jobs:
       - name: Install desktop dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 python3-cryptography libsecret-tools xvfb xauth
+          sudo apt-get install -y --no-install-recommends python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-poppler-0.18 python3-gi-cairo python3-cryptography libsecret-tools xvfb xauth
       - name: Check mail engine, domains and adapter
         run: |
           python3 macOS/tests/test_mail.py
@@ -60,13 +88,13 @@ jobs:
         run: |
           python3 desktop/build.py --linux-only
           python3 desktop/check_packages.py --linux-only
-          bash install.sh desktop/build/artifacts/Buddha-Mail-1.3.0-linux.tar.gz
+          bash install.sh desktop/build/artifacts/Buddha-Mail-1.4.0-linux.tar.gz
           xvfb-run -a "$HOME/.local/bin/buddha-mail" --check-setup
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'adrianchatto/lumen-mail' && inputs.confirmation == 'Publish Buddha Mail 1.3.0'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'adrianchatto/lumen-mail' && inputs.confirmation == 'Publish Buddha Mail 1.4.0'
         with:
           name: buddha-linux
-          path: desktop/build/artifacts/Buddha-Mail-1.3.0-linux.tar.gz
+          path: desktop/build/artifacts/Buddha-Mail-1.4.0-linux.tar.gz
           if-no-files-found: error
           retention-days: 1
   macos:
@@ -79,18 +107,18 @@ jobs:
       - name: Package and verify the universal app
         run: |
           bash macOS/distribution/package.sh
-          bash install.sh macOS/build/Buddha-Mail-1.3.0.dmg
+          bash install.sh macOS/build/Buddha-Mail-1.4.0.dmg
           test -x "$HOME/Applications/Buddha Mail.app/Contents/MacOS/BuddhaMail"
       - uses: actions/upload-artifact@v4
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'adrianchatto/lumen-mail' && inputs.confirmation == 'Publish Buddha Mail 1.3.0'
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'adrianchatto/lumen-mail' && inputs.confirmation == 'Publish Buddha Mail 1.4.0'
         with:
           name: buddha-macos
-          path: macOS/build/Buddha-Mail-1.3.0.dmg
+          path: macOS/build/Buddha-Mail-1.4.0.dmg
           if-no-files-found: error
           retention-days: 1
   release:
-    needs: [windows, linux, macos]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'adrianchatto/lumen-mail' && inputs.confirmation == 'Publish Buddha Mail 1.3.0'
+    needs: [website, windows, linux, macos]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'adrianchatto/lumen-mail' && inputs.confirmation == 'Publish Buddha Mail 1.4.0'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -111,20 +139,20 @@ jobs:
         run: |
           set -euo pipefail
           # Expressions compare strings without regard to case. Require an exact match here.
-          test "$CONFIRMATION" = 'Publish Buddha Mail 1.3.0'
+          test "$CONFIRMATION" = 'Publish Buddha Mail 1.4.0'
           test "$GITHUB_REPOSITORY" = 'adrianchatto/lumen-mail'
           test "$GITHUB_REF" = 'refs/heads/main'
-          git archive --format=zip --prefix=Buddha-Mail-iPhone-1.1/ \
-            --output=dist/Buddha-Mail-iPhone-1.1.zip "$GITHUB_SHA:iOS"
+          git archive --format=zip --prefix=Buddha-Mail-iPhone-1.2/ \
+            --output=dist/Buddha-Mail-iPhone-1.2.zip "$GITHUB_SHA:iOS"
           python3 - <<'PYTHON'
           import re, stat, zipfile
-          prefix = 'Buddha-Mail-iPhone-1.1/'
+          prefix = 'Buddha-Mail-iPhone-1.2/'
           allowed = re.compile(
               r'Start Here\.txt|Checks/[\w-]+\.(?:md|sh|swift)|BuddhaMail/[\w-]+\.swift|'
               r'BuddhaMail/Assets\.xcassets/(?:[\w-]+\.(?:imageset|appiconset|colorset)/)?(?:Contents\.json|[\w-]+\.png)|'
               r'BuddhaMail\.xcodeproj/(?:project\.pbxproj|xcshareddata/xcschemes/BuddhaMail\.xcscheme)'
           )
-          with zipfile.ZipFile('dist/Buddha-Mail-iPhone-1.1.zip') as archive:
+          with zipfile.ZipFile('dist/Buddha-Mail-iPhone-1.2.zip') as archive:
               for required in ('Start Here.txt', 'BuddhaMail.xcodeproj/project.pbxproj', 'BuddhaMail/App.swift'):
                   archive.getinfo(prefix + required)
               for item in archive.infolist():
@@ -146,13 +174,13 @@ jobs:
           set -euo pipefail
           cp install.sh dist/
           cd dist
-          files=(Buddha-Mail-1.3.0-windows-x64.exe Buddha-Mail-1.3.0-linux.tar.gz
-                 Buddha-Mail-1.3.0.dmg Buddha-Mail-iPhone-1.1.zip install.sh)
+          files=(Buddha-Mail-1.4.0-windows-x64.exe Buddha-Mail-1.4.0-linux.tar.gz
+                 Buddha-Mail-1.4.0.dmg Buddha-Mail-iPhone-1.2.zip install.sh)
           sha256sum "${files[@]}" > SHA256SUMS.txt
-          gh release create v1.3.0 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Buddha Mail 1.3.0 and iPhone 1.1" --notes-file ../releases/v1.3.0.md \
+          gh release create v1.4.0 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Buddha Mail 1.4.0 and iPhone 1.2" --notes-file ../releases/v1.4.0.md \
             "${files[@]}" SHA256SUMS.txt
-          gh release download v1.3.0 --repo "$GITHUB_REPOSITORY" --dir verified
+          gh release download v1.4.0 --repo "$GITHUB_REPOSITORY" --dir verified
           cd verified
           cmp SHA256SUMS.txt ../SHA256SUMS.txt
           sha256sum --check SHA256SUMS.txt

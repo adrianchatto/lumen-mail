@@ -1,0 +1,33 @@
+#spaces{gap:1px;margin-inline:0}
+#spaces button{min-width:0;font-size:10.5px;white-space:nowrap;letter-spacing:-.15px}
+@media(max-width:1130px){#spaces button{font-size:10px}#spaces{padding:2px}}
+@media(max-width:955px){#spaces{display:grid;grid-template-columns:1fr 1fr}#spaces button{height:30px;flex-direction:row;font-size:11px;gap:4px}#spaces svg{width:14px}}
+.mail-files{display:grid;gap:8px;margin:17px 0}
+.file-row{display:flex;align-items:center;gap:6px;min-width:0;border:1px solid var(--line);border-radius:13px;padding:6px 10px 6px 6px}
+.file-row[aria-busy=true]{opacity:.6;cursor:progress;pointer-events:none}
+.file-name{flex:1;min-width:0;padding:6px;gap:12px;justify-content:flex-start;text-align:left}
+.file-name:hover,.pin-action:hover{background:var(--soft)}
+.file-kind{flex:none;display:grid;place-items:center;font-size:10px;font-weight:700;letter-spacing:-.2px;width:40px;height:44px;border-radius:8px;color:#275d86;background:#deedf6}
+.file-kind.pdf{color:#a13922;background:#fbe2d9}.file-kind.picture{color:#2b6950;background:#d9eee2}
+.file-label{min-width:0;display:grid;gap:4px}
+.file-label strong{display:block;font-weight:600;font-size:14px;letter-spacing:-.18px}
+.file-label small{font-size:12px}
+.file-shelf .orgHead{gap:12px;margin-bottom:10px}
+.file-shelf .orgHead>div{flex:1}
+.file-info,.shelf-search,.shelf-results{max-width:900px;margin-inline:auto;color:var(--text)}
+.file-info{font-size:14px;line-height:1.6}
+.shelf-search{display:flex;align-items:center;gap:12px;background:var(--soft);border-radius:11px;margin-block:24px 12px;padding:12px 15px}
+.shelf-search input{flex:1;min-width:0}
+.shelf-search:focus-within{outline:2px solid var(--blue)}
+.shelf-results .file-row{padding:11px 6px;border:0;border-bottom:1px solid var(--line);border-radius:0}
+.file-row .pinned{color:var(--blue)}
+.pin-action{color:var(--text);padding:10px 14px;font-size:13px;font-weight:540}
+.no-files{margin:clamp(40px,10vh,110px) auto;text-align:center;max-width:360px}
+.no-files>i{margin-bottom:18px;color:var(--blue);padding:16px;background:var(--selected);border-radius:20px}
+.no-files h2{font:normal 29px Georgia,serif;letter-spacing:-1px}
+.no-files p{margin:10px 0 20px;line-height:1.6}
+.pinned-choices{margin:15px 0;max-height:45vh;overflow:auto}
+.pinned-choices .file-name{display:flex;width:100%;padding-block:9px}
+.dialog:has([data-do=confirmUnpin]) b{overflow-wrap:anywhere}
+@container (max-width:525px){.composeBar .toolLabel span{display:none}.composeBar .toolLabel{padding:0 6px}.composeBar{padding-inline:10px}}
+@container (max-width:365px){.composeBar .primary{padding:0 9px}.composeBar .toolLabel{padding:0 4px}.composeBar{gap:1px;padding-inline:7px}.file-name{gap:8px}.file-row{gap:1px}}

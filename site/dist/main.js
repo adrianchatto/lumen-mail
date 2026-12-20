@@ -9,6 +9,8 @@ const paths = {
   tea: 'M3 10h14v3a7 7 0 0 1-14 0ZM17 11h2a3 3 0 1 1-1 6h-2M3 21h15M6 3c-2 2 2 2 0 4m5-5c-2 2 2 3 0 5',
   menu: 'M3 7h18M3 17h18', cloud: 'M6 19a5 5 0 0 1-.7-10A7 7 0 0 1 19 10a4.5 4.5 0 0 1-1 9Z',
   inbox: 'M3 13h5l2 3h4l2-3h5M3 13l3-8h12l3 8v6H3Z',
+  files: 'M3 7V5q0-1 1-1h5l2 3h9q1 0 1 1v11q0 1-1 1H4q-1 0-1-1ZM3 10h18',
+  close: 'M6 6l12 12M6 18 18 6',
   pin: 'm15 3 6 6-3 1-4 5-1 4-8-8 4-1 5-4zM9 15l-6 6',
   clock: 'M12 7v5l4 2 M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0',
   archive: 'M3 4h18v4H3Z M5 8v12h14V8 M10 12h4',
@@ -51,10 +53,51 @@ const samples = [
   ['The Field Journal','A moment of stillness','08:30','This month’s cover is ready.','Here’s a first look at the cover of our spring issue. The illustrator started with the tiny envelope, then drew the whole scene around it.','stillness',scenes[0][1]],
   ['Iris Bell','Prints for the studio','Yesterday','The proofs came back this morning.','The colours on the first print came out beautifully. I’ll leave the set on your desk before lunch.','tea',scenes[1][1]]
 ];
-const folders = {Inbox:'inbox', Pinned:'pin', Snoozed:'clock', Archive:'archive'};
+const folders = {Inbox:'inbox', Pinned:'pin', Snoozed:'clock', Archive:'archive', Files:'files'};
 let mail, box, selected;
 const search = $('#search');
-const visibleIn = folder => mail.filter(m => folder === 'Pinned' ? m.pinned : m.box === folder);
+const visibleIn = folder => mail.filter(m => folder === 'Files' ? m.filePinned : folder === 'Pinned' ? m.pinned : m.box === folder);
+const dialog = $('#attachment');
+let previewed;
+const fileName = m => ['Garden tea.png','Woodblock.png','Spring cover.png','Tea proof.png'][m.id];
+const pinLabel = m => icon('pin')+(m.filePinned ? 'Unpin file' : 'Pin to Files');
+function fileCard(m) {
+  const [from,,,,,picture,alt] = m.content;
+  return '<div class="file-card"><button class="open-file" data-file="'+m.id+'" aria-haspopup="dialog" aria-label="Preview '+fileName(m)+'">'+
+    '<img src="'+picture+'.png" alt="'+alt+'"><span>'+icon('search')+fileName(m)+'</span></button>'+
+    '<button class="pin-file" data-file-pin="'+m.id+'" aria-pressed="'+m.filePinned+'" aria-label="'+(m.filePinned?'Unpin ':'Pin ')+fileName(m)+(m.filePinned?'':' to Files')+'">'+pinLabel(m)+'</button>'+
+    (box==='Files'?'<small>From '+from+'</small>':'')+'</div>';
+}
+function focusFile(m, selector) {
+  const area = box==='Files' ? '#file-grid ' : '#reader ';
+  const target = $(area+'['+selector+'="'+m.id+'"]') || $(area+'[data-file]') || $('#folders [aria-pressed="true"]');
+  target?.focus({preventScroll:true});
+}
+function updatePinButton() {
+  $('#pin-attachment').innerHTML = pinLabel(previewed);
+  $('#pin-attachment').setAttribute('aria-pressed', String(previewed.filePinned));
+}
+function previewFile(m) {
+  previewed = m;
+  $('#attachment-name').textContent = fileName(m);
+  $('#attachment-source').textContent = 'From '+m.content[0];
+  $('#attachment img').src = m.content[5]+'.png';
+  $('#attachment img').alt = m.content[6];
+  updatePinButton();
+  dialog.showModal();
+}
+function toggleFilePin(m) {
+  m.filePinned = !m.filePinned;
+  render();
+  if (box !== 'Files') $('#hint').innerHTML = m.filePinned ?
+    'Pinned to <strong>Files</strong>. You can clear your inbox and still open this attachment.' : 'File unpinned. The original attachment stays in the message.';
+}
+$('#pin-attachment').onclick = () => {
+  toggleFilePin(previewed);
+  updatePinButton();
+};
+$('#close-attachment').onclick = () => dialog.close();
+dialog.addEventListener('close', () => focusFile(previewed, 'data-file'));
 function avatar(m) {
   const initials = m.content[0].split(' ').map(part => part[0]).join('').slice(0,2);
   return '<span class="avatar a'+m.id+'">'+initials+'</span>';
@@ -64,13 +107,25 @@ function render() {
   const zero = box === 'Inbox' && count === 0;
   $('#folders').innerHTML = Object.entries(folders).map(([name,glyph]) =>
     '<button data-box="'+name+'" aria-pressed="'+(box===name)+'">'+icon(glyph)+name+'<span>'+visibleIn(name).length+'</span></button>').join('');
-  $('#inbox').hidden = zero;
+  $('#inbox').hidden = zero || box === 'Files';
+  $('#sample-files').hidden = box !== 'Files';
   $('#zero').hidden = !zero;
   $('#clear-inbox').hidden = count === 0;
   $('#reset-inbox').hidden = count !== 0;
   $('#hint').innerHTML = !count ? 'Your sample inbox is clear. <strong>Reset demo</strong> brings the messages back.' :
     'Try archiving a message, or choose <strong>Clear inbox</strong> to see Inbox Zero.';
-  if (zero) return;
+  if (box === 'Files') {
+    const files = visibleIn('Files');
+    $('#file-grid').innerHTML = files.map(fileCard).join('') ||
+      '<div class="back">'+icon('files')+'<h3>No files pinned yet</h3><p>Choose <strong>Pin to Files</strong> beside an attachment to keep it here.</p>'+
+      '<button data-box="'+(count?'Inbox':'Archive')+'">Browse sample messages</button></div>';
+    $('#hint').textContent = 'Pinned files stay here when you clear your inbox. Reset demo removes your pins.';
+    return;
+  }
+  if (zero) {
+    if (visibleIn('Files').length) $('#hint').innerHTML = 'Inbox clear. Your pinned attachments are still in <strong>Files</strong>.';
+    return;
+  }
   const rows = visibleIn(box).filter(m => m.content.slice(0,5).join(' ').toLowerCase().includes(search.value.toLowerCase().trim()));
   if (!rows.includes(selected)) selected = rows[0];
   $('#box-title').textContent = box;
@@ -83,12 +138,12 @@ function render() {
     $('#reader').innerHTML = '<div class="back">'+icon(folders[box])+'<p>'+(search.value.trim()?'Try another search.':'This folder is empty.')+'</p><button data-box="Inbox">Back to Inbox</button></div>';
     return;
   }
-  const [from,title,time,,body,picture,alt] = selected.content;
+  const [from,title,time,,body] = selected.content;
   const button = (action,glyph,label,pressed) => '<button class="tool" data-action="'+action+'" title="'+label+'" aria-label="'+label+'"'+(pressed?' aria-pressed="true"':'')+'>'+icon(glyph)+'</button>';
   $('#reader').innerHTML = '<div class="reader-top"><h3>'+title+'</h3><div class="tools">'+
     button('pin','pin',selected.pinned?'Unpin':'Pin',selected.pinned)+
     (selected.box==='Inbox'?button('snooze','clock','Snooze')+button('archive','archive','Archive'):button('restore','restore','Move to Inbox'))+
-    '</div></div><div class="person">'+avatar(selected)+'<b>'+from+'</b><time>'+time+'</time></div><p>'+body+'</p><img src="'+picture+'.png" alt="'+alt+'">';
+    '</div></div><div class="person">'+avatar(selected)+'<b>'+from+'</b><time>'+time+'</time></div><p>'+body+'</p>'+fileCard(selected);
 }
 function chooseBox(name) {
   box = name;
@@ -99,7 +154,7 @@ function chooseBox(name) {
   render();
 }
 function reset() {
-  mail = samples.map((content,id) => ({content,id,box:'Inbox',pinned:id===1}));
+  mail = samples.map((content,id) => ({content,id,box:'Inbox',pinned:id===1,filePinned:false}));
   chooseBox('Inbox');
 }
 function clearSample() {
@@ -109,7 +164,14 @@ function clearSample() {
 $('#preview').addEventListener('click', event => {
   const b = event.target.closest('button');
   if (!b) return;
-  const {id,box:next,action} = b.dataset;
+  const {id,box:next,action,file,filePin} = b.dataset;
+  if (file !== undefined) return previewFile(mail[Number(file)]);
+  if (filePin !== undefined) {
+    const m = mail[Number(filePin)];
+    toggleFilePin(m);
+    focusFile(m, 'data-file-pin');
+    return;
+  }
   if (next) { chooseBox(next); $('#folders [aria-pressed="true"]').focus({preventScroll:true}); }
   if (id !== undefined) { selected = mail[Number(id)]; render(); $('#messages [aria-pressed="true"]').focus({preventScroll:true}); }
   if (action && selected) {
@@ -133,22 +195,22 @@ $('#reset-inbox').onclick = () => { reset(); $('#clear-inbox').focus({preventScr
 reset();
 
 const guides = {
-  Mac: ['1.3.0','Universal DMG','Buddha-Mail-1.3.0.dmg','Download for Mac',
+  Mac: ['1.4.0','Universal DMG','Buddha-Mail-1.4.0.dmg','Download for Mac',
     'macOS 13 or later on Apple silicon or Intel. The mail runtime is included.',[
       'Quit any previous version, check the download against the checksums and open the DMG in Finder.',
       'Drag Buddha Mail to Applications. Eject the disk image and open the installed app.',
       'This build is locally signed and has no Apple notarisation. If blocked, review <a href="https://support.apple.com/en-us/102445">Apple’s guidance</a> and verify the source before approving it. Keep your existing Keychain entries.']],
-  Windows: ['1.3.0','x64 EXE','Buddha-Mail-1.3.0-windows-x64.exe','Download for Windows',
+  Windows: ['1.4.0','x64 EXE','Buddha-Mail-1.4.0-windows-x64.exe','Download for Windows',
     '64-bit Windows 10 or 11 with .NET Framework 4.8 and the <a href="https://developer.microsoft.com/en-us/microsoft-edge/webview2/">Edge WebView2 Evergreen Runtime</a>.',[
-      'Quit any previous version. This installer is unsigned. In PowerShell, compare the result with the supplied checksum before running it.<pre>Get-FileHash .\\Buddha-Mail-1.3.0-windows-x64.exe -Algorithm SHA256</pre>',
+      'Quit any previous version. This installer is unsigned. In PowerShell, compare the result with the supplied checksum before running it.<pre>Get-FileHash .\\Buddha-Mail-1.4.0-windows-x64.exe -Algorithm SHA256</pre>',
       'Run the verified EXE and confirm installation for your current Windows account.',
       'Open Buddha Mail from the Start menu. If WebView2 is missing, install the Evergreen Runtime from Microsoft.']],
-  Linux: ['1.3.0','TAR.GZ','Buddha-Mail-1.3.0-linux.tar.gz','Download for Linux',
+  Linux: ['1.4.0','TAR.GZ','Buddha-Mail-1.4.0-linux.tar.gz','Download for Linux',
     'Ubuntu 24.04 or Debian 12 with a graphical desktop and an unlocked keyring.',[
-      'Install the desktop dependencies in Terminal.<pre>sudo apt-get update &amp;&amp; sudo apt-get install -y python3 python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 python3-cryptography libsecret-tools gnome-keyring</pre>',
-      'Save the package and checksums together. Quit any previous version and run as your regular user in a fresh folder.<pre>grep "  Buddha-Mail-1.3.0-linux.tar.gz$" SHA256SUMS.txt | sha256sum -c - &amp;&amp;\ntar -xzf Buddha-Mail-1.3.0-linux.tar.gz &amp;&amp;\nsh Buddha-Mail-1.3.0/install.sh</pre>',
+      'Install the desktop dependencies in Terminal.<pre>sudo apt-get update &amp;&amp; sudo apt-get install -y python3 python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-poppler-0.18 python3-gi-cairo python3-cryptography libsecret-tools gnome-keyring</pre>',
+      'Save the package and checksums together. Quit any previous version and run as your regular user in a fresh folder.<pre>grep "  Buddha-Mail-1.4.0-linux.tar.gz$" SHA256SUMS.txt | sha256sum -c - &amp;&amp;\ntar -xzf Buddha-Mail-1.4.0-linux.tar.gz &amp;&amp;\nsh Buddha-Mail-1.4.0/install.sh</pre>',
       'Open Buddha Mail from Applications. After installing a new desktop keyring, you may need to sign out and back in.']],
-  iPhone: ['1.1','Xcode project','Buddha-Mail-iPhone-1.1.zip','Get iPhone project',
+  iPhone: ['1.2','Xcode project','Buddha-Mail-iPhone-1.2.zip','Get iPhone project',
     'You’ll need a Mac with Xcode, an Apple Account and an iPhone running iOS 17 or later.',[
       'On your Mac, check the ZIP against the checksums and unzip it. Open BuddhaMail.xcodeproj in Xcode.',
       'Select the BuddhaMail target. Under Signing &amp; Capabilities, select your Apple development team. Keep the same bundle ID and team when updating.',

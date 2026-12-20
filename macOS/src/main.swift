@@ -202,6 +202,9 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     var web: WKWebView!
     var user="", pass=""
     var files=[String:URL]()
+    var attachedPins=[String:String]()
+    var previewWindow:NSWindow?
+    let fileQueue=DispatchQueue(label:"com.local.buddhamail.files",qos:.userInitiated)
     var ready=false
     var session=UUID()
     var sending=false
@@ -407,13 +410,8 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
                 do {
                     let value=try result.get()
                     if p["action"] as? String=="file",let info=value as? Dict,let base=info["data"] as? String,let blob=Data(base64Encoded:base) {
-                        let panel=NSSavePanel()
-                        panel.nameFieldStringValue=((info["name"] as? String ?? "Attachment") as NSString).lastPathComponent
-                        panel.beginSheetModal(for:self.window) { result in
-                            guard result == .OK, let path=panel.url else {reply(false,nil);return}
-                            do {try blob.write(to:path,options:.atomic);reply(true,nil)}
-                            catch {reply(nil,error.localizedDescription)}
-                        }
+                        let file=FileCopy(info["name"] as? String ?? "Attachment",blob)
+                        try self.presentFile(file,mode:p["mode"] as? String ?? "save",reply:reply)
                     } else {reply(value,nil)}
                 } catch {replyFailure(error,reply)}
             }
@@ -492,9 +490,10 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
                 let a=alert("Disconnect iCloud?","Remove the saved app-specific password. Messages and drafts will stay on this Mac for offline reading.","Disconnect")
                 a.beginSheetModal(for:window){code in
                     guard code == .alertFirstButtonReturn else {reply(false,nil);return}
-                    do {try putSecret("iCloud · "+self.user,nil);self.pass="";self.session=UUID();reply(true,nil)}
+                    do {try putSecret("iCloud · "+self.user,nil);self.pass="";self.session=UUID();self.previewWindow?.close();self.previewWindow=nil;reply(true,nil)}
                     catch {reply(nil,error.localizedDescription)}
                 }
+            case "pinnedFiles":try pinnedFiles(p,reply:reply)
             case "attach":
                 let picker=NSOpenPanel();picker.allowsMultipleSelection=true;picker.canChooseDirectories=false
                 picker.beginSheetModal(for:window) { code in
@@ -517,6 +516,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
             case "batch","send","page","read","star","open","file","move":
                 guard !pass.isEmpty else {throw Failure("Connect to iCloud Mail to continue.")}
                 p.removeValue(forKey:"paths")
+                p.removeValue(forKey:"pinnedAttachments")
                 if action=="send" {
                     guard !sending else {throw Failure("A message is already being sent.")}
                     let requested=p["fromAddress"] as? String ?? user
@@ -524,16 +524,21 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
                         throw Failure("Choose a sending address from Settings.")
                     }
                     p["fromAddress"]=from
-                    let ids=p["ids"] as? [String] ?? []
+                    guard let ids=p["ids"] as? [String] else {throw Failure("Check your attachments.")}
                     let urls=ids.compactMap{self.files[$0]}
-                    guard urls.count==ids.count else {throw Failure("Reattach your files before sending.")}
+                    let pinIDs=ids.compactMap{self.attachedPins[$0]}
+                    guard urls.count+pinIDs.count==ids.count else {throw Failure("Reattach your files before sending.")}
                     p["paths"]=urls.map{$0.path}
-                    let recipients=["to","cc","bcc"].compactMap{p[$0] as? String}.filter{!$0.isEmpty}.joined(separator:", ")
-                    let a=alert("Send this message?","From \(from)\nTo \(recipients)\nSubject: \(p["subject"] as? String ?? "")\nAttachments: \(urls.count)","Send")
-                    a.beginSheetModal(for:window){r in
-                        guard r == .alertFirstButtonReturn else {reply(false,nil);return}
-                        self.sending=true;self.request(p,reply)
-                    }
+                    sending=true
+                    if pinIDs.isEmpty {request(p,reply);return}
+                    do {
+                        try fileTask({ try $0.attachments(pinIDs) },reply:{value,error in
+                            self.sending=false;reply(value,error)
+                        }){parts in
+                            p["pinnedAttachments"]=parts
+                            self.request(p,reply)
+                        }
+                    } catch {sending=false;throw error}
                 } else {request(p,reply)}
             default:throw Failure("Unknown request.")
             }

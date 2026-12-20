@@ -2,7 +2,7 @@
 
 *Inbox zero. Inner peace.*
 
-Buddha Mail 1.3.0 combines an iCloud inbox with Apple Reminders and Apple Notes. Each Mac uses its own login Keychain and encrypted mail cache.
+Buddha Mail 1.4.0 combines an iCloud inbox with Apple Reminders and Apple Notes. Each Mac uses its own login Keychain and encrypted mail cache.
 
 ## Update an existing installation
 
@@ -12,9 +12,9 @@ The app reuses the existing profile and Keychain entries. This is an ad hoc buil
 
 ## Install on another Mac
 
-The Buddha Mail 1.3.0 disk image supports Apple silicon and Intel Macs running macOS 13 or later. It includes the mail runtime. The receiving Mac needs no Python installation or developer tools.
+The Buddha Mail 1.4.0 disk image supports Apple silicon and Intel Macs running macOS 13 or later. It includes the mail runtime. The receiving Mac needs no Python installation or developer tools.
 
-1. Transfer **Buddha-Mail-1.3.0.dmg** with AirDrop, iCloud Drive or a USB drive.
+1. Transfer **Buddha-Mail-1.4.0.dmg** with AirDrop, iCloud Drive or a USB drive.
 2. Open the disk image and drag **Buddha Mail** onto **Applications**. If your Mac requires administrator approval to install there, you can instead use the Applications folder inside your home folder.
 3. Eject the disk image. Launch Buddha Mail from the folder you copied it to. This personal build is locally signed and has no Apple notarisation. If macOS blocks first launch, see [Apple’s instructions](https://support.apple.com/en-us/102445) and check the app’s source before approving it.
 4. Sign in on this Mac with a new app-specific password. Give each password a name that identifies the Mac, so that you can revoke it separately.
@@ -44,6 +44,14 @@ Screening uses the From address. It does not authenticate a sender or replace sp
 A fully loaded, clear Inbox reveals one of two illustrations. The Buddha meditates by a lotus pond or pauses for tea beneath a pine. The scene stays in place through refreshes and changes the next time you clear your inbox. Both pictures are included in the app.
 
 An empty search or filter, an offline mailbox, and pending moves never trigger the illustration. Snoozed mail and new senders stay available in their own views. If there are domains waiting for a decision, a link opens Review.
+
+## Pinned files and attachments
+
+Select an attachment in a message to preview a PDF, common image or plain text file in Buddha Mail. The download button opens **Save As**. Files that cannot be safely previewed can still be saved. Preview supports up to 25 MB for PDFs and images, and 2 MB for UTF-8 text.
+
+Use the pin beside an attachment, or open **Files → Pin files** to browse your Mac and iCloud Drive. Pins are encrypted copies for this mailbox on this Mac. You can search, preview, save or attach a copy from Files. Select **Pinned** in the composer to add one to a message. Unpinning removes the saved copy and leaves the original alone.
+
+Files holds up to 100 pins or 100 MB in total, with a 25 MB limit per file. Attachments on one outgoing message must total 14 MB or less.
 
 ## Swipe actions
 
@@ -79,7 +87,7 @@ New messages open across the workspace beside the sidebar. Replies and forwards 
 - **Smart** groups Inbox into Pinned, People, Notifications and Newsletters. Click the category above a subject to change the rule for that sender. **All mail** displays Inbox in date order.
 - Search checks downloaded text, names, attachments and addresses. Once connected, **Search iCloud** checks the sender, recipient and subject in the current mailbox, returning the latest 50 matches for an ASCII query.
 - Reading uses previews without automatically marking mail read. Use the envelope button to change that status. Archive and Trash move the selected message on iCloud. Opening a link requires confirmation and launches the browser. Full HTML messages open in an isolated formatted view. Use **Show plain text** to switch to the text used for previews and quotes. Embedded raster images can display automatically. **Load remote images** allows HTTPS images for the current message and may reveal that you opened it.
-- Choose **Compose**, **Reply**, **Reply all** or **Forward**. The app presents a confirmation before sending. You can attach up to 14 MB of files per message. Forwarding includes the message text. Add any files separately.
+- Choose **Compose**, **Reply**, **Reply all** or **Forward**. Send delivers immediately. If your subject or message mentions a missing attachment, choose **Attach a file** or **Send anyway**. The reminder skips quoted messages. You can attach up to 14 MB of files per message. Forwarding includes the message text. Add any files separately.
 - Closing the composer saves a draft on this Mac. When reopening a draft, reattach any files before sending. Your local drafts, grouping choices and pins stay on this Mac. Snoozes sync through iCloud Mail. A snoozed message reappears in Buddha Mail when due while the app is running, or when it next opens.
 - **Disconnect this Mac** removes the saved iCloud password. To preserve existing profiles, the encrypted cache and local drafts remain under `~/Library/Application Support/Lumen Mail/`. The original profile uses `Mailbox.sealed`. If a second profile was imported, Buddha Mail opens `Mailbox-2.sealed` by default. Each uses separate login Keychain entries. For access to the original profile after you have recovered Keychain access, quit Buddha Mail and launch it with `open "$HOME/Applications/Buddha Mail.app" --args --original-profile`. Changes to one profile do not change the other profile’s local drafts or settings. Rebuilding the app can cause macOS to request access again.
 
@@ -96,14 +104,14 @@ New messages open across the workspace beside the sidebar. Replies and forwards 
 | E | Archive the selected Inbox message |
 | U | Toggle read state |
 | P | Pin or unpin |
-| ⌘Return | Request send confirmation |
+| ⌘Return | Send message |
 | Escape | Dismiss a panel or save and close the composer |
 
 ## Source and tests
 
 The portable disk image includes Swift, AppKit and WebKit client code with a separate mail worker, a bundled subset of CPython 3.14.11 and OpenSSL 3.5.10. The worker uses TLS for IMAP and STARTTLS for SMTP. The app supplies credentials through a private pipe. See the third-party licences inside Contents/Resources/Notices in the app bundle.
 
-To build a new disk image from source, use a build Mac with Apple Command Line Tools and Python 3.11 or later. From the `macOS` source directory, run `./distribution/package.sh`. If `python3` refers to an older system interpreter, set `PYTHON` to your newer Python executable first. The build script downloads the official CPython package for extraction, verifies its signature and digest, and installs disk imaging tools into a temporary environment. It produces **build/Buddha-Mail-1.3.0.dmg**. Distribute the same image to all your Macs. Rebuilding can change the app signature and trigger another Keychain request.
+To build a new disk image from source, use a build Mac with Apple Command Line Tools and Python 3.11 or later. From the `macOS` source directory, run `./distribution/package.sh`. If `python3` refers to an older system interpreter, set `PYTHON` to your newer Python executable first. The build script downloads the official CPython package for extraction, verifies its signature and digest, and installs disk imaging tools into a temporary environment. It produces **build/Buddha-Mail-1.4.0.dmg**. Distribute the same image to all your Macs. Rebuilding can change the app signature and trigger another Keychain request.
 
 The following commands run local tests on an Apple silicon build machine. The domain tests use Node.js 20 or later.
 

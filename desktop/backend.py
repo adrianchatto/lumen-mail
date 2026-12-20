@@ -4,6 +4,7 @@ import copy
 import os
 import re
 from urllib.parse import urlparse
+from documents import DocumentError, MAX_SEND, PinnedFiles, display_name, preview_type, read_local
 
 try:
     import engine
@@ -22,6 +23,7 @@ class Backend:
         self.vault = vault
         self.native = native
         self._files = {}
+        self._attached_pins = {}
         saved = vault.load() or {}
         self._saved = saved if isinstance(saved, dict) else {}
 
@@ -53,9 +55,42 @@ class Backend:
     def handle(self, p):
         try:
             return self._dispatch(p)
+        except DocumentError as error:
+            raise BackendError(str(error)) from error
         except engine.ConnectionProblem as error:
             # The shared UI pauses repeated sign-in attempts based on this code.
             return {"connectionFailure": error.code, "phase": error.phase, "message": str(error)}
+
+    def _pins(self):
+        return PinnedFiles(self.vault, self._saved, self._persist)
+
+    def _show_file(self, operation, name, data):
+        if operation == "preview":
+            return bool(self.native.preview_file(name, preview_type(name, data), data))
+        if operation == "save":
+            return bool(self.native.save_file(name, data))
+        raise BackendError("Unknown file operation.")
+
+    def _pinned_request(self, p):
+        pins = self._pins()
+        op = p.get("op")
+        if op == "list":
+            return pins.files
+        if op == "pick":
+            if not pins.owner:
+                raise BackendError("Connect an iCloud account before pinning files.")
+            paths = self.native.pick_files(pin=True) or []
+            return pins.add((read_local(path) for path in paths), "local")
+        item = pins.lookup(p.get("id"))
+        if op == "unpin":
+            return pins.unpin(item)
+        if op == "attach":
+            if item["size"] > MAX_SEND:
+                raise BackendError("Attachments must total 14 MB or less.")
+            token = os.urandom(16).hex()
+            self._attached_pins[token] = item["id"]
+            return {"id": token, "name": item["name"]}
+        return self._show_file(op, item["name"], pins.data(item))
 
     def _dispatch(self, p):
         if not isinstance(p, dict) or not isinstance(p.get("action"), str):
@@ -63,7 +98,7 @@ class Backend:
         action = p["action"]
         allowed = {"boot", "save", "connect", "disconnect", "pending", "organizer",
                    "link", "attach", "send", "page", "batch", "read", "star",
-                   "open", "file", "move", "accountLink", "tryUsername"}
+                   "open", "file", "move", "accountLink", "tryUsername", "pinnedFiles"}
         if action not in allowed:
             raise BackendError("Unknown request.")
         if action == "boot":
@@ -114,12 +149,14 @@ class Backend:
             state = copy.deepcopy(self._saved.get("state") or {})
             state["user"] = address
             state["connected"] = True
-            self._persist({"state": state, "password": password})
+            self._persist(dict(self._saved, state=state, password=password, usernameMode="full"))
             return {"user": address, "page": page}
         if action == "disconnect":
             state = copy.deepcopy(self._saved.get("state") or {})
             state["connected"] = False
-            self._persist({"state": state})
+            snapshot = dict(self._saved, state=state)
+            snapshot.pop("password", None)
+            self._persist(snapshot)
             return True
         if action == "pending":
             return True
@@ -133,6 +170,8 @@ class Backend:
             if not self.native.confirm("Open link?", url[:250]):
                 return False
             return bool(self.native.open_url(url))
+        if action == "pinnedFiles":
+            return self._pinned_request(p)
         if action == "attach":
             picked = self.native.pick_files() or []
             result = []
@@ -150,23 +189,38 @@ class Backend:
             sender = next((a for a in approved if isinstance(a, str) and a.casefold() == str(chosen).casefold()), None)
             if sender is None:
                 raise BackendError("Choose a sending address from Settings.")
-            ids = p.get("ids") or []
-            if not isinstance(ids, list) or any(i not in self._files for i in ids):
+            ids = p.get("ids", [])
+            if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
                 raise BackendError("Reattach your files before sending.")
-            paths = [self._files[i] for i in ids]
-            detail = "From {}\nTo {}\nSubject: {}\nAttachments: {}".format(
-                sender, ", ".join(str(p.get(k, "")) for k in ("to", "cc", "bcc") if p.get(k)),
-                p.get("subject", ""), len(paths))
-            if not self.native.confirm("Send this message?", detail):
-                return False
-            request = dict(p, fromAddress=sender, paths=paths)
+            paths, attached, total = [], [], 0
+            pins = self._pins()
+            for token in ids:
+                if token in self._files:
+                    paths.append(self._files[token])
+                elif token in self._attached_pins:
+                    item = pins.lookup(self._attached_pins[token])
+                    total += item["size"]
+                    if total > MAX_SEND:
+                        raise BackendError("Attachments must total 14 MB or less.")
+                    attached.append({"name": item["name"], "data": base64.b64encode(pins.data(item)).decode("ascii")})
+                else:
+                    raise BackendError("Reattach your files before sending.")
+            # Only native picker and pin tokens authorize files. The shared composer handles
+            # forgotten-attachment warnings before this call, without a second send prompt.
+            request = dict(p, fromAddress=sender, paths=paths, pinnedAttachments=attached)
             request.pop("ids", None)
-            return self._mail(dict(request, action="send"))
+            return self._mail(request)
         if action == "file":
+            mode = p.get("mode", "save")
+            if mode not in ("preview", "save", "pin"):
+                raise BackendError("Unknown file operation.")
             data = self._mail(dict(p, action="file"))
             try:
                 blob = base64.b64decode(data["data"], validate=True)
-            except Exception as exc:
+            except (KeyError, TypeError, ValueError) as exc:
                 raise BackendError("The attachment could not be decoded.") from exc
-            return bool(self.native.save_file(data.get("name") or "Attachment", blob))
+            name = display_name(data.get("name"))
+            if mode == "pin":
+                return self._pins().add([(name, blob)], "mail")
+            return self._show_file(mode, name, blob)
         return self._mail(p)

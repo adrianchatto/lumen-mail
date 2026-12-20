@@ -1,4 +1,4 @@
-BUDDHA MAIL FOR IPHONE    •    1.1 (build 5)
+BUDDHA MAIL FOR IPHONE    •    1.2 (build 6)
 Inbox zero. Inner peace.
 
 Install or update from your Mac
@@ -32,12 +32,19 @@ What syncs
 • Your app-specific password stays in your iPhone Keychain. Snoozes sync through iCloud Mail. Drafts, pins, swipe settings and sender groups stay on this iPhone.
 • The reader displays HTML and inline images. Remote images stay blocked until you choose to load them for the open message. Compose sends plain text and accepts files up to 14 MB total. Open unusually large incoming messages at iCloud.com.
 
+Files and attachments
+
+• Tap Files beside Smart and All mail, or choose Mailboxes → Files. Tap Browse iCloud Drive & Files, then Browse in Apple’s picker. Select iCloud Drive, On My iPhone, a connected external drive or a storage provider enabled in Files. Only selected documents open in the app.
+• In a message, tap a downloaded attachment to preview it with Quick Look. PDFs, photos and supported documents open in the app. Use Save to Files or Share for other formats.
+• Tap the pin on an attachment or preview to save a protected copy in Files → Pinned files. Pins stay on this iPhone for the signed-in account, even if the original moves. Changes to the original do not update the pinned copy. Unpinning removes only the copy. Sample pins disappear when you exit.
+• When writing a message, tap Attach to choose iCloud Drive & Files or Pinned files. Attachments may total up to 14 MB. Send goes straight to delivery after validation unless your subject or message mentions an attachment and none is present. You can attach a file, send anyway or cancel.
+
 Desktop features on iPhone
 
 • Open Mailboxes to browse custom server folders, select messages for bulk actions, review sender domains, or open Reminders. Archive marks messages as read by default. Settings lets you turn that off.
 • Use Undo within four seconds to cancel a move. Archive, Trash and moves leave messages recoverable from their destination. Sender review choices stay on this iPhone.
 • Settings lets you choose System, Light or Dark and add sending aliases already authorised in iCloud Mail. Use the From picker when composing.
-• Downloaded recent mail stays available offline. A confirmed empty Inbox alternates between two illustrations of the Buddha meditating by a lotus pond and enjoying tea under a pine tree. Search results, filters and offline views do not trigger Inbox Zero.
+• Downloaded recent mail stays available offline. A fully loaded Inbox with no messages needing attention alternates between two illustrations of the Buddha meditating by a lotus pond and enjoying tea under a pine tree. Snoozed and review-held messages stay in their own views. Searches, unread-only filters and offline views do not trigger Inbox Zero.
 • From a message’s More menu, create a Reminder or share the message to Notes. Reminders access requires your permission.
 
 About this build

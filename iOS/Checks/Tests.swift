@@ -139,14 +139,11 @@ final class ScriptedWire:MailWire {
         do{_=try await store.send(saved)}catch{refused=true}
         store.disconnect()
         try check(refused && store.user.isEmpty && store.mail.isEmpty,"Preview cannot send or retain credentials")
+        try await verifyFiles()
+        try verifyAttachmentReminder(first)
+        try await verifyDefaultInbox()
         let preview = InboxStore(moveDelay: 0.03)
         preview.preview()
-        preview.query = "no matching message"
-        try check(preview.visible.isEmpty && !preview.showInboxZero, "An empty search cannot trigger Inbox Zero")
-        preview.query = ""
-        await preview.apply(.later, to: preview.visible)
-        try check(preview.visible.isEmpty && !preview.showInboxZero, "Snoozed messages still occupy the Inbox")
-        await preview.apply(.later, to: preview.current)
         await preview.apply(.archive, to: preview.visible)
         try check(!preview.showInboxZero, "Inbox Zero waits for the Undo window to close")
         try await Task.sleep(for: .milliseconds(100))
@@ -166,6 +163,114 @@ final class ScriptedWire:MailWire {
         try await Task.sleep(for: .milliseconds(100))
         try check(preview.showInboxZero && preview.zeroScene == .stillness, "A new clear alternates the scene")
         preview.disconnect()
+    }
+
+    @MainActor static func verifyDefaultInbox() async throws {
+        let inbox = InboxStore()
+        inbox.preview()
+        inbox.query = "no matching message"
+        try check(inbox.visible.isEmpty && !inbox.showInboxZero, "An empty search cannot trigger Inbox Zero")
+        inbox.query = ""
+        await inbox.apply(.later, to: inbox.visible)
+        try check(inbox.visible.isEmpty && inbox.showInboxZero, "Snoozed mail leaves a clear working inbox")
+        await inbox.apply(.later, to: inbox.current)
+        try check(!inbox.showInboxZero, "Unsnoozing a message hides the artwork")
+        inbox.decide("example.com", .declined)
+        try check(inbox.visible.isEmpty && inbox.showInboxZero, "Sender review does not suppress the artwork")
+        inbox.undo()
+        try check(!inbox.showInboxZero, "Undoing sender review restores the working inbox")
+        let first = inbox.visible[0]
+        inbox.accept(Page(rows: [], before: nil, validity: 2), box: .inbox, older: false, name: nil)
+        try check(inbox.showInboxZero && inbox.zeroScene != nil, "A successful empty inbox page shows the Buddha immediately")
+        inbox.query = "test"
+        try check(!inbox.showInboxZero, "An active query hides the artwork after a clear")
+        inbox.query = ""
+        inbox.unread = true
+        try check(!inbox.showInboxZero, "Unread only cannot show a false clear")
+        inbox.unread = false
+        await inbox.choose(.inbox, custom: "Customer")
+        try check(!inbox.showInboxZero, "A custom folder never gets Inbox Zero")
+        await inbox.choose(.inbox)
+        inbox.recordFailure(.fetch)
+        try check(inbox.offline && !inbox.showInboxZero, "A failed refresh invalidates Inbox Zero")
+        var snoozed = first
+        snoozed.snoozeKeyword = SharedSnooze(revision: 1, wakeSeconds: Int64(Date.now.timeIntervalSince1970) + 3600).keyword
+        inbox.accept(Page(rows: [snoozed], before: 10, validity: first.validity), box: .inbox, older: false, name: nil)
+        try check(!inbox.showInboxZero, "A partial mailbox cannot confirm a clear")
+        inbox.accept(Page(rows: [], before: nil, validity: first.validity), box: .inbox, older: true, name: nil)
+        try check(inbox.showInboxZero, "The final older page confirms a snoozed-only inbox")
+        inbox.accept(Page(rows: [first], before: nil, validity: first.validity), box: .inbox, older: false, name: nil)
+        try check(!inbox.showInboxZero, "A newly returned message suppresses the scene")
+        inbox.disconnect()
+    }
+
+    static func verifyAttachmentReminder(_ message: Message) throws {
+        for body in ["I've attached the report.", "Please see the ATTACHMENTS.", "I’m attaching my notes.", "Please find the PDF.", "Invoice enclosed."] {
+            try check(Draft(body: body).needsAttachmentReminder, "Reminder for “\(body)”")
+        }
+        for body in ["Please attach the report.", "Could you attach it?", "Would you mind attaching the file?", "Please send the report as an attachment.", "I haven’t attached anything.", "There’s no attachment.", "Lunch at noon?", "No attachments needed.", "The file is not attached.", "Send without an attachment.", "> See attached PDF", "Thanks!\nOn Wed, Alex wrote:\nPlease see the attached notes.", "Thanks\n-- \nAttachments", "-----Original Message-----\nAttached is a report."] {
+            try check(!Draft(body: body).needsAttachmentReminder, "No warning for ordinary, negative or quoted content")
+        }
+        try check(Draft(body: "Please attach your comments. I’ve attached my draft.").needsAttachmentReminder, "An incoming request does not conceal an outgoing attachment")
+        var draft = Draft(subject: "Attachment enclosed")
+        try check(draft.needsAttachmentReminder, "An authored subject can request a reminder")
+        draft.files = [Enclosure(name: "report.pdf", bytes: Data([1, 2]))]
+        try check(!draft.needsAttachmentReminder, "An actual attachment suppresses the warning")
+        var received = message
+        received.subject = "Report attached"
+        received.body = "Please see the attached file."
+        var reply = received.respond(.reply, as: "alex@example.com")
+        try check(!reply.needsAttachmentReminder, "A reply's inherited subject and original text stay out of the reminder")
+        reply.subject = "New report attached"
+        try check(reply.needsAttachmentReminder, "Changing a reply subject is detected")
+        let retrieved = try JSONDecoder().decode(Draft.self, from: JSONEncoder().encode(reply))
+        try check(retrieved.inheritedSubject == "Re: Report attached", "Draft restoration retains the inherited subject")
+    }
+
+    @MainActor static func verifyFiles() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let pdf = Data("%PDF-1.4\n%%EOF".utf8)
+        let body = Data("Content-Type: application/pdf\r\nContent-Transfer-Encoding: base64\r\n\r\n\(pdf.base64EncodedString())".utf8)
+        let message = MIME.parse(body, folder: .inbox, uid: 123, validity: 45, flags: "", partial: false)
+        try check(message.files.first?.safeName == "Attachment.pdf" && message.files.first?.bytes == pdf, "An unnamed MIME PDF can be previewed")
+        let attachment = Enclosure(name: "../../Contract.pdf", bytes: pdf)
+        try check(!attachment.safeName.contains("/") && attachment.safeName.hasSuffix(".pdf"), "Untrusted names stay inside the preview directory")
+        let long = Enclosure(name: String(repeating: "桜", count: 240) + ".pdf", bytes: pdf)
+        try check(long.safeName.utf8.count <= 220 && long.safeName.hasSuffix(".pdf"), "Long Unicode filenames retain their extension")
+        let original = base.appendingPathComponent("Contract.pdf")
+        try pdf.write(to: original)
+        let picked = try Enclosure.importFile(original)
+        try check(picked.bytes == pdf, "Coordinated file import preserves document contents")
+        do {
+            _ = try Enclosure.importForDraft([original, original], used: Enclosure.sendLimit - pdf.count)
+            throw BrokenTest(label: "The cumulative limit was ignored")
+        } catch is MailProblem { print("PASS Multiple imports observe the existing 14 MB draft limit") }
+        let owner = FileShelf(account: "one@icloud.com", base: base)
+        let other = FileShelf(account: "two@icloud.com", base: base)
+        let demo = FileShelf()
+        try await owner.add(picked, source: "Files", fingerprint: picked.fingerprint)
+        try await owner.add(picked, source: "Mail", fingerprint: picked.fingerprint)
+        try check(owner.pins.count == 1, "Pinning the same file twice does not duplicate it")
+        let pin = owner.pins[0]
+        let restart = FileShelf(account: "ONE@icloud.com", base: base)
+        let reopened = try await restart.open(pin)
+        try check(restart.pins.count == 1 && reopened.bytes == pdf, "Pins survive restart and reopen from protected account storage")
+        try check(other.pins.isEmpty && demo.pins.isEmpty, "Other accounts and sample mail do not inherit pins")
+        do {
+            _ = try await other.open(pin)
+            throw BrokenTest(label: "Cross-account file access")
+        } catch is MailProblem { print("PASS A foreign pin cannot be read") }
+        let changed = Enclosure(name: picked.name, bytes: Data([42]))
+        try await restart.add(changed, source: "Mail", fingerprint: changed.fingerprint)
+        try check(restart.pins.count == 2, "Different files with the same name remain independent")
+        try restart.unpin(pin)
+        let after = FileShelf(account: "one@icloud.com", base: base)
+        let originalBytes = try Data(contentsOf: original)
+        try check(after.pins.count == 1 && originalBytes == pdf, "Unpinning persists without deleting the original")
+        try await demo.add(attachment, source: "Mail", fingerprint: attachment.fingerprint)
+        try check(FileShelf().pins.isEmpty, "Sample pins never persist")
     }
     static func main()async{
         do{try await run()}catch{print("FAIL",error);exit(1)}

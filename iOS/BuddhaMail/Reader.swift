@@ -14,8 +14,6 @@ struct ReaderView:View {
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
     @State private var details=false
-    @State private var selected:Enclosure?
-    @State private var exporting=false
     @State private var link:URL?
     @State private var loading=false
     @State private var showReminder = false
@@ -59,18 +57,12 @@ struct ReaderView:View {
                             Text(verbatim:m.body.isEmpty && !m.partial ? "No message text.":m.body)
                                 .lineSpacing(5).textSelection(.enabled).frame(maxWidth:.infinity,alignment:.leading)
                         }
-                        if !m.partial {
-                            ForEach(m.files){f in
-                                Button{
-                                    selected=f;exporting=true
-                                }label:{
-                                    HStack{
-                                        Image(systemName:"paperclip")
-                                        Text(verbatim:f.name).lineLimit(2)
-                                        Spacer()
-                                        Text(ByteCountFormatter.string(fromByteCount:Int64(f.bytes.count),countStyle:.file)).font(.caption)
-                                        Image(systemName:"square.and.arrow.down")
-                                    }.padding().background(.quaternary.opacity(0.5),in:RoundedRectangle(cornerRadius:14))
+                        if !m.partial && !m.files.isEmpty {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text(m.files.count == 1 ? "Attachment" : "Attachments").font(.headline)
+                                ForEach(m.files) { file in
+                                    AttachmentRow(file: file).padding(12)
+                                        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 14))
                                 }
                             }
                         }
@@ -144,10 +136,6 @@ struct ReaderView:View {
         .onChange(of: message != nil) { _, available in
             if !available { dismiss() }
         }
-        .fileExporter(isPresented:$exporting,document:selected.map{SavedAttachment($0.bytes)},contentType:.data,defaultFilename:selected?.name){result in
-            if case .failure(let error)=result{store.notice=error.localizedDescription}
-            selected=nil
-        }
         .confirmationDialog("Open \(link?.host ?? "link") in your browser?",isPresented:Binding(get:{link != nil},set:{if !$0{link=nil}}),titleVisibility:.visible,presenting:link){url in
             Button("Open link"){openURL(url)}
         }message:{url in Text(verbatim:String(url.absoluteString.prefix(220)))}
@@ -188,7 +176,9 @@ struct ComposeView:View {
     @State private var copies=false
     @State private var sending=false
     @State private var picker=false
-    @State private var confirm=false
+    @State private var missingAttachment = false
+    @State private var choosePin = false
+    @State private var importing = false
     @State private var deleting=false
     @State private var error:String?
     @State private var quoted=false
@@ -250,23 +240,25 @@ struct ComposeView:View {
                 }
                 Divider()
                 HStack(spacing:20) {
-                    Button{picker=true}label:{Label("Attach",systemImage:"paperclip")}
+                    Menu {
+                        Button("iCloud Drive & Files", systemImage: "icloud") { picker = true }
+                        Button("Pinned files", systemImage: "pin") { choosePin = true }
+                    } label: { Label("Attach", systemImage: "paperclip") }
+                    if importing { ProgressView() }
                     Spacer()
                     if store.demo{Text("Preview only").font(.caption).foregroundStyle(.secondary)}
                     else if saved{Text("Draft saved").font(.caption).foregroundStyle(.secondary)}
                     Button(role:.destructive){deleting=true}label:{Image(systemName:"trash")}.accessibilityLabel("Discard draft")
                 }.padding(.vertical,11)
             }
-            .padding(.horizontal,18).disabled(sending)
+            .padding(.horizontal,18).disabled(sending || importing)
             .navigationTitle(draft.original.isEmpty ? "New message":draft.inReplyTo.isEmpty ? "Forward":"Reply")
             .compactTitle()
             .toolbar{
-                ToolbarItem(placement:.cancellationAction){Button("Close"){store.keep(draft);store.composer=nil}.disabled(sending)}
+                ToolbarItem(placement:.cancellationAction){Button("Close"){store.keep(draft);store.composer=nil}.disabled(sending || importing)}
                 ToolbarItem(placement:.confirmationAction){
-                    Button{
-                        do{_=try Outgoing(draft,from:store.user);confirm=true}catch{self.error=error.localizedDescription}
-                    }label:{if sending{ProgressView()}else{Text("Send").bold()}}
-                        .disabled(sending || store.demo || store.busy)
+                    Button { requestSend() } label: { if sending { ProgressView() } else { Text("Send").bold() } }
+                        .disabled(sending || importing || missingAttachment || store.demo || store.busy)
                 }
             }
         }
@@ -280,24 +272,35 @@ struct ComposeView:View {
                 if !sending && !draft.empty{store.keep(draft);saved=true}
             }
         }
-        .fileImporter(isPresented:$picker,allowedContentTypes:[.data],allowsMultipleSelection:true){result in
-            do{
-                for url in try result.get(){
-                    let scoped=url.startAccessingSecurityScopedResource()
-                    defer{if scoped{url.stopAccessingSecurityScopedResource()}}
-                    let left=14*1024*1024-draft.files.reduce(0,{$0+$1.bytes.count})
-                    let handle=try FileHandle(forReadingFrom:url)
-                    defer{try? handle.close()}
-                    let data=try handle.read(upToCount:max(1,left+1)) ?? Data()
-                    guard data.count<=left else{throw MailProblem("Attachments must total 14 MB or less.")}
-                    draft.files.append(Enclosure(name:url.lastPathComponent,bytes:data))
+        .sheet(isPresented: $choosePin) {
+            MailFilesView { file in
+                guard draft.files.reduce(0, { $0 + $1.bytes.count }) + file.bytes.count <= Enclosure.sendLimit else {
+                    throw MailProblem("Attachments must total 14 MB or less.")
                 }
-            }catch{self.error=error.localizedDescription}
+                draft.files.append(Enclosure(name: file.safeName, bytes: file.bytes))
+                saved = false
+            }
         }
-        .alert("Send message?",isPresented:$confirm){
-            Button("Cancel",role:.cancel){}
-            Button("Send"){Task{await submit()}}
-        }message:{Text(verbatim:[draft.to,draft.cc,draft.bcc].filter{!$0.isEmpty}.joined(separator:", ")+"\n"+draft.subject)}
+        .fileImporter(isPresented: $picker, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
+            importing = true
+            let used = draft.files.reduce(0, { $0 + $1.bytes.count })
+            Task {
+                defer { importing = false }
+                do {
+                    let urls = try result.get()
+                    let files = try await Task.detached(priority: .userInitiated) {
+                        try Enclosure.importForDraft(urls, used: used)
+                    }.value
+                    draft.files.append(contentsOf: files)
+                    saved = false
+                } catch { self.error = error.localizedDescription }
+            }
+        }
+        .alert("Forgot an attachment?", isPresented: $missingAttachment) {
+            Button("Attach a file") { picker = true }
+            Button("Send anyway") { requestSend(ignoreReminder: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("You mentioned an attachment, but no files are attached.") }
         .alert("Check your message",isPresented:Binding(get:{error != nil},set:{if !$0{error=nil}})){
             Button("OK"){error=nil}
         }message:{Text(error ?? "")}
@@ -314,12 +317,26 @@ struct ComposeView:View {
             Divider()
         }
     }
-    func submit()async{
-        guard !sending else{return}
-        sending=true
-        do{
-            let copied=try await store.send(draft)
-            if !copied{store.notice="The message was accepted, but the copy in Sent could not be confirmed."}
-        }catch{self.error=error.localizedDescription;sending=false}
+    private func requestSend(ignoreReminder: Bool = false) {
+        guard !sending, !importing, !store.busy, !store.demo else { return }
+        if !ignoreReminder && draft.needsAttachmentReminder {
+            do {
+                _ = try Outgoing(draft, from: draft.from ?? store.defaultSender)
+                missingAttachment = true
+            } catch { self.error = error.localizedDescription }
+            return
+        }
+        // Take the lock before scheduling the task, even on a rapid double tap.
+        sending = true
+        let outgoing = draft
+        Task {
+            do {
+                let copied = try await store.send(outgoing)
+                if !copied { store.notice = "The message was accepted, but the copy in Sent could not be confirmed." }
+            } catch {
+                self.error = error.localizedDescription
+                sending = false
+            }
+        }
     }
 }

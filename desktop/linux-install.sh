@@ -6,7 +6,7 @@ APP_DIR=${XDG_DATA_HOME:-"$HOME/.local/share"}/buddha-mail/app
 BIN_DIR=${XDG_BIN_HOME:-"$HOME/.local/bin"}
 DATA_DIR=${XDG_DATA_HOME:-"$HOME/.local/share"}
 mkdir -p "$APP_DIR" "$BIN_DIR" "$DATA_DIR/applications"
-for file in linux.py backend.py engine.py mail_html.py vault.py; do
+for file in linux.py backend.py documents.py engine.py mail_html.py vault.py; do
     cp "$SOURCE_DIR/$file" "$APP_DIR/$file"
 done
 if [ -d "$SOURCE_DIR/ui" ]; then
