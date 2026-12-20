@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['desktop/**', '.github/workflows/desktop-checks.yml']
+    paths: ['desktop/**', 'install.sh', 'releases/*.md', '.github/workflows/desktop-checks.yml']
 permissions:
   contents: read
 jobs:
@@ -24,6 +24,13 @@ jobs:
           $exe = (Get-ChildItem 'desktop/build/artifacts/*-windows-x64.exe').FullName
           $app = Start-Process -FilePath $exe -ArgumentList '--check-setup' -PassThru -Wait
           if ($app.ExitCode -ne 0) { throw "Windows setup failed with exit code $($app.ExitCode)" }
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.event.head_commit.message == 'Publish Lumen Mail 1.2.1'
+        with:
+          name: lumen-windows
+          path: desktop/build/artifacts/*-windows-x64.exe
+          if-no-files-found: error
+          retention-days: 1
   linux:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -43,6 +50,64 @@ jobs:
       - name: Install and start under a virtual display
         run: |
           python3 desktop/build.py --linux-only
-          tar xzf desktop/build/artifacts/*-linux.tar.gz
-          sh Lumen-Mail-*/install.sh
+          bash install.sh desktop/build/artifacts/*-linux.tar.gz
           xvfb-run -a "$HOME/.local/bin/lumen-mail" --check-setup
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push' && github.event.head_commit.message == 'Publish Lumen Mail 1.2.1'
+        with:
+          name: lumen-linux
+          path: desktop/build/artifacts/*-linux.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+  macos:
+    if: github.event_name == 'push' && github.event.head_commit.message == 'Publish Lumen Mail 1.2.1'
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Package and verify the universal app
+        run: |
+          ./macOS/distribution/package.sh
+          bash install.sh macOS/build/Lumen-Mail-1.2.1.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lumen-macos
+          path: macOS/build/Lumen-Mail-1.2.1.dmg
+          if-no-files-found: error
+          retention-days: 1
+  release:
+    needs: [windows, linux, macos]
+    if: github.event_name == 'push' && github.event.head_commit.message == 'Publish Lumen Mail 1.2.1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: lumen-*
+          merge-multiple: true
+          path: dist
+      - name: Publish tested installers to the private repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh repo view "$GITHUB_REPOSITORY" --json visibility --jq .visibility)" = PRIVATE
+          cp install.sh dist/
+          cd dist
+          sha256sum Lumen-Mail-1.2.1-windows-x64.exe Lumen-Mail-1.2.1-linux.tar.gz Lumen-Mail-1.2.1.dmg install.sh > SHA256SUMS.txt
+          gh release create v1.2.1 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Lumen Mail 1.2.1 for Windows, Linux and macOS" --notes-file ../releases/v1.2.1.md \
+            Lumen-Mail-1.2.1-windows-x64.exe Lumen-Mail-1.2.1-linux.tar.gz Lumen-Mail-1.2.1.dmg install.sh SHA256SUMS.txt
+          gh release view v1.2.1 --repo "$GITHUB_REPOSITORY" --json url,assets,isDraft --jq '{url,isDraft,assets:[.assets[]|{name,size,state}]}'
+          gh release download v1.2.1 --repo "$GITHUB_REPOSITORY" --dir verified
+          cd verified
+          cmp SHA256SUMS.txt ../SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
