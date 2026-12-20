@@ -100,6 +100,12 @@ sealed class Lumen : Form {
                 StandardOutputEncoding = new UTF8Encoding(false), UseShellExecute = false, CreateNoWindow = true
             };
             worker = Process.Start(start);
+            if (check) {
+                Environment.ExitCode=10;
+                view.NavigationCompleted += (s,e) => {
+                    if (Environment.ExitCode == 10) Environment.ExitCode = e.IsSuccess ? 11 : 19;
+                };
+            }
             view.Navigate(home.AbsoluteUri);
         } catch(Exception ex) {
             if (!check) MessageBox.Show(this,"Lumen could not start. Check Microsoft Edge WebView2 Runtime and the app installation.\n\n"+ex.Message,Text);
@@ -115,7 +121,9 @@ sealed class Lumen : Form {
     }
 
     async void Receive(object sender,CoreWebView2WebMessageReceivedEventArgs args) {
+        if (check) Environment.ExitCode=12;
         if (!IsHome(args.Source)) return;
+        if (check) Environment.ExitCode=13;
         Dictionary<string,object> request;
         int id;
         string op;
@@ -129,8 +137,9 @@ sealed class Lumen : Form {
             if (check) { Environment.ExitCode=0; Close(); }
             return;
         }
+        if (check) Environment.ExitCode=14;
         if (op=="pending") pending = (bool)request["active"];
-        bool changes = op=="save" || op=="send" || op=="batch" || op=="connect" || op=="disconnect";
+        bool changes = op=="save" || op=="send" || op=="batch" || op=="connect" || op=="disconnect" || op=="move" || op=="read" || op=="star";
         if (changes) writes++;
         await queue.WaitAsync();
         try {
@@ -140,12 +149,15 @@ sealed class Lumen : Form {
             string line = json.Serialize(request);
             byte[] input = Encoding.UTF8.GetBytes(line + "\n");
             await worker.StandardInput.BaseStream.WriteAsync(input,0,input.Length);
+            await worker.StandardInput.BaseStream.FlushAsync();
+            if (check) Environment.ExitCode=15;
             while (true) {
                 var replyLine = await worker.StandardOutput.ReadLineAsync();
                 if (IsDisposed) return;
                 if (replyLine==null) throw new EndOfStreamException();
                 var packet=json.Deserialize<Dictionary<string,object>>(replyLine);
                 if (!packet.ContainsKey("native")) {
+                    if (check) Environment.ExitCode=packet.ContainsKey("error") ? 17 : 16;
                     packet["id"]=id;
                     if (IsHome(browser.CoreWebView2.Source)) browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(packet));
                     break;
@@ -155,8 +167,10 @@ sealed class Lumen : Form {
                 catch (Exception ex) { answer = json.Serialize(new { error = ex.Message }); }
                 var bytes=Encoding.UTF8.GetBytes(answer+"\n");
                 await worker.StandardInput.BaseStream.WriteAsync(bytes,0,bytes.Length);
+                await worker.StandardInput.BaseStream.FlushAsync();
             }
         } catch {
+            if (check) Environment.ExitCode=18;
             if (!IsDisposed) browser.CoreWebView2.PostWebMessageAsJson(json.Serialize(
                 new { id=id, error="Mail worker unavailable. Reopen Lumen and check the mailbox before retrying." }));
         } finally {
