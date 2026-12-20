@@ -1,0 +1,14 @@
+body{font-family:"Segoe UI",system-ui,sans-serif}
+.drag{height:17px}
+.portable-login{padding:26px;width:min(410px,92vw);border:1px solid var(--line);border-radius:18px;color:var(--ink);background:var(--bg);box-shadow:var(--shadow)}
+.portable-login::backdrop{background:#23171475}
+.portable-login h3{font-size:22px;letter-spacing:-.5px}
+.portable-login p{margin:13px 0 20px;font-size:14px;color:var(--text);line-height:1.45}
+.portable-login label{display:block;margin:16px 0;font-weight:600;font-size:13px}
+.portable-login input{width:100%;padding:11px;background:var(--soft);border-radius:8px;margin-top:6px;font-weight:400;user-select:text}
+.portable-login input:focus{outline:1.5px solid var(--blue)}
+.portable-login .flex{margin-top:22px}
+body,input,select,textarea,button{font-family:"Segoe UI",system-ui,sans-serif}
+input,textarea,.message{user-select:text}
+@media(max-width:1010px){body{grid-template-columns:172px 295px minmax(0,1fr)}aside{padding:0 8px}.bar{gap:0}.bar .icon{width:27px}}
+@media(max-width:880px){body{grid-template-columns:148px 262px minmax(0,1fr)}.bar .rest,.compose span,.brand svg,.find kbd{display:none}.bar .icon{width:26px}.listHead{padding:0 10px}.bar{height:54px}}

@@ -1,0 +1,134 @@
+"""Build the Linux bundle and x64 Windows installer using Python 3 and the .NET SDK."""
+from pathlib import Path
+import hashlib, os, shutil, struct, subprocess, sys, tarfile, tempfile, urllib.request, zipfile
+
+HERE = Path(__file__).resolve().parent
+MAC = HERE.parent / 'macOS'
+OUT = Path(os.environ.get('LUMEN_BUILD', HERE / 'build')).resolve()
+OUT.mkdir(parents=True, exist_ok=True)
+ASSETS = OUT / 'artifacts'
+ASSETS.mkdir(exist_ok=True)
+VERSION = '1.2.1'
+PREFIX = 'Lumen-Mail-' + VERSION
+
+
+def download(file, url, sha):
+    path = OUT / file
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        print('Downloading',url)
+        with urllib.request.urlopen(url, timeout=90) as response, path.open('wb') as stream:
+            shutil.copyfileobj(response, stream)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != sha:
+        raise ValueError('Download checksum mismatch: ' + str(path))
+    return zipfile.ZipFile(path)
+
+
+def nuget(name, version, sha):
+    return download('downloads/'+name+'.zip',
+        f'https://api.nuget.org/v3-flatcontainer/{name}/{version}/{name}.{version}.nupkg',sha)
+
+
+def shared(root):
+    ui = root / 'ui'
+    ui.mkdir(parents=True)
+    for source in (MAC/'ui').iterdir():
+        if source.suffix not in ('.js','.css','.html','.jpg'):
+            continue
+        target = ui / source.name
+        if source.suffix == '.jpg':
+            shutil.copyfile(source,target)
+            continue
+        text = source.read_text()
+        text=text.replace('⌘','Ctrl+').replace('this Mac','this computer')
+        text=text.replace('Enter it in the secure Mac dialog. Your login Keychain stores it.',
+                          'Enter it in Lumen. Your encrypted profile is saved on this computer.')
+        if source.name=='index.html':
+            text=text.replace('<script defer src="app.js">','<link rel="stylesheet" href="desktop.css"><script defer src="desktop.js"></script><script defer src="app.js">')
+            for label in ('Tasks','Notes'):
+                text=text.replace('data-do="'+label+'"','data-do="'+label+'" title="Open in iCloud on the web"').replace('>'+label+'</button>','>'+label+' ↗</button>')
+        if source.name=='app.js':
+            text=text.replace('bridge=window.webkit.messageHandlers.lumen','bridge=window.lumenClient')
+            text=text.replace('else if(!state.rows.length)account();','else if(!state.rows.length){account();window.lumenClient.ready()}')
+            text=text.replace("showOrganizer(op);return","return window.lumenClient.webOrganizer(op)")
+            text=text.replace("if(e.metaKey&&e.key==='Enter'", "if((e.metaKey||e.ctrlKey)&&e.key==='Enter'")
+            text=text.replace('Move, create reminder or save note','Move to a folder')
+        if source.name=='workspace.js':
+            text=text.replace("action('createTask','Create reminder…','','tasks')+action('createNote','Save to Notes…','','draft')+","")
+        target.write_text(text)
+    for file in ('desktop.js','desktop.css'):
+        shutil.copyfile(HERE/file,ui/file)
+    assert 'bridge=window.lumenClient' in (ui/'app.js').read_text()
+    assert 'lumenClient.ready()' in (ui/'app.js').read_text()
+    assert 'createTask' not in (ui/'workspace.js').read_text()
+
+
+def worker(folder):
+    for file in ('vault.py','backend.py'):
+        shutil.copyfile(HERE/file,folder/file)
+    shutil.copyfile(MAC/'src/engine.py',folder/'engine.py')
+
+
+def linux(work):
+    folder=work / PREFIX
+    shared(folder)
+    worker(folder)
+    for name in ('linux.py','icon.png'):
+        shutil.copyfile(HERE/name,folder/name)
+    shutil.copyfile(HERE/'linux-install.sh',folder/'install.sh')
+    (folder/'install.sh').chmod(0o755)
+    with tarfile.open(ASSETS/(PREFIX+'-linux.tar.gz'),'w:gz',compresslevel=9) as archive:
+        def strip_owner(info):
+            info.uid=info.gid=0
+            info.uname=info.gname='root'
+            return info
+        archive.add(folder,arcname=PREFIX,filter=strip_owner)
+
+
+def windows(work):
+    target=work/'windows'
+    shared(target)
+    runtime=target/'runtime'
+    runtime.mkdir()
+    python=download('python.zip','https://www.python.org/ftp/python/3.14.11/python-3.14.11-embed-amd64.zip',
+        '52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964')
+    python.extractall(runtime)
+    worker(runtime)
+    shutil.copyfile(HERE/'windows_bridge.py',runtime/'windows_bridge.py')
+    web=nuget('microsoft.web.webview2','1.0.4402.50',
+        'ce932a5fc2e49a050839434eec3d31f8ff0b7cb8e2ffcc79cb541b256f4b1f2b')
+    refs=nuget('microsoft.netframework.referenceassemblies.net48','1.0.3',
+        '8a7e348538e7eb91351696911689f49e3d4f63f8bab517432bbe159b8b1104a2')
+    for path in ('lib/net462/Microsoft.Web.WebView2.Core.dll','lib/net462/Microsoft.Web.WebView2.WinForms.dll',
+                 'runtimes/win-x64/native/WebView2Loader.dll','LICENSE.txt','NOTICE.txt'):
+        (target/Path(path).name).write_bytes(web.read(path))
+    dotnet=os.environ.get('DOTNET','dotnet')
+    line=subprocess.check_output([dotnet,'--list-sdks'],text=True).strip().splitlines()[-1]
+    compiler=Path(line.split('[',1)[1].rstrip(']'))/line.split()[0]/'Roslyn/bincore/csc.dll'
+    png=(HERE/'icon.png').read_bytes()
+    icon=work/'Lumen.ico'
+    icon.write_bytes(struct.pack('<HHHBBBBHHII',0,1,1,0,0,0,0,1,32,len(png),22)+png)
+    cmd=[dotnet,str(compiler),'/nologo','/nostdlib','/deterministic','/optimize+','/target:winexe','/platform:x64',
+         '/utf8output','/win32icon:'+str(icon)]
+    for assembly in ('mscorlib','System','System.Core','System.Windows.Forms','System.Drawing','System.Web.Extensions',
+                     'System.IO.Compression','System.Xml','System.Runtime.Serialization','Microsoft.CSharp'):
+        dll=assembly+'.dll'
+        (work/dll).write_bytes(refs.read('build/.NETFramework/v4.8/'+dll))
+        cmd.append('/reference:'+str(work/dll))
+    subprocess.run(cmd+['/reference:'+str(p) for p in target.glob('Microsoft*.dll')]+
+                   ['/out:'+str(target/'Lumen Mail.exe'),str(HERE/'Lumen.cs')],check=True)
+    bundle=work/'Payload.zip'
+    with zipfile.ZipFile(bundle,'w',zipfile.ZIP_DEFLATED,compresslevel=7) as zipout:
+        for file in sorted(target.rglob('*')):
+            if file.is_file():
+                zipout.write(file,file.relative_to(target).as_posix())
+    subprocess.run(cmd+['/resource:'+str(bundle)+',Payload.zip',
+                        '/out:'+str(ASSETS/(PREFIX+'-windows-x64.exe')),str(HERE/'Setup.cs')],check=True)
+
+
+if __name__=='__main__':
+    with tempfile.TemporaryDirectory(dir=OUT) as directory:
+        linux(Path(directory))
+        if '--linux-only' not in sys.argv:
+            windows(Path(directory))
+    print('Packages:', ASSETS)
