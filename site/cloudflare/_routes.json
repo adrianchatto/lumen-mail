@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "include": ["/", "/index.html", "/style.css", "/main.js", "/packages.js", "/icon.png", "/stillness.png", "/tea.png", "/mist.png", "/bonsai.png"],
+  "exclude": []
+}

@@ -19,6 +19,25 @@ The first sections set the page title, search description, headline and buttons.
 
 To undo a wording change, restore the previous text in `content.md` and commit it again. Editing the site does not release new software or install anything on a device.
 
+## Custom domain
+
+[The custom domain](https://buddhamail.chattoweb.com/) mirrors [GitHub Pages](https://adrianchatto.github.io/lumen-mail/). Edit the same Markdown file for both. Once GitHub finishes publishing, allow a few minutes for caches to refresh.
+
+Cloudflare Pages serves the current page, scripts, stylesheet and artwork through [a small mirror](cloudflare/_worker.js). It requests only the listed public paths and ignores viewer cookies and query strings. If GitHub is unavailable or returns the wrong file type, Cloudflare has a copy from the last mirror deployment. The response header `X-Buddha-Source` identifies `github-pages` or `snapshot`.
+
+A normal content edit needs no Cloudflare action. When adding asset paths, update both [the route list](cloudflare/_routes.json) and the mirror’s file list. Refresh the fallback after major releases. From `site`, build and test the site, then stage the files in a clean directory.
+
+```sh
+npm ci --ignore-scripts
+npm test
+out=$(mktemp -d)
+cp dist/index.html dist/main.js dist/style.css dist/packages.js dist/*.png "$out/"
+cp cloudflare/_worker.js cloudflare/_routes.json cloudflare/_headers cloudflare/404.html "$out/"
+wrangler pages deploy "$out" --project-name buddhamail --branch zen-mirror-preview
+```
+
+Check the preview with `BUDDHA_URL=https://zen-mirror-preview.buddhamail.pages.dev/ node test.mjs`. Deploy the same directory to the project’s `main` branch after checking the preview. Use a local Cloudflare profile authorised for this project. No Cloudflare credential is stored in this repository.
+
 ## Preview locally
 
 Use Node.js 24 and Chrome. From the repository root, run
@@ -37,6 +56,6 @@ Open [the local preview](http://127.0.0.1:8765/). Run `npm run build` again afte
 
 The Pages workflow publishes only the generated HTML, styles, scripts and artwork. Changes on pull requests run checks without deploying. The previous `gh-pages` branch is retained as a snapshot. Editing that branch no longer updates the site.
 
-The Docker build uses the same Markdown and template. From the repository root, run `docker compose -f site/compose.yaml up -d --build --wait` to rebuild a separate deployment. It listens on loopback port 18765 by default. Updating GitHub Pages leaves other hosts unchanged.
+The Docker build uses the same Markdown and template. From the repository root, run `docker compose -f site/compose.yaml up -d --build --wait` to rebuild a separate deployment. It listens on loopback port 18765 by default. The standalone Docker deployment updates when rebuilt.
 
 For local installer testing, build desktop packages, put the iPhone ZIP in `iOS/build` and run `npm run refresh` from `site`. This switches `dist/packages.js` to local downloads. Keep the GitHub Releases base URL in the published version. The public build checks for that URL and excludes local downloads.

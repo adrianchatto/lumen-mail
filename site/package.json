@@ -6,7 +6,7 @@
     "build": "node build.mjs",
     "prestart": "npm run build",
     "start": "node server.mjs",
-    "test": "npm run build && node --test content.test.mjs && node test.mjs",
+    "test": "npm run build && node --test content.test.mjs cloudflare/mirror.test.mjs && node test.mjs",
     "refresh": "node refresh.mjs",
     "previews": "npm run build && node capture.mjs"
   },
