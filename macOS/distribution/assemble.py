@@ -42,9 +42,10 @@ if not (py/'Python').is_file():sys.exit('Missing expanded CPython package.')
 if app.is_dir():shutil.rmtree(app)
 for d in (bin,res/'ui',libs,licenses):d.mkdir(parents=True)
 info=plistlib.loads((src/'Info.plist').read_bytes())
-assert info['CFBundleShortVersionString']=='1.2.0' and info['CFBundleVersion']=='5'
+assert info['CFBundleShortVersionString']=='1.2.1' and info['CFBundleVersion']=='6'
 (contents/'Info.plist').write_bytes(plistlib.dumps(info))
-for name in ('app.js','gestures.js','index.html','style.css','selection.js','organizer.js','organizer.css','workspace.js','workspace.css','actions.js'):copy(src/'ui'/name,res/'ui'/name)
+for name in ('app.js','gestures.js','index.html','style.css','selection.js','organizer.js','organizer.css','workspace.js','workspace.css','actions.js','domains.js','review.js','review.css','inbox.js','inbox.css',
+             'cove.jpg','meadow.jpg','lake.jpg'):copy(src/'ui'/name,res/'ui'/name)
 copy(src/'src/engine.py',res/'engine.py')
 # Optional personal build setting. Never used for authentication.
 if os.getenv('LUMEN_SENDER'):
@@ -64,7 +65,7 @@ with zipfile.ZipFile(res/'stdlib.zip','w',compression=zipfile.ZIP_STORED) as arc
         archive.write(path,str(rel))
 copy(stdlib/'LICENSE.txt',licenses/'Python.txt')
 copy(out/'openssl-license.txt',licenses/'OpenSSL.txt')
-(licenses/'Components.txt').write_text('''Lumen Mail 1.2.0
+(licenses/'Components.txt').write_text('''Lumen Mail 1.2.1
 
 CPython 3.14.11 from the Python Software Foundation macOS universal2 distribution.
 The embedded subset is relocated, locally signed and configured for isolated use

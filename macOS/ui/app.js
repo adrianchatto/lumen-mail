@@ -2,6 +2,8 @@
 const $=id=>document.getElementById(id), bridge=window.webkit.messageHandlers.lumen;
 function api(action,data={}){return bridge.postMessage({...data,action})}
 const paths={
+review:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0 M9 9a3 3 0 1 1 4 2.8c-.9.4-1 1.2-1 2.2 M12 17h.01',
+declined:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0 M8 12h8',
 tasks:'M4 6l1.5 1.5L9 4m2 2h9M4 13l1.5 1.5L9 11m2 2h9M4 20l1.5 1.5L9 18m2 2h9',
 folder:'M3 6q0-2 2-2h5l2 3h7q2 0 2 2v9q0 2-2 2H5q-2 0-2-2z',
 left:'M15 6l-6 6 6 6',
@@ -45,7 +47,7 @@ function avatar(name){
  let initials=words.slice(0,2).map(s=>Array.from(s)[0]).join('').toUpperCase();
  return '<div class="av" style="--tint:'+a+';--shade:'+b+'">'+esc(initials||'?')+'</div>'
 }
-const nav={Inbox:'inbox',Pins:'pin',Snoozed:'clock',Sent:'send',Drafts:'draft',Archive:'archive',Junk:'junk',Trash:'trash',Unread:'mail',Attachments:'clip'};
+const nav={Inbox:'inbox',Review:'review',Pins:'pin',Snoozed:'clock',Sent:'send',Drafts:'draft',Archive:'archive',Junk:'junk',Trash:'trash',Unread:'mail',Attachments:'clip'};
 const groups={Pinned:['pin','#d65b26'],People:['people','#188c81'],Notifications:['bell','#8660df'],Newsletters:['news','#d97a20']};
 const categories=['People','Notifications','Newsletters'];
 const category=m=>{
@@ -91,20 +93,28 @@ function menu(el,html){
  pop.style.top=Math.max(8,r.bottom+pop.offsetHeight+8>innerHeight?r.top-pop.offsetHeight-6:r.bottom+5)+'px';
 }
 function sidebar(){
- let available=state.rows.filter(mailVisible);
- let nums={Inbox:available.filter(m=>m.box==='Inbox'&&!m.read&&!sleepy(m)).length,Pins:available.filter(m=>isPin(m)&&!['Junk','Trash'].includes(m.box)).length,Snoozed:available.filter(sleepy).length,Drafts:state.drafts.length+available.filter(m=>m.box==='Drafts').length};
- $('folders').innerHTML=Object.entries(nav).map(([k,v])=>(k==='Sent'?'<div class="cap">Mailboxes</div>':k==='Unread'?'<div class="cap">Quick views</div>':'')+action('nav-'+k,k,'nav'+(box===k&&!query()?' active':''),v).replace('</button>',(nums[k]?'<small>'+nums[k]+'</small>':'')+'</button>')).join('');
+ const all=state.rows.filter(mailVisible),available=all.filter(isAccepted);
+ const pending=domainGroups(all.filter(m=>domainGate.status(state,m)==='pending'));
+ let nums={Review:pending.size,Inbox:available.filter(m=>m.box==='Inbox'&&!m.read&&!sleepy(m)).length,Pins:available.filter(m=>isPin(m)&&!['Junk','Trash'].includes(m.box)).length,Snoozed:available.filter(sleepy).length,Drafts:state.drafts.length+available.filter(m=>m.box==='Drafts').length};
+ $('folders').innerHTML=Object.entries(nav).map(([k,v])=>(k==='Sent'?'<div class="cap">Mailboxes</div>':k==='Unread'?'<div class="cap">Quick views</div>':'')+action('nav-'+k,k,'nav'+((box===k||k==='Review'&&box==='Declined')&&!query()?' active':''),v).replace('</button>',(nums[k]?'<small>'+nums[k]+'</small>':'')+'</button>')).join('');
  for(const el of $('folders').querySelectorAll('.nav')){
   const name=el.dataset.do.slice(4);
   if(standardFolders.includes(name))el.dataset.folder=name;
+  if(name==='Review'){
+   el.title='Review new sender domains';
+   el.classList.toggle('waiting',pending.size>0);
+  }
  }
  const custom=mailFolders().filter(k=>!standardFolders.includes(k));
  if(custom.length)$('folders').insertAdjacentHTML('beforeend','<div class="cap">Folders</div>'+custom.map(k=>'<button class="nav '+(box==='folder:'+k&&!query()?'active':'')+'" data-do="folder" data-folder="'+esc(k)+'" title="'+esc(k)+'">'+icon('folder')+'<span class="cut">'+esc(k)+'</span></button>').join(''));
  $('account').innerHTML='<button class="person" data-do="account"><div class="cloud">'+icon('cloud',21)+'</div><div><b>iCloud Mail</b><small class="cut">'+esc(state.user||'Set up your account')+'</small></div>'+icon('more',16)+'</button>'+(connected?'<div class="connected"><span class="dot" style="'+(offline?'background:#f29c47':'')+'"></span>'+(busy?'Saving changes…':syncing?'Updating…':offline?'Refresh needed':'Synced '+when(state.synced))+'</div>':action('account','Connect for live mail','connect'));
 }
 function chooseRows(){
- let q=query(),rows=state.rows.filter(mailVisible),local=state.drafts.map(localDraft),visible=rows.filter(m=>!['Trash','Junk'].includes(m.box));
- if(q)rows=merge((searchHits||[]).filter(mailVisible),rows.concat(local).filter(m=>[m.subject,m.name,m.fromAddr,...m.to,...m.cc,m.body,...m.files.map(f=>f.name)].join(' ').toLowerCase().includes(q)));
+ const screening=isReviewView();
+ const scope=m=>mailVisible(m)&&(screening?domainGate.status(state,m)===(box==='Review'?'pending':'declined'):isAccepted(m));
+ let q=query(),rows=state.rows.filter(scope),local=screening?[]:state.drafts.map(localDraft),visible=rows.filter(m=>!['Trash','Junk'].includes(m.box));
+ if(q)rows=merge((searchHits||[]).filter(scope),rows.concat(local).filter(m=>[m.subject,m.name,m.fromAddr,...m.to,...m.cc,m.body,...m.files.map(f=>f.name)].join(' ').toLowerCase().includes(q)));
+ else if(screening){ /* Already scoped by domain status. */ }
  else if(box==='Pins')rows=visible.filter(isPin);
  else if(box==='Snoozed')rows=rows.filter(sleepy);
  else if(box==='Unread')rows=visible.filter(m=>!m.read);
@@ -123,20 +133,32 @@ function row(m) {
 function render(refreshReader=true){
  if(window.cancelSwipe)cancelSwipe();
  const q=query(),smart=box==='Inbox'&&!q&&state.smart,rows=chooseRows();
- const sections=smart?Object.keys(groups).map(k=>[k,rows.filter(m=>(isPin(m)?'Pinned':category(m))===k)]).filter(a=>a[1].length):[['',rows]];
- shown=sections.flatMap(([k,v])=>collapsed.has(k)?[]:v);
+ const screening=isReviewView(),zero=inboxGoal();
+ const sections=screening?Array.from(domainGroups(rows)):smart?Object.keys(groups).map(k=>[k,rows.filter(m=>(isPin(m)?'Pinned':category(m))===k)]).filter(a=>a[1].length):[['',rows]];
+ shown=sections.flatMap(([k,v])=>isFolded(k)?[]:v);
  if(!current()) {selected=shown.length?key(shown[0]):'';refreshReader=true}
  $('heading').textContent=q?'Search':box.startsWith('folder:')?realBox():box;$('count').textContent=rows.length;
  $('filter').classList.toggle('on',filter!=='All');
- $('tabs').innerHTML=box==='Inbox'&&!q?action('smart','Smart',smart?'selected':'','spark')+action('all','All mail',smart?'':'selected','list'):'';
- $('notice').innerHTML=filter!=='All'?esc(filter)+' only'+action('filter-All','Clear'):q?(searchHits?'iCloud and saved results':'Searching saved mail')+(connected&&!searchHits?action('remote','Search iCloud '+realBox()):''):'';
+ $('tabs').innerHTML=screening?reviewTabs():box==='Inbox'&&!q?action('smart','Smart',smart?'selected':'','spark')+action('all','All mail',smart?'':'selected','list'):'';
+ $('notice').innerHTML=filter!=='All'?esc(filter)+' only'+action('filter-All','Clear'):q?(searchHits?'iCloud and saved results':'Searching saved mail')+(connected&&!searchHits&&!screening?action('remote','Search iCloud '+realBox()):''):'';
+ if(box==='Inbox'&&!q&&filter==='All'&&!zero){
+  const count=domainGroups(state.rows.filter(m=>mailVisible(m)&&domainGate.status(state,m)==='pending')).size;
+  if(count)$('notice').innerHTML=icon('review',16)+count+(count===1?' new domain':' new domains')+action('nav-Review','Review');
+ }
+ if(screening&&!q&&filter==='All')$('notice').innerHTML=(box==='Review'?'New domains':'Held on this Mac')+action('manageDomains','Manage');
  sidebar();
  const y=$('list').scrollTop;
- $('list').innerHTML=sections.map(([k,v])=>(k?'<button data-do="group-'+k+'" class="group '+(collapsed.has(k)?'closed':'')+'" style="--accent:'+groups[k][1]+'">'+icon(groups[k][0],16)+k+'<small>'+v.length+'</small><span class="space"></span>'+icon('down',14)+'</button>':'')+(collapsed.has(k)?'':v.map(m=>'<div class="swipeSlot">'+row(m)+'</div>').join(''))).join('')+(!rows.length?empty(q?'search':nav[box],q?'No matches':'No messages',!connected?'Connect to iCloud to load more mail.':filter!=='All'?'Try clearing your filter.':'Nothing here yet.'):'')+
- (!q&&(box===realBox()||box.startsWith('folder:'))&&connected&&state.pages[realBox()]?.more?action('older','Load older messages','more'):(!connected&&rows.length&&(box===realBox()||box.startsWith('folder:'))?action('account','Connect for more mail','more','cloud'):''));
+ const list=sections.map(([k,v])=>{
+  let title='';
+  if(k)title=screening?domainHeader(k,v):'<button data-do="group-'+k+'" class="group '+(collapsed.has(k)?'closed':'')+'" style="--accent:'+groups[k][1]+'">'+icon(groups[k][0],16)+k+'<small>'+v.length+'</small><span class="space"></span>'+icon('down',14)+'</button>';
+  return title+(isFolded(k)?'':v.map(m=>'<div class="swipeSlot">'+row(m)+'</div>').join(''))
+ }).join('');
+ const loadMore=!q&&(box===realBox()||box.startsWith('folder:'));
+ $('list').innerHTML=(rows.length?list:emptyList(zero))+
+  (loadMore&&connected&&state.pages[realBox()]?.more?action('older','Load older messages','more'):loadMore&&!connected&&rows.length?action('account','Connect for more mail','more','cloud'):'');
  $('list').scrollTop=y;window.selection?.refresh();
  document.querySelector('[data-do="refresh"]').classList.toggle('loading',syncing);
- if(refreshReader)reader();
+ if(refreshReader||!current()||screening)reader();
 }
 
 function messageText(m){
@@ -154,6 +176,8 @@ function messageText(m){
 }
 function reader(){
  let m=current(),r=$('reader');
+ if(!m&&inboxGoal()){r.innerHTML=goalArtwork();return}
+ if(!m&&isReviewView()){r.innerHTML=empty('review','Sender review','Select a message to decide about its domain.');return}
  if(!m){r.innerHTML=empty('mail','Select a message',!connected?'Connect iCloud Mail for a live inbox.':'Use J and K to move between messages.');return}
  let local=m.box==='Local',cat=category(m),pin=isPin(m),tag=groups[cat];
  const controls=local?button('edit','compose','Edit draft')+button('deleteDraft','trash','Discard draft','danger'):
@@ -170,7 +194,7 @@ function reader(){
  let recipients=m.to.map(v=>senders().some(a=>a.toLowerCase()===v.toLowerCase())?'me':v).join(', ');
  let sender=local?'Local draft':m.name||m.fromAddr||'Unknown sender';
  const tags='<div class="tags">'+(m.box==='Inbox'?'<button class="pill color" data-do="category" style="--accent:'+tag[1]+'">'+icon(tag[0],14)+cat+icon('down',12)+'</button>':'<span class="pill">'+(local?'Draft':esc(m.box))+'</span>')+(pin?'<span class="pill pin">'+icon('pin',12)+'Pinned</span>':'')+(sleepy(m)?'<span class="pill">Until '+when(state.snooze[key(m)],true)+'</span>':'')+'</div>';
- r.innerHTML='<header class="bar">'+controls+'<div class="rest">'+button('prev','up','Previous (K)')+button('next','down','Next (J)')+'</div></header><div class="scroll"><article class="letter">'+tags+'<h2>'+esc(m.subject||'(No subject)')+'</h2><div class="sender">'+avatar(sender)+'<div class="meta"><strong class="cut" title="'+esc(m.fromAddr)+'">'+esc(sender)+'</strong><button class="to" data-do="details"><span class="cut">to '+esc(recipients||'undisclosed recipients')+'</span>'+icon('down',13)+'</button></div><span class="when">'+when(m.date,true)+'</span></div>'+
+ r.innerHTML='<header class="bar">'+controls+'<div class="rest">'+button('prev','up','Previous (K)')+button('next','down','Next (J)')+'</div></header><div class="scroll"><article class="letter">'+senderReview.banner(m)+tags+'<h2>'+esc(m.subject||'(No subject)')+'</h2><div class="sender">'+avatar(sender)+'<div class="meta"><strong class="cut" title="'+esc(m.fromAddr)+'">'+esc(sender)+'</strong><button class="to" data-do="details"><span class="cut">to '+esc(recipients||'undisclosed recipients')+'</span>'+icon('down',13)+'</button></div><span class="when">'+when(m.date,true)+'</span></div>'+
  '<div class="details" id="details" hidden>From &nbsp; '+esc(m.fromAddr)+'<br>To &nbsp; '+esc(m.to.join(', '))+(m.cc.length?'<br>Cc &nbsp; '+esc(m.cc.join(', ')):'')+(m.replyTo?.length?'<br>Reply to &nbsp; '+esc(m.replyTo.join(', ')):'')+'</div><div class="message" dir="auto">'+messageText(m)+'</div>'+follow+files+links+
  '<div class="buttons">'+(local?action('edit','Edit draft','stroke','compose'):action('reply','Reply','stroke','reply')+action('replyAll','Reply all','stroke','all')+action('forward','Forward','stroke','forward'))+'</div></article></div>';
  if(shouldOpen&&pendingOpen!==key(m))openFull(m);
@@ -208,6 +232,8 @@ async function login(){
  finally{syncing=false;sidebar()}
 }
 function integrate(folder,page,older=false){
+ domainGate.ingest(state,folder,page,older);
+ if(folder==='Inbox'&&!older)inboxTotal=page.matched??(page.more?null:page.rows.length);
  if(Array.isArray(page.boxes))state.boxes=page.boxes;
  let now=state.rows.filter(m=>m.box===folder);
  let others=state.rows.filter(m=>m.box!==folder);
@@ -226,7 +252,7 @@ function integrate(folder,page,older=false){
  let last=state.pages[folder];
  let contiguous=!older&&page.more&&last?.valid===page.valid&&same.some(o=>o.uid===page.cursor);
  state.pages[folder]=contiguous?last:{cursor:page.cursor||0,valid:page.valid||'',more:page.more};
- state.rows=others.concat(rows);state.synced=Date.now();
+ state.rows=others.concat(rows);state.synced=Date.now();updateGoal();
 }
 async function sync(folder=realBox(),mode='',quiet=false){
  if(!connected){if(!quiet)account();return}
@@ -245,14 +271,14 @@ async function sync(folder=realBox(),mode='',quiet=false){
   else{integrate(folder,page,mode==='older');if(searchHits&&mode!=='older')searchHits=null;save()}
   let fresh=state.rows.find(m=>key(m)===selected);
   render(!quiet||!!previous&&!!fresh&&(previous.read!==fresh.read||previous.flagged!==fresh.flagged));
- }catch(e){offline=true;if(!quiet||e.message.includes('sign in'))fail(e)}
+ }catch(e){offline=true;if(folder==='Inbox'){inboxTotal=null;if(box==='Inbox'&&!current())render()}if(!quiet||e.message.includes('sign in'))fail(e)}
  finally{syncing=false;sidebar();document.querySelector('[data-do="refresh"]').classList.remove('loading');if(queuedBox){let next=queuedBox;queuedBox=null;if(next===realBox())sync(next,'',true)}}
 }
 function navigate(k){
  showMail();selection.clear();
  if(editing)finish();
  box=k;filter='All';$('search').value='';searchHits=null;selected='';$('list').scrollTop=0;render();
- if(connected&&(box===realBox()||box.startsWith('folder:'))){if(syncing||busy)queuedBox=realBox();else sync(realBox(),'',true)}
+ if(connected&&(box===realBox()||box.startsWith('folder:')||isReviewView())){if(syncing||busy)queuedBox=realBox();else sync(realBox(),'',true)}
 }
 async function change(m,op){
  if(!m||m.box==='Local')return;
@@ -369,6 +395,10 @@ function confirmDiscard(id){
 async function run(op,el){
  let m=current(),[cmd,arg]=op.split('-');
  if(activeSend)return;
+ if(op==='manageDomains'){openDomainManager();return}
+ if(op==='decideDomain'){await applyDomain(el.dataset.domain,el.dataset.decision,el.dataset.manage==='true');return}
+ if(op==='undoDomain'){await undoDomain();return}
+ if(op==='toggleDomain'){toggleDomain(el.dataset.domain);return}
  if(op==='undoMove'){window.undoMove();return}
  if(op==='Mail'){showMail();return}
  if(op==='Tasks'||op==='Notes'){showOrganizer(op);return}
@@ -390,11 +420,11 @@ async function run(op,el){
  }
  if(op==='applySettings'){await applySettings();return}
  if(op==='account'){account();return}
- if(op==='close'){$('overlay').hidden=true;return}
+ if(op==='close'){closeDialog();return}
  if(op==='apple'||op==='icloud'){await api('link',{url:op==='apple'?'https://account.apple.com/':'https://www.icloud.com/mail/'});return}
  if(op==='login'){await login();return}
  if(op==='disconnect'){
-  if(await api('disconnect')){connected=false;offline=false;$('overlay').hidden=true;render();toast('Disconnected. Your saved mail remains on this Mac.')}
+  if(await api('disconnect')){connected=false;offline=false;inboxTotal=null;$('overlay').hidden=true;render();toast('Disconnected. Your saved mail remains on this Mac.')}
   return
  }
  if(op==='compose'){compose();return}
@@ -439,7 +469,7 @@ async function run(op,el){
 document.addEventListener('click',e=>{
  let el=e.target.closest('[data-do]');
  if(!el||!$('pop').contains(el))$('pop').hidden=true;
- if(e.target===$('overlay'))$('overlay').hidden=true;
+ if(e.target===$('overlay'))closeDialog();
  if(!el||!loaded)return;
  if($('pop').contains(el))$('pop').hidden=true;
  if($('toast').contains(el))$('toast').hidden=true;
@@ -461,7 +491,7 @@ document.addEventListener('keydown',e=>{
  if(!$('organizer').hidden&&$('overlay').hidden)return;
  if(e.key==='Enter'&&e.target.matches('a[role=link]')){e.target.click();return}
  if(e.key==='Escape'){
-  if(!$('overlay').hidden)$('overlay').hidden=true;
+  if(!$('overlay').hidden)closeDialog();
   else if(!$('pop').hidden)$('pop').hidden=true;
   else if(editing)finish();
   else if(query()||document.activeElement===$('search')){$('search').value='';$('search').blur();searchHits=null;render()}
@@ -477,6 +507,7 @@ document.addEventListener('keydown',e=>{
 async function boot(){
  let data=await api('boot');connected=!!data.connected;delete data.connected;
  Object.assign(state,data);state.pages=Object.assign(Object.create(null),state.pages);
+ domainGate.initialize(state);
  applyTheme(state.theme);loaded=true;render();
  if(connected)sync('Inbox','',true);
  else if(!state.rows.length)account();

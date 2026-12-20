@@ -28,7 +28,7 @@ func paint(at factor:Int) throws {
         }
     }
     context.restoreGState()
-    text("Install Lumen Mail 1.2",38,28,.bold,0xffffff)
+    text("Install Lumen Mail 1.2.1",38,28,.bold,0xffffff)
     text("Drag Lumen Mail to Applications.",77,16,.medium,0xfff4ef)
     for x:CGFloat in [173,507] {
         let r=NSRect(x:x-100,y:87,width:200,height:185)

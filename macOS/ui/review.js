@@ -1,0 +1,51 @@
+'use strict';
+window.senderReview = (() => {
+ const esc = value => String(value ?? '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;').replaceAll("'", '&#39;');
+ const button = (decision, domain, manage, label) => '<button class="sr-action ' + (decision === 'allowed' ? 'sr-accept' : 'sr-decline') + '" data-do="decideDomain" data-domain="' + esc(domain) + '" data-decision="' + decision + '"' + (manage ? ' data-manage="true"' : '') + '>' + esc(label) + '</button>';
+
+ function banner(mail) {
+  const domain = domainGate.domain(mail);
+  const status = domainGate.status(state, mail);
+  if (!domain || status === 'allowed') return '';
+  const declined = status === 'declined';
+  const count = state.rows.filter(item => domainGate.domain(item) === domain && domainGate.status(state, item) === status).length;
+  const title = declined ? 'DECLINED SENDER' : 'NEW SENDER';
+  const copy = declined
+   ? 'Allow this domain to bring its messages back to your inbox on this Mac.'
+   : 'This choice covers everyone at this domain. Declined mail stays in Review → Declined on this Mac.';
+  return '<section class="sender-review ' + (declined ? 'is-declined' : '') + '" aria-label="' + title + '">' +
+   '<div class="sr-mark">' + (declined ? '↘' : '✦') + '</div><div class="sr-copy"><div class="sr-eyebrow">' + title + ' · ' + count + ' MESSAGE' + (count === 1 ? '' : 'S') + '</div>' +
+   '<strong>' + esc(domain) + '</strong><p>' + copy + '</p></div><div class="sr-actions">' +
+   (declined ? button('allowed', domain, false, 'Allow again') : button('allowed', domain, false, 'Accept domain') + button('declined', domain, false, 'Decline domain')) +
+   '</div></section>';
+ }
+
+ function manage() {
+  const rows = domainGate.domains(state, 'allowed').map(domain => [domain, 'allowed'])
+   .concat(domainGate.domains(state, 'declined').map(domain => [domain, 'declined']))
+   .sort((a, b) => a[0].localeCompare(b[0]));
+  const list = rows.map(([domain, status]) => '<div class="sr-domain" data-domain-name="' + esc(domain.toLowerCase()) + '"><div><strong>' + esc(domain) + '</strong><small>' +
+   (status === 'allowed' ? 'Accepted' : 'Declined') + '</small></div>' + (status === 'allowed' ? button('declined', domain, true, 'Decline') : button('allowed', domain, true, 'Allow again')) + '</div>').join('');
+  modal('<div class="sr-manage-head"><div><div class="sr-eyebrow">SENDER DOMAINS</div><h3>Domain decisions</h3></div><button class="icon" data-do="close" aria-label="Close">×</button></div>' +
+   '<p class="sr-manage-intro">These decisions sort mail on this Mac only. iCloud mail is unchanged.</p>' +
+   '<input class="sr-filter" type="search" placeholder="Filter domains" aria-label="Filter domains" data-sender-filter>' +
+   '<div class="sr-domain-list">' + (rows.length ? list + '<div class="sr-no-match" hidden>No matching decisions.</div>' : '<div class="sr-empty">No saved domain decisions yet.</div>') + '</div>');
+  const input = document.querySelector('[data-sender-filter]');
+  if (input) input.addEventListener('input', () => {
+   const query = input.value.trim().toLowerCase();
+   let visible = 0;
+   document.querySelectorAll('.sr-domain').forEach(row => {
+    const show = row.dataset.domainName.includes(query);
+    row.hidden = !show;
+    if (show) visible++;
+   });
+   const noMatch = document.querySelector('.sr-no-match');
+   if (noMatch) noMatch.hidden = visible > 0 || !query;
+  });
+ }
+
+ function settings() {
+  return '<button class="sr-settings" data-do="manageDomains">Manage sender domains <span>›</span></button>';
+ }
+ return { banner, manage, settings };
+})();

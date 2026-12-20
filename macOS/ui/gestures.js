@@ -15,7 +15,7 @@ function settings(){
  modal('<div class="flex"><strong class="settingsTitle">Settings</strong><div class="space"></div>'+button('close','x','Close settings')+'</div>'+
  '<h3>Swipe actions</h3><p>Swipe across a message with two fingers or drag it with the mouse. Release after the action lights up. Drag the sender’s initials to move mail to a folder.</p>'+
  line('left')+line('right')+'<p class="hint">Delete moves mail to Trash. Swipe actions never permanently erase mail.</p>'+
- '<h3>Appearance and behavior</h3><label class="setting"><strong>Theme</strong><select id="theme-choice"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>'+ '<label class="setting"><strong>Mark as read when archiving</strong><input id="mark-read-archive" type="checkbox"></label>'+(window.senderSettings?.()||'')+ '<div class="flex">'+action('resetSwipes','Reset swipes','textBtn')+'<div class="space"></div>'+action('applySettings','Done','primary')+'</div>');
+ '<h3>Appearance and behavior</h3><label class="setting"><strong>Theme</strong><select id="theme-choice"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>'+ '<label class="setting"><strong>Mark as read when archiving</strong><input id="mark-read-archive" type="checkbox"></label>'+senderReview.settings()+(window.senderSettings?.()||'')+ '<div class="flex">'+action('resetSwipes','Reset swipes','textBtn')+'<div class="space"></div>'+action('applySettings','Done','primary')+'</div>');
  for(let side of ['left','right']){
   $('swipe-'+side).onchange=paintChoices;
  }

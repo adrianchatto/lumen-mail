@@ -1,0 +1,117 @@
+'use strict';
+
+// Review is a local view over Inbox. Domain choices never issue IMAP commands.
+const foldedDomains=new Set();
+const isReviewView=()=>box==='Review'||box==='Declined';
+const isAccepted=m=>domainGate.status(state,m)==='allowed';
+const activeInbox=m=>m.box==='Inbox'&&isAccepted(m)&&!sleepy(m);
+const isFolded=k=>isReviewView()?foldedDomains.has(k):collapsed.has(k);
+let lastDomainChange=null,domainSaving=false,settingsPanel=null;
+function domainGroups(rows){
+ const groups=new Map();
+ for(const m of rows){
+  const d=domainGate.domain(m);
+  if(!groups.has(d))groups.set(d,[]);
+  groups.get(d).push(m);
+ }
+ return groups;
+}
+function domainHeader(domain,rows){
+ return '<button class="group domain-group '+(isFolded(domain)?'closed':'')+'" data-do="toggleDomain" data-domain="'+esc(domain)+'" aria-expanded="'+!isFolded(domain)+'">'+
+  icon('mail',15)+'<span class="cut" title="'+esc(domain)+'">'+esc(domain)+'</span><small>'+rows.length+'</small><span class="space"></span>'+icon('down',14)+'</button>';
+}
+function toggleDomain(d){
+ if(foldedDomains.has(d))foldedDomains.delete(d);else foldedDomains.add(d);
+ render(false);
+}
+function reviewTabs(){
+ return action('nav-Review','Review',box==='Review'?'selected':'','review')+
+  action('nav-Declined','Declined',box==='Declined'?'selected':'','declined');
+}
+function openDomainManager(){
+ if(!$('overlay').hidden&&$('theme-choice')){
+  settingsPanel=$('overlay').firstElementChild;
+  settingsPanel.remove();
+ }
+ senderReview.manage();
+}
+function closeDialog(){
+ if(settingsPanel&&$('overlay').querySelector('.sr-manage-head')){
+  $('overlay').replaceChildren(settingsPanel);settingsPanel=null;
+ }else{
+  settingsPanel=null;$('overlay').hidden=true;
+ }
+}
+async function applyDomain(host,decision,manage=false,undo=false){
+ if(domainSaving)return;
+ const previous=state.domainReview.decisions[host]||'pending';
+ if(previous===decision||!domainGate.decide(state,host,decision))return;
+ domainSaving=true;
+ const oldGoal=state.zeroArt;
+ try{
+  updateGoal();await save();
+ }catch(e){
+  domainGate.decide(state,host,previous);
+  state.zeroArt=oldGoal;render();throw e;
+ }finally{domainSaving=false}
+ lastDomainChange=undo?null:{host,previous};
+ selection.clear();foldedDomains.delete(host);
+ render();
+ if(manage&&!$('overlay').hidden&&$('overlay').querySelector('.sr-manage-head')){
+  const value=document.querySelector('[data-sender-filter]').value;
+  senderReview.manage();
+  const field=document.querySelector('[data-sender-filter]');
+  field.value=value;field.dispatchEvent(new Event('input'));
+ }
+ toast(host+(decision==='allowed'?' accepted.':decision==='declined'?' declined.':' returned to Review.'),undo?null:'undoDomain','Undo');
+}
+function undoDomain(){
+ if(lastDomainChange)return applyDomain(lastDomainChange.host,lastDomainChange.previous,true,true);
+}
+
+// Require a complete, current Inbox result. Never infer zero from the number of
+// visible rows, which also depends on filters, collapsed groups and pending moves.
+let inboxTotal=null;
+const artwork=[
+ ['cove.jpg','An orange sail on a calm Aegean bay at sunset'],
+ ['meadow.jpg','A balloon drifting above an alpine meadow at sunrise'],
+ ['lake.jpg','A lakeside cabin beneath the northern lights']
+];
+function confirmedClear(){
+ if(!connected||offline||busy||inboxTotal===null||state.pages.Inbox?.more)return false;
+ const inbox=state.rows.filter(m=>m.box==='Inbox');
+ return inbox.length===inboxTotal&&!inbox.some(activeInbox);
+}
+function updateGoal(){
+ const prior=state.zeroArt;
+ if(state.rows.some(activeInbox)){
+  if(prior?.clear)state.zeroArt={index:prior.index,clear:false};
+  return
+ }
+ if(!confirmedClear()||prior?.clear&&artwork[prior.index])return;
+ const options=artwork.map((_,i)=>i).filter(i=>i!==prior?.index);
+ state.zeroArt={index:options[Math.floor(Math.random()*options.length)],clear:true};
+}
+function inboxGoal(){
+ return box==='Inbox'&&!query()&&filter==='All'&&confirmedClear();
+}
+function goalArtwork(){
+ updateGoal();
+ const [image,alt]=artwork[state.zeroArt.index];
+ const count=domainGroups(state.rows.filter(m=>domainGate.status(state,m)==='pending')).size;
+ const waiting=count?action('nav-Review',count+(count===1?' new domain to review':' new domains to review'),'zero-review','review'):'';
+ return '<section class="inbox-zero" aria-label="Inbox Zero"><div class="zero-content">'+
+  '<img class="zero-art" src="'+image+'" alt="'+alt+'" width="1536" height="1024">'+
+  '<h2>Inbox Zero</h2><p>You’re all caught up.</p>'+waiting+'</div></section>';
+}
+function emptyList(zero){
+ if(query())return empty('search','No matches','Try another search.');
+ if(filter!=='All')return empty('filter','No messages','Try clearing your filter.');
+ if(box==='Review')return empty('check','Nothing to review','Mail from new domains will appear here.');
+ if(box==='Declined')return empty('declined','No declined mail','You can change a domain decision under Manage.');
+ if(zero)return '<div class="zero-list">'+icon('check',16)+'Inbox clear</div>';
+ if(box==='Inbox'&&busy)return empty('clock','Finishing changes…');
+ if(box==='Inbox'&&connected&&state.pages.Inbox?.more)return empty('inbox','More mail available','Load older messages to continue.');
+ if(box==='Inbox'&&connected&&inboxTotal===null)return empty('refresh',offline?'Refresh needed':'Checking your inbox…');
+ return empty(nav[box]||'folder','No messages',!connected?'Connect to iCloud to load more mail.':'Nothing here yet.');
+}

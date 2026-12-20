@@ -36,7 +36,7 @@ class Tests(unittest.TestCase):
     def act(self,a,**p):return engine.request({**self.p,'action':a,**p})
     def test_preview(self):
         page=self.act('page',limit=1)
-        self.assertEqual(page['cursor'],51);self.assertTrue(page['more'])
+        self.assertEqual(page['cursor'],51);self.assertTrue(page['more']);self.assertEqual(page['matched'],2)
         self.assertIn('BODY.PEEK',self.server.moves[-1][-1])
         self.assertTrue(self.server.readonly)
         m=page['rows'][0];self.assertFalse(m['read']);self.assertTrue(m['flagged'])

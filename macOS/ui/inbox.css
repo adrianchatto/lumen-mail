@@ -1,0 +1,33 @@
+[data-do="nav-Review"].waiting small{background:var(--blue);color:var(--bg);font-weight:690;min-width:20px;padding:2px 6px;text-align:center;border-radius:20px}
+[data-do="nav-Review"].waiting i,.domain-group>i:first-child{color:var(--blue)}
+.domain-group .cut{min-width:0}
+.sender-review{margin:0 0 26px;flex-wrap:wrap;align-items:flex-start;padding:18px;gap:12px}
+.sr-copy{min-width:min(100%,192px)}
+.sr-copy p{font-size:12.5px;line-height:1.45;color:var(--text)}
+.sr-copy strong{font-size:18px}
+.sr-actions{display:flex;flex-wrap:wrap;margin-left:auto;align-self:center}
+.sr-accept,.sr-accept:hover{background:#bc4719;border-color:#bc4719;color:#fff}
+.sr-decline:hover{background:var(--soft)}
+.sr-actions button{min-height:34px}
+.sr-domain-list{max-height:min(45vh,380px);overflow:auto}
+.sr-filter{width:100%;padding:10px 12px;margin-bottom:6px;border-radius:9px;border:1px solid var(--line);background:var(--soft)}
+.sr-filter:focus{border-color:var(--blue)}
+#reader{container-type:inline-size}
+@container (max-width:640px){
+ .sender-review .sr-actions{width:100%;padding-left:47px}
+ .sender-review .sr-actions button{flex:1}
+}
+@container (max-width:414px){
+ .sender-review{padding:13px}
+ .sender-review .sr-mark{display:none}
+ .sender-review .sr-actions{padding:0}
+ .sender-review .sr-copy{flex-basis:100%}
+}
+.inbox-zero{height:100%;display:grid;place-items:center;overflow:auto;padding:34px clamp(22px,4vw,72px);text-align:center}
+.zero-content{max-width:min(720px,85vh);width:100%}
+.zero-art{display:block;width:100%;height:auto;aspect-ratio:1.5;object-fit:cover;border-radius:clamp(15px,1.7vw,25px);box-shadow:0 14px 36px -15px #411a063b}
+.inbox-zero h2{font-size:clamp(29px,3vw,43px);font-weight:720;letter-spacing:-1.4px;margin:31px 0 8px}
+.inbox-zero p{font-size:16px;color:var(--text);line-height:1.45}
+.zero-review{padding:9px 15px;background:var(--selected);margin-top:20px;color:var(--blue);font-weight:600;font-size:13px;border-radius:18px}
+.zero-list{display:flex;align-items:center;gap:8px;padding:14px 18px;color:var(--muted);font-size:13px}
+.zero-list i{color:var(--blue)}

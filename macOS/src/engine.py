@@ -182,7 +182,7 @@ def read_batch(im,folder,uids,valid):
     return result
 def page(im,folders,p):
     box=p['box'];count,valid=select(im,folders,box,expected=p.get('valid'))
-    if not count:return dict(rows=[],more=False,boxes=display_boxes(folders),total=0,valid=valid)
+    if not count:return dict(rows=[],more=False,boxes=display_boxes(folders),total=0,matched=0,valid=valid)
     query=p.get('query','').strip()
     if query:
         if not query.isascii() or any(ord(c)<32 for c in query):raise Problem('Use the local search for non-ASCII text.')
@@ -196,7 +196,7 @@ def page(im,folders,p):
     rows=[]
     for i in range(0,len(wanted),20):rows+=read_batch(im,box,wanted[i:i+20],valid)
     return dict(rows=sorted(rows,key=lambda a:a['uid'],reverse=True),more=len(uids)>n,boxes=display_boxes(folders),
-                total=count,cursor=min(wanted) if wanted else None,valid=valid)
+                total=count,matched=len(uids),cursor=min(wanted) if wanted else None,valid=valid)
 def fetch_one(im,p,valid):
     uid=str(int(p['uid']))
     meta=guard(im.uid('FETCH',uid,'(UID RFC822.SIZE)'))

@@ -4,11 +4,13 @@ Lumen is a personal iCloud Mail client for Mac and iPhone.
 
 | Project | Version | Getting started |
 | --- | --- | --- |
-| macOS | 1.2.0, build 5 | [Install, connect and use Lumen](macOS/README.md) |
+| macOS | 1.2.1, build 6 | [Install, connect and use Lumen](macOS/README.md) |
 | iPhone | 1.0 | [Build and sign in Xcode](iOS/Start%20Here.txt) |
 
-## Mac 1.2 highlights
+## Mac 1.2.1 highlights
 
+- **Review** groups new sender domains and remembers your accept or decline choices on this Mac. Declined messages stay recoverable.
+- **Inbox Zero** celebrates a clear inbox with three original landscapes. Each new celebration randomly selects a different scene.
 - Mail slides away on archive or delete. Use **Undo** within four seconds to cancel the move. Archiving marks messages as read by default.
 - Drag the sender’s initials to a mailbox. Use ⌘-click, Shift-click or ⌘A to act on multiple loaded messages.
 - Use **Tasks** for Apple Reminders and **Notes** for Apple Notes. The message toolbar’s **…** menu can start either from a message.
@@ -17,10 +19,11 @@ Lumen is a personal iCloud Mail client for Mac and iPhone.
 
 ## Building and testing
 
-Run these commands on a Mac with Apple Command Line Tools and Python 3.11 or later.
+Run these commands on a Mac with Apple Command Line Tools and Python 3.11 or later. The domain tests also require Node.js 20 or later.
 
 ```sh
 cd macOS
+node --test tests/domains.test.js
 python3 tests/test_mail.py -v
 ./build.sh --test
 ./distribution/package.sh

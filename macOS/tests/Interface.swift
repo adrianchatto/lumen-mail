@@ -42,7 +42,7 @@ extension App {
         window.setContentSize(NSSize(width:1320,height:815))
         window.orderBack(nil)
         waitForMailbox()
-        DispatchQueue.main.asyncAfter(deadline:.now()+18) {print("QA timed out");exit(1)}
+        DispatchQueue.main.asyncAfter(deadline:.now()+36) {print("QA timed out");exit(1)}
     }
     func waitForMailbox(){
         web.evaluateJavaScript("typeof loaded !== 'undefined' && loaded && !!document.querySelector('.chosen')") { result,err in
@@ -175,13 +175,104 @@ extension App {
                             self.web.evaluateJavaScript("finish();compose();editorSize(true)") {_,_ in self.capture("compose"){
                                 self.web.evaluateJavaScript("finish();settings()"){_,_ in self.capture("settings"){
                                     self.web.evaluateJavaScript("$('overlay').hidden=true; startSwipe(document.querySelector('.row'),'pad');updateSwipe(-115,0,'pad')"){_,_ in
-                                        DispatchQueue.main.asyncAfter(deadline:.now()+0.25){self.capture("swipe"){exit(0)}}
+                                        DispatchQueue.main.asyncAfter(deadline:.now()+0.25){self.capture("swipe"){self.testDomains()}}
                                     }
                                 }}
                             }}
                         }
                     }
                 }
+            }
+        }
+    }
+
+    func testDomains() {
+        window.setContentSize(NSSize(width:1260,height:790))
+        let tests=#"""
+        cancelSwipe();applyTheme('light');
+        const ok=(c,why)=>{if(!c)throw Error(why)};
+        const click=selector=>{const el=document.querySelector(selector);ok(!!el,selector);el.click()};
+        const settle=()=>new Promise(resolve=>setTimeout(resolve,100));
+        const existing=state.rows[0];
+        const specimen=(fromAddr,uid)=>({...existing,id:'fixture'+uid,fromAddr,box:'Inbox',valid:'56',uid,read:false,
+            name:'Harper Lane',files:[],subject:'Proposed itinerary for next week',
+            body:'Hi Alex,\n\nHere’s a first look at our plans for next week. Is Friday still a good day for you?\n\nHarper'});
+        const a=specimen('harper@studio-mail.test',9),b=specimen('info@STUDIO-MAIL.TEST',8),c=specimen('hello@another.test',7);
+        const initial=specimen('first@example.org',6);
+        const page=rows=>({rows,matched:rows.length,more:false,valid:'56'});
+        const writes=[];
+        api=async(action,p)=>{
+          if(action==='save'){writes.push(JSON.parse(JSON.stringify(p.state.domainReview)));return true}
+          throw Error('Unexpected live operation: '+action)
+        };
+        connected=false;offline=false;
+        integrate('Inbox',page([a,b,c,initial]));navigate('Inbox');
+        ok(shown.length===1&&current()===initial,'Inbox excludes pending mail');
+        ok($('notice').textContent.includes('2 new domains'),'New domains notice in Inbox');
+        ok(document.querySelector('[data-do=nav-Review] small').textContent==='2','Badge counts domains');
+        navigate('Unread');ok(shown.length===1,'Quick views respect review');
+        navigate('Review');ok(shown.length===3&&document.querySelectorAll('.domain-group').length===2,'Grouped review');
+        ok(document.querySelector('.sender-review strong').textContent==='studio-mail.test','Shows real sender domain');
+        click('[data-domain="studio-mail.test"][data-decision=allowed]');await settle();
+        ok(shown.length===1&&current()===c,'One decision covers held mail from both senders');
+        click('[data-decision=declined]');await settle();
+        ok(shown.length===0&&state.rows.length===4,'Decline keeps mail recoverable');
+        navigate('Declined');ok(current()===c,'Declined view');
+        click('.sender-review [data-decision=allowed]');await settle();ok(!shown.length,'Allow again');
+        click('[data-do=undoDomain]');await settle();ok(current()===c,'Undo decision');
+        navigate('Inbox');ok(shown.length===3,'Accepted mail visible');
+        const later=specimen('updates@another.test',10);
+        integrate('Inbox',page([later,a,b,c,initial]));render();
+        ok(shown.length===3&&domainGate.status(state,later)==='declined','New declined mail stays out of Inbox');
+        ok(writes.at(-1).decisions['another.test']==='declined','Decisions persisted');
+        settings();click('[data-do=manageDomains]');ok(document.querySelectorAll('.sr-domain').length===2,'Manager');
+        const input=document.querySelector('[data-sender-filter]');input.value='studio';input.dispatchEvent(new Event('input'));
+        ok(document.querySelectorAll('.sr-domain:not([hidden])').length===1,'Manager filter');
+        closeDialog();ok(!!$('theme-choice'),'Return to settings');closeDialog();
+        const next=specimen('new@sunrise-studio.test',11);
+        integrate('Inbox',page([next,later,a,b,c,initial]));navigate('Review');$('toast').hidden=true;
+        await settle();return 'Domain review, undo and local persistence passed';
+        """#
+        web.callAsyncJavaScript(tests,arguments:[:],in:nil,in:.page){result in
+            switch result {
+            case .failure(let error): print((error as NSError).userInfo);exit(1)
+            case .success(let answer):print(answer);self.capture("review"){self.testZero()}
+            }
+        }
+    }
+    func testZero(){
+        let tests=#"""
+        const ok=(c,why)=>{if(!c)throw Error(why)};
+        const message=state.rows.find(m=>domainGate.status(state,m)==='allowed');
+        const page=rows=>({rows,matched:rows.length,more:false,valid:'56'});
+        navigate('Inbox');connected=true;offline=false;filter='Attachments';render();
+        ok(!shown.length&&!inboxGoal(),'Empty filter does not show zero');
+        filter='All';$('search').value='absent';render();ok(!inboxGoal(),'Search does not show zero');$('search').value='';
+        integrate('Inbox',{...page([]),more:true,matched:100});render();ok(!inboxGoal(),'Older pages remain');
+        const held={...message,id:'pending-zero',uid:100,fromAddr:'new@hold-for-review.test'};
+        integrate('Inbox',page([held]));render();
+        ok(inboxGoal()&&document.querySelector('.zero-review').textContent.includes('1 new domain'),'Review count stays visible');
+        integrate('Inbox',page([]));render();ok(inboxGoal(),'Clear after sync');
+        const first=state.zeroArt.index;
+        busy=true;render();ok(!inboxGoal(),'Pending changes do not count');busy=false;
+        for(let i=0;i<10;i++){
+          integrate('Inbox',page([]));render();ok(first===state.zeroArt.index,'Image stable on refresh')
+        }
+        offline=true;render();ok(!document.querySelector('.zero-art'),'No celebration while offline');offline=false;
+        for(let i=0;i<20;i++){
+          const old=state.zeroArt.index;
+          integrate('Inbox',page([message]));render();ok(!inboxGoal(),'Real mail removes zero');
+          integrate('Inbox',page([]));render();
+          ok(inboxGoal()&&old!==state.zeroArt.index,'No immediate repetition');
+        }
+        for(const [name] of artwork){const img=new Image();img.src=name;await img.decode();ok(img.naturalWidth>1000,'Local artwork '+name)}
+        await document.querySelector('.zero-art').decode();
+        return 'Inbox Zero eligibility, three bundled images and rotation passed';
+        """#
+        web.callAsyncJavaScript(tests,arguments:[:],in:nil,in:.page){result in
+            switch result {
+            case .failure(let error): print((error as NSError).userInfo);exit(1)
+            case .success(let answer):print(answer);self.capture("zero"){exit(0)}
             }
         }
     }

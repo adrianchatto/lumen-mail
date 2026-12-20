@@ -21,7 +21,8 @@ function openLinkedMail(id){
  showMail();
  if(shown.includes(m)){select(key(m),true);return}
  collapsed.clear();
- navigate(standardFolders.includes(m.box)?m.box:'folder:'+m.box);
+ const status=domainGate.status(state,m);
+ navigate(status==='pending'?'Review':status==='declined'?'Declined':standardFolders.includes(m.box)?m.box:'folder:'+m.box);
  if(!shown.some(n=>key(n)===key(m))){$('search').value=m.subject||m.fromAddr||'Message';searchHits=[m];render()}
  select(key(m),true);
 }

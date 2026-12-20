@@ -1,6 +1,6 @@
 # Lumen Mail
 
-Lumen Mail 1.2 combines an iCloud inbox with Apple Reminders and Apple Notes. Each Mac uses its own login Keychain and encrypted mail cache.
+Lumen Mail 1.2.1 combines an iCloud inbox with Apple Reminders and Apple Notes. Each Mac uses its own login Keychain and encrypted mail cache.
 
 ## Update an existing installation
 
@@ -10,9 +10,9 @@ The app reuses the existing profile and Keychain entries. This is an ad hoc buil
 
 ## Install on another Mac
 
-The Lumen Mail 1.2.0 disk image supports Apple silicon and Intel Macs running macOS 13 or later. It includes the mail runtime. The receiving Mac needs no Python installation or developer tools.
+The Lumen Mail 1.2.1 disk image supports Apple silicon and Intel Macs running macOS 13 or later. It includes the mail runtime. The receiving Mac needs no Python installation or developer tools.
 
-1. Transfer **Lumen-Mail-1.2.0.dmg** with AirDrop, iCloud Drive or a USB drive.
+1. Transfer **Lumen-Mail-1.2.1.dmg** with AirDrop, iCloud Drive or a USB drive.
 2. Open the disk image and drag **Lumen Mail** onto **Applications**. If your Mac requires administrator approval to install there, you can instead use the Applications folder inside your home folder.
 3. Eject the disk image. Launch Lumen from the folder you copied it to. This personal build is locally signed and has no Apple notarisation. If macOS blocks first launch, see [Apple’s instructions](https://support.apple.com/en-us/102445) and check the app’s source before approving it.
 4. Sign in on this Mac with a new app-specific password. Give each password a name that identifies the Mac, so that you can revoke it separately.
@@ -28,6 +28,18 @@ The installer contains no mail or passwords. A personal build can include a sugg
 See [Apple’s app-specific password guide](https://support.apple.com/en-us/102654) and [Apple’s iCloud Mail settings](https://support.apple.com/en-la/102525). If you revoke the password, use the iCloud Mail button in the sidebar to disconnect, then reconnect with a new one.
 
 A previous installation may hold an encrypted snapshot of recent messages. Some long messages have only an excerpt until connected. The app checks Inbox every two minutes while running and refreshes other mailboxes when opened. The left-hand counts refer to mail currently loaded. Use **Load older messages** to go further back.
+
+## Review new domains
+
+**Review** sits directly beneath Inbox. Its badge counts new domains. Open it, select a message and choose **Accept domain** or **Decline domain**. The choice applies to current and future Inbox messages from everyone at that exact domain. For example, accepting example.org also accepts other addresses at example.org. A subdomain such as news.example.org gets its own choice.
+
+**Accept** puts held mail into the usual Lumen views. **Decline** keeps the mail in **Review → Declined**. Choose **Allow again** there, use **Undo** immediately after a decision, or search your previous choices under **Settings → Manage sender domains**. You can still use Lumen’s ordinary mail controls to move or archive an individual message.
+
+Screening uses the From address. It does not authenticate a sender or replace spam protection. Lumen learns familiar domains from incoming messages saved on this Mac, excluding Junk and Trash. On a fresh profile it starts from the first Inbox page and learns additional history as it loads. Older correspondence that has never been loaded may still be flagged for review. The app stores decisions with the encrypted profile on that Mac. Screening leaves messages, read flags and folders on iCloud unchanged.
+
+## Inbox Zero
+
+When the active Inbox is clear, Lumen displays a randomly selected landscape. Lumen keeps the same scene during refreshes and selects a different one the next time you clear your inbox. All three illustrations ship with the app. The screen requires a confirmed, fully loaded Inbox and will not appear for an empty search or filter. Snoozed and screened mail stays in its own view. A link on the celebration shows any remaining domains to review.
 
 ## Swipe actions
 
@@ -87,11 +99,12 @@ New messages open across the workspace beside the sidebar. Replies and forwards 
 
 The portable disk image includes Swift, AppKit and WebKit client code with a separate mail worker, a bundled subset of CPython 3.14.11 and OpenSSL 3.5.10. The worker uses TLS for IMAP and STARTTLS for SMTP. The app supplies credentials through a private pipe. See the third-party licences inside Contents/Resources/Notices in the app bundle.
 
-To build a new disk image from source, use a build Mac with Apple Command Line Tools and Python 3.11 or later. From the unzipped source directory, run **./distribution/package.sh**. The build script downloads the official CPython package for extraction, verifies its signature and digest, and installs disk imaging tools into a temporary environment. It produces **build/Lumen-Mail-1.2.0.dmg**. Distribute the same image to all your Macs. Rebuilding can change the app signature and trigger another Keychain request.
+To build a new disk image from source, use a build Mac with Apple Command Line Tools and Python 3.11 or later. From the unzipped source directory, run **./distribution/package.sh**. The build script downloads the official CPython package for extraction, verifies its signature and digest, and installs disk imaging tools into a temporary environment. It produces **build/Lumen-Mail-1.2.1.dmg**. Distribute the same image to all your Macs. Rebuilding can change the app signature and trigger another Keychain request.
 
-The following commands run local tests on an Apple silicon build machine.
+The following commands run local tests on an Apple silicon build machine. The domain tests use Node.js 20 or later.
 
 ```sh
+node --test tests/domains.test.js
 /usr/bin/python3 -IB tests/test_mail.py -v
 ./build.sh --test
 ```

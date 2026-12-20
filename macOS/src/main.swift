@@ -216,7 +216,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     func verifyUI(_ attempts:Int=50){
         guard attempts>0 else {return}
         if verifySetup {
-            let query="typeof loaded === 'boolean' && loaded && !connected && !state.rows.length && !state.user && !!document.querySelector('#overlay:not([hidden]) [data-do=login]') && typeof trackpad === 'function' && !!window.organizer && !!window.selection && typeof window.performMail === 'function' && !!document.getElementById('from')"
+            let query="typeof loaded === 'boolean' && loaded && !connected && !state.rows.length && !state.user && !!document.querySelector('#overlay:not([hidden]) [data-do=login]') && typeof trackpad === 'function' && !!window.domainGate && !!window.senderReview && typeof inboxGoal === 'function' && !!window.organizer && !!window.selection && typeof window.performMail === 'function' && !!document.getElementById('from')"
             web.evaluateJavaScript(query){result,error in
                 if result as? Bool == true {print("Setup verified. No cached data, connect dialog displayed, worker ready.");exit(0)}
                 DispatchQueue.main.asyncAfter(deadline:.now()+0.25){self.verifyUI(attempts-1)}
@@ -226,7 +226,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
         let script="typeof trackpad === 'function' && !!document.querySelector('[data-do=settings]') && !!document.getElementById('expand') && typeof loaded !== 'undefined' && loaded && !!document.querySelector('.chosen') && !!document.querySelector('.message') && state.rows.length"
         web.evaluateJavaScript(script){result,error in
             if let count=result as? Int, count>0 {
-                print("Verified Lumen 1.2.0, inbox, reader, settings and editor. Loaded \(count) messages.")
+                print("Verified Lumen 1.2.1, inbox, reader, settings and editor. Loaded \(count) messages.")
                 fflush(stdout)
                 if self.verifyOnly {exit(0)}
                 return
