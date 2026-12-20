@@ -138,6 +138,23 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     var ready=false
     var session=UUID()
     var sending=false
+    var pendingMail=false
+    var aliases=[String]()
+    let organizer=AppleServices()
+    func senders(_ state:Dict) -> [String] {
+        let pattern = #"^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,63}$"#
+        return Array((state["aliases"] as? [String] ?? []).filter {
+            $0.utf8.count <= 254 && $0.range(of:pattern, options:.regularExpression) != nil &&
+            $0.rangeOfCharacter(from:.newlines) == nil
+        }.prefix(20))
+    }
+    func canClose() -> Bool {
+        if pendingMail {
+            web.evaluateJavaScript("window.flushMoves?.(); toast('Finishing mailbox changes. Please close again once synced.')")
+        }
+        return !sending && !pendingMail
+    }
+
     let verifyOnly=["--check","--check-setup"].contains(CommandLine.arguments.dropFirst().first ?? "")
     let verifySetup=CommandLine.arguments.dropFirst().first=="--check-setup"
     let reportReady=CommandLine.arguments.dropFirst().first=="--report-ready"
@@ -155,10 +172,16 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
         }
         section("Lumen Mail",[("About Lumen Mail","orderFrontStandardAboutPanel:",""),("Settings…","shortcut:",","),("","",""),("Hide Lumen Mail","hide:","h"),("Quit Lumen Mail","terminate:","q")])
         section("Mail",[("New Message","shortcut:","n"),("Search","shortcut:","k"),("Refresh","shortcut:","r"),("Close","performClose:","w")])
-        section("Edit",[("Undo","undo:","z"),("Redo","redo:","Z"),("","",""),("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","selectAll:","a"),("Find Mail","shortcut:","f")])
+        section("Edit",[("Undo","undo:","z"),("Redo","redo:","Z"),("","",""),("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","shortcut:","a"),("Find Mail","shortcut:","f")])
         section("Window",[("Minimise","performMiniaturize:","m"),("Zoom","performZoom:","")])
     }
     @objc func shortcut(_ item:NSMenuItem) {
+        if item.keyEquivalent=="a" {
+            web.evaluateJavaScript("window.selectAllMail?.() === true"){ response,_ in
+                if response as? Bool != true { self.web.selectAll(nil) }
+            }
+            return
+        }
         web.evaluateJavaScript("shortcut('\(item.keyEquivalent)')")
     }
     func applicationDidFinishLaunching(_ notification:Notification) {
@@ -193,7 +216,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     func verifyUI(_ attempts:Int=50){
         guard attempts>0 else {return}
         if verifySetup {
-            let query="typeof loaded === 'boolean' && loaded && !connected && !state.rows.length && !state.user && !!document.querySelector('#overlay:not([hidden]) [data-do=login]') && typeof trackpad === 'function'"
+            let query="typeof loaded === 'boolean' && loaded && !connected && !state.rows.length && !state.user && !!document.querySelector('#overlay:not([hidden]) [data-do=login]') && typeof trackpad === 'function' && !!window.organizer && !!window.selection && typeof window.performMail === 'function' && !!document.getElementById('from')"
             web.evaluateJavaScript(query){result,error in
                 if result as? Bool == true {print("Setup verified. No cached data, connect dialog displayed, worker ready.");exit(0)}
                 DispatchQueue.main.asyncAfter(deadline:.now()+0.25){self.verifyUI(attempts-1)}
@@ -203,7 +226,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
         let script="typeof trackpad === 'function' && !!document.querySelector('[data-do=settings]') && !!document.getElementById('expand') && typeof loaded !== 'undefined' && loaded && !!document.querySelector('.chosen') && !!document.querySelector('.message') && state.rows.length"
         web.evaluateJavaScript(script){result,error in
             if let count=result as? Int, count>0 {
-                print("Verified Lumen 1.1.1, inbox, reader, settings and editor. Loaded \(count) messages.")
+                print("Verified Lumen 1.2.0, inbox, reader, settings and editor. Loaded \(count) messages.")
                 fflush(stdout)
                 if self.verifyOnly {exit(0)}
                 return
@@ -213,10 +236,10 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool {true}
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
-        if sending {NSSound.beep();return .terminateCancel}
+        if !canClose() {NSSound.beep();return .terminateCancel}
         return .terminateNow
     }
-    func windowShouldClose(_ sender:NSWindow)->Bool {return !sending}
+    func windowShouldClose(_ sender:NSWindow)->Bool {return canClose()}
     func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void) {
         let allow=action.request.url?.standardizedFileURL==ui.appendingPathComponent("index.html").standardizedFileURL && action.targetFrame?.isMainFrame==true
         decisionHandler(allow ? .allow:.cancel)
@@ -302,6 +325,10 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
                     return
                 }
                 var state=try store.read()
+                if state["aliases"] == nil, let suggested=try? String(contentsOf:resources.appendingPathComponent("SuggestedSender.txt"),encoding:.utf8) {
+                    state["aliases"]=[suggested]
+                }
+                aliases=senders(state);state["aliases"]=aliases
                 user=state["user"] as? String ?? ""
                 if !verifyOnly, !user.isEmpty, let password=try secret("iCloud · "+user) {pass=String(data:password,encoding:.utf8) ?? ""}
                 ready=true;state["connected"] = !pass.isEmpty && !verifyOnly
@@ -313,7 +340,15 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
             switch action {
             case "save":
                 guard var state=p["state"] as? Dict else {throw Failure("Unable to save.")}
-                state["user"]=user;try store.write(state);reply(true,nil)
+                state["user"]=user
+                let checked=senders(state)
+                guard checked == (state["aliases"] as? [String] ?? []) else {throw Failure("Check your sending addresses in Settings.")}
+                try store.write(state);aliases=checked;reply(true,nil)
+            case "organizer":
+                organizer.handle(p,reply:reply)
+            case "pending":
+                pendingMail = p["active"] as? Bool == true
+                reply(true,nil)
             case "link":
                 guard let text=p["url"] as? String,let u=URL(string:text), ["https","http"].contains(u.scheme?.lowercased() ?? ""),let host=u.host,u.user==nil,u.password==nil else {throw Failure("Unsafe link blocked.")}
                 if ["https://account.apple.com/","https://www.icloud.com/mail/"].contains(text) {reply(NSWorkspace.shared.open(u),nil);return}
@@ -321,7 +356,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
                 a.beginSheetModal(for:window){r in reply(r == .alertFirstButtonReturn && NSWorkspace.shared.open(u),nil)}
             case "connect":connect(reply)
             case "disconnect":
-                guard !sending else {throw Failure("Wait until sending finishes.")}
+                guard !sending && !pendingMail else {throw Failure("Wait for mailbox updates to finish.")}
                 let a=alert("Disconnect iCloud?","Remove the saved app-specific password. Messages and drafts will stay on this Mac for offline reading.","Disconnect")
                 a.beginSheetModal(for:window){code in
                     guard code == .alertFirstButtonReturn else {reply(false,nil);return}
@@ -341,17 +376,22 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
                     }
                     reply(selected,nil)
                 }
-            case "send","page","read","star","open","file","move":
+            case "batch","send","page","read","star","open","file","move":
                 guard !pass.isEmpty else {throw Failure("Connect to iCloud Mail to continue.")}
                 p.removeValue(forKey:"paths")
                 if action=="send" {
                     guard !sending else {throw Failure("A message is already being sent.")}
+                    let requested=p["fromAddress"] as? String ?? user
+                    guard let from=([user]+aliases).first(where:{$0.caseInsensitiveCompare(requested) == .orderedSame}) else {
+                        throw Failure("Choose a sending address from Settings.")
+                    }
+                    p["fromAddress"]=from
                     let ids=p["ids"] as? [String] ?? []
                     let urls=ids.compactMap{self.files[$0]}
                     guard urls.count==ids.count else {throw Failure("Reattach your files before sending.")}
                     p["paths"]=urls.map{$0.path}
                     let recipients=["to","cc","bcc"].compactMap{p[$0] as? String}.filter{!$0.isEmpty}.joined(separator:", ")
-                    let a=alert("Send this message?","From \(user)\nTo \(recipients)\nSubject: \(p["subject"] as? String ?? "")\nAttachments: \(urls.count)","Send")
+                    let a=alert("Send this message?","From \(from)\nTo \(recipients)\nSubject: \(p["subject"] as? String ?? "")\nAttachments: \(urls.count)","Send")
                     a.beginSheetModal(for:window){r in
                         guard r == .alertFirstButtonReturn else {reply(false,nil);return}
                         self.sending=true;self.request(p,reply)

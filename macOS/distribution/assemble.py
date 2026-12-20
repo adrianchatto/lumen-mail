@@ -42,10 +42,13 @@ if not (py/'Python').is_file():sys.exit('Missing expanded CPython package.')
 if app.is_dir():shutil.rmtree(app)
 for d in (bin,res/'ui',libs,licenses):d.mkdir(parents=True)
 info=plistlib.loads((src/'Info.plist').read_bytes())
-info.update(CFBundleShortVersionString='1.1.2',CFBundleVersion='4')
+assert info['CFBundleShortVersionString']=='1.2.0' and info['CFBundleVersion']=='5'
 (contents/'Info.plist').write_bytes(plistlib.dumps(info))
-for name in ('app.js','gestures.js','index.html','style.css'):copy(src/'ui'/name,res/'ui'/name)
+for name in ('app.js','gestures.js','index.html','style.css','selection.js','organizer.js','organizer.css','workspace.js','workspace.css','actions.js'):copy(src/'ui'/name,res/'ui'/name)
 copy(src/'src/engine.py',res/'engine.py')
+# Optional personal build setting. Never used for authentication.
+if os.getenv('LUMEN_SENDER'):
+    (res/'SuggestedSender.txt').write_text(os.environ['LUMEN_SENDER'].strip())
 icons=out/'Lumen.iconset'
 icons.mkdir(exist_ok=True)
 run('swift',src/'src/icon.swift',icons)
@@ -61,7 +64,7 @@ with zipfile.ZipFile(res/'stdlib.zip','w',compression=zipfile.ZIP_STORED) as arc
         archive.write(path,str(rel))
 copy(stdlib/'LICENSE.txt',licenses/'Python.txt')
 copy(out/'openssl-license.txt',licenses/'OpenSSL.txt')
-(licenses/'Components.txt').write_text('''Lumen Mail 1.1.2
+(licenses/'Components.txt').write_text('''Lumen Mail 1.2.0
 
 CPython 3.14.11 from the Python Software Foundation macOS universal2 distribution.
 The embedded subset is relocated, locally signed and configured for isolated use
@@ -85,7 +88,7 @@ run('clang','-O2','-arch','arm64','-arch','x86_64','-mmacosx-version-min=13.0',
 link_inside(bin/'LumenEngine')
 for cpu in ['arm64','x86_64']:
     run('swiftc','-target',cpu+'-apple-macosx13.0','-D','PORTABLE','-O',
-        src/'src/main.swift',src/'src/Trackpad.swift','-o',out/('LumenMail-'+cpu))
+        src/'src/main.swift',src/'src/Trackpad.swift',src/'src/AppleServices.swift','-o',out/('LumenMail-'+cpu))
 run('lipo','-create',out/'LumenMail-arm64',out/'LumenMail-x86_64','-output',bin/'LumenMail')
 run('codesign','--force','--sign','-','--timestamp=none',app)
 run('codesign','--verify','--deep','--strict',app)

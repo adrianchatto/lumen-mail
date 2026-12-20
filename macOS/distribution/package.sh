@@ -8,7 +8,7 @@ stage="$(mktemp -d "$HOME/Library/Caches/LumenDistribution.XXXXXX")"
 cd "$stage"
 mkdir project
 cp -RX "$sourceDir"/{distribution,ui,src,Info.plist} project/
-output="Lumen-Mail-1.1.2.dmg"
+output="Lumen-Mail-1.2.0.dmg"
 function release_build_directory {
   if [[ -d "$stage/mounted" ]] && /sbin/mount | grep -Fq " on $stage/mounted "; then
     hdiutil detach "$stage/mounted" || return 1

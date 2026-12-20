@@ -2,6 +2,8 @@
 const $=id=>document.getElementById(id), bridge=window.webkit.messageHandlers.lumen;
 function api(action,data={}){return bridge.postMessage({...data,action})}
 const paths={
+tasks:'M4 6l1.5 1.5L9 4m2 2h9M4 13l1.5 1.5L9 11m2 2h9M4 20l1.5 1.5L9 18m2 2h9',
+folder:'M3 6q0-2 2-2h5l2 3h7q2 0 2 2v9q0 2-2 2H5q-2 0-2-2z',
 left:'M15 6l-6 6 6 6',
 settings:'M4 6h6m4 0h6M4 12h2m4 0h10M4 18h10m4 0h2 M14 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M10 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
 expand:'M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7',
@@ -36,7 +38,7 @@ document.querySelectorAll('[data-i]').forEach(i=>i.outerHTML=icon(i.dataset.i));
 const button=(op,glyph,title,cls='')=>'<button class="icon '+cls+'" data-do="'+op+'" title="'+esc(title)+'" aria-label="'+esc(title)+'">'+icon(glyph)+'</button>';
 const action=(op,label,cls='',glyph='')=>'<button data-do="'+op+'" class="'+cls+'">'+(glyph?icon(glyph,16):'')+esc(label)+'</button>';
 const empty=(name,title,info='')=>'<div class="empty">'+icon(name,30)+'<strong>'+esc(title)+'</strong>'+esc(info)+'</div>';
-const tones=[['#e4ecff','#325ac5'],['#ffe7dd','#b5512e'],['#ebe4ff','#7446c6'],['#d7f4ef','#087b70'],['#ffe5ef','#b33d6e'],['#fcecc6','#946515'],['#d8f1ff','#1777aa']];
+const tones=[['#fcebd8','#9f5521'],['#ffe7dd','#b5512e'],['#ebe4ff','#7446c6'],['#d7f4ef','#087b70'],['#ffe5ef','#b33d6e'],['#fcecc6','#946515'],['#e6eddb','#4b6f34']];
 function avatar(name){
  let idx=Array.from(name||'').reduce((n,c)=>(n*31+c.codePointAt(0))%tones.length,1);
  let [a,b]=tones[idx],words=(name||'?').split('@')[0].trim().split(/[ ._-]+/).filter(Boolean);
@@ -44,7 +46,7 @@ function avatar(name){
  return '<div class="av" style="--tint:'+a+';--shade:'+b+'">'+esc(initials||'?')+'</div>'
 }
 const nav={Inbox:'inbox',Pins:'pin',Snoozed:'clock',Sent:'send',Drafts:'draft',Archive:'archive',Junk:'junk',Trash:'trash',Unread:'mail',Attachments:'clip'};
-const groups={Pinned:['pin','#3970f4'],People:['people','#188c81'],Notifications:['bell','#8660df'],Newsletters:['news','#d97a20']};
+const groups={Pinned:['pin','#d65b26'],People:['people','#188c81'],Notifications:['bell','#8660df'],Newsletters:['news','#d97a20']};
 const categories=['People','Notifications','Newsletters'];
 const category=m=>{
  let addr=(m.fromAddr||'').toLowerCase(),s=addr+' '+m.subject;
@@ -62,14 +64,14 @@ const when=(v,full=false)=>{
  return d.toLocaleDateString('en-GB',{day:'numeric',month:'short',...(new Date().getFullYear()===d.getFullYear()?{}:{year:'2-digit'})})
 };
 let queuedBox=null;
-let state={rows:[],rules:{},snooze:{},pins:{},drafts:[],pages:{},smart:true,synced:0}, connected=false,box='Inbox',filter='All',shown=[],selected='',collapsed=new Set(),editing=null,attachments=[],syncing=false,busy=false,loaded=false,offline=false,pendingOpen='',searchHits=null;
+let state={rows:[],rules:{},snooze:{},pins:{},drafts:[],pages:{},aliases:[],theme:'system',markReadOnArchive:true,smart:true,synced:0}, connected=false,box='Inbox',filter='All',shown=[],selected='',collapsed=new Set(),editing=null,attachments=[],syncing=false,busy=false,loaded=false,offline=false,pendingOpen='',searchHits=null;
 const key=m=>m.box+'/'+m.id+'/'+(m.uid||m.snapshotID||'');
 const current=()=>shown.find(m=>key(m)===selected);
 const isPin=m=>state.pins[key(m)]??m.flagged;
 const sleepy=m=>state.snooze[key(m)]>Date.now();
 const fieldIDs=['to','cc','bcc','subject','body'];
 const query=()=>$('search').value.trim().toLowerCase();
-const realBox=()=>['Inbox','Archive','Sent','Drafts','Trash','Junk'].includes(box)?box:'Inbox';
+const realBox=()=>box.startsWith('folder:')?box.slice(7):standardFolders.includes(box)?box:'Inbox';
 const merge=(a,b)=>{let seen=new Set();return [...a,...b].filter(m=>!seen.has(key(m))&&seen.add(key(m)))};
 const localDraft=d=>({...d,box:'Local',name:d.to||'New message',fromAddr:state.user,to:[d.to],cc:[d.cc],files:[],read:true,links:[]});
 let toastID;
@@ -89,18 +91,25 @@ function menu(el,html){
  pop.style.top=Math.max(8,r.bottom+pop.offsetHeight+8>innerHeight?r.top-pop.offsetHeight-6:r.bottom+5)+'px';
 }
 function sidebar(){
- let nums={Inbox:state.rows.filter(m=>m.box==='Inbox'&&!m.read&&!sleepy(m)).length,Pins:state.rows.filter(m=>isPin(m)&&!['Junk','Trash'].includes(m.box)).length,Snoozed:state.rows.filter(sleepy).length,Drafts:state.drafts.length+state.rows.filter(m=>m.box==='Drafts').length};
+ let available=state.rows.filter(mailVisible);
+ let nums={Inbox:available.filter(m=>m.box==='Inbox'&&!m.read&&!sleepy(m)).length,Pins:available.filter(m=>isPin(m)&&!['Junk','Trash'].includes(m.box)).length,Snoozed:available.filter(sleepy).length,Drafts:state.drafts.length+available.filter(m=>m.box==='Drafts').length};
  $('folders').innerHTML=Object.entries(nav).map(([k,v])=>(k==='Sent'?'<div class="cap">Mailboxes</div>':k==='Unread'?'<div class="cap">Quick views</div>':'')+action('nav-'+k,k,'nav'+(box===k&&!query()?' active':''),v).replace('</button>',(nums[k]?'<small>'+nums[k]+'</small>':'')+'</button>')).join('');
- $('account').innerHTML='<button class="person" data-do="account"><div class="cloud">'+icon('cloud',21)+'</div><div><b>iCloud Mail</b><small class="cut">'+esc(state.user||'Set up your account')+'</small></div>'+icon('more',16)+'</button>'+(connected?'<div class="connected"><span class="dot" style="'+(offline?'background:#f29c47':'')+'"></span>'+(syncing?'Updating…':offline?'Refresh needed':'Synced '+when(state.synced))+'</div>':action('account','Connect for live mail','connect'));
+ for(const el of $('folders').querySelectorAll('.nav')){
+  const name=el.dataset.do.slice(4);
+  if(standardFolders.includes(name))el.dataset.folder=name;
+ }
+ const custom=mailFolders().filter(k=>!standardFolders.includes(k));
+ if(custom.length)$('folders').insertAdjacentHTML('beforeend','<div class="cap">Folders</div>'+custom.map(k=>'<button class="nav '+(box==='folder:'+k&&!query()?'active':'')+'" data-do="folder" data-folder="'+esc(k)+'" title="'+esc(k)+'">'+icon('folder')+'<span class="cut">'+esc(k)+'</span></button>').join(''));
+ $('account').innerHTML='<button class="person" data-do="account"><div class="cloud">'+icon('cloud',21)+'</div><div><b>iCloud Mail</b><small class="cut">'+esc(state.user||'Set up your account')+'</small></div>'+icon('more',16)+'</button>'+(connected?'<div class="connected"><span class="dot" style="'+(offline?'background:#f29c47':'')+'"></span>'+(busy?'Saving changes…':syncing?'Updating…':offline?'Refresh needed':'Synced '+when(state.synced))+'</div>':action('account','Connect for live mail','connect'));
 }
 function chooseRows(){
- let q=query(),rows=state.rows,local=state.drafts.map(localDraft),visible=rows.filter(m=>!['Trash','Junk'].includes(m.box));
- if(q)rows=merge(searchHits||[],rows.concat(local).filter(m=>[m.subject,m.name,m.fromAddr,...m.to,...m.cc,m.body,...m.files.map(f=>f.name)].join(' ').toLowerCase().includes(q)));
+ let q=query(),rows=state.rows.filter(mailVisible),local=state.drafts.map(localDraft),visible=rows.filter(m=>!['Trash','Junk'].includes(m.box));
+ if(q)rows=merge((searchHits||[]).filter(mailVisible),rows.concat(local).filter(m=>[m.subject,m.name,m.fromAddr,...m.to,...m.cc,m.body,...m.files.map(f=>f.name)].join(' ').toLowerCase().includes(q)));
  else if(box==='Pins')rows=visible.filter(isPin);
  else if(box==='Snoozed')rows=rows.filter(sleepy);
  else if(box==='Unread')rows=visible.filter(m=>!m.read);
  else if(box==='Attachments')rows=visible.filter(m=>m.files.length);
- else {rows=rows.filter(m=>m.box===box&&(box!=='Inbox'||!sleepy(m)));if(box==='Drafts')rows=local.concat(rows)}
+ else {rows=rows.filter(m=>m.box===(box.startsWith('folder:')?realBox():box)&&(box!=='Inbox'||!sleepy(m)));if(box==='Drafts')rows=local.concat(rows)}
  if(filter==='Unread')rows=rows.filter(m=>!m.read);
  if(filter==='Attachments')rows=rows.filter(m=>m.files.length);
  if(filter==='Pinned')rows=rows.filter(isPin);
@@ -117,15 +126,15 @@ function render(refreshReader=true){
  const sections=smart?Object.keys(groups).map(k=>[k,rows.filter(m=>(isPin(m)?'Pinned':category(m))===k)]).filter(a=>a[1].length):[['',rows]];
  shown=sections.flatMap(([k,v])=>collapsed.has(k)?[]:v);
  if(!current()) {selected=shown.length?key(shown[0]):'';refreshReader=true}
- $('heading').textContent=q?'Search':box;$('count').textContent=rows.length;
+ $('heading').textContent=q?'Search':box.startsWith('folder:')?realBox():box;$('count').textContent=rows.length;
  $('filter').classList.toggle('on',filter!=='All');
  $('tabs').innerHTML=box==='Inbox'&&!q?action('smart','Smart',smart?'selected':'','spark')+action('all','All mail',smart?'':'selected','list'):'';
  $('notice').innerHTML=filter!=='All'?esc(filter)+' only'+action('filter-All','Clear'):q?(searchHits?'iCloud and saved results':'Searching saved mail')+(connected&&!searchHits?action('remote','Search iCloud '+realBox()):''):'';
  sidebar();
  const y=$('list').scrollTop;
  $('list').innerHTML=sections.map(([k,v])=>(k?'<button data-do="group-'+k+'" class="group '+(collapsed.has(k)?'closed':'')+'" style="--accent:'+groups[k][1]+'">'+icon(groups[k][0],16)+k+'<small>'+v.length+'</small><span class="space"></span>'+icon('down',14)+'</button>':'')+(collapsed.has(k)?'':v.map(m=>'<div class="swipeSlot">'+row(m)+'</div>').join(''))).join('')+(!rows.length?empty(q?'search':nav[box],q?'No matches':'No messages',!connected?'Connect to iCloud to load more mail.':filter!=='All'?'Try clearing your filter.':'Nothing here yet.'):'')+
- (!q&&box===realBox()&&connected&&state.pages[box]?.more?action('older','Load older messages','more'):(!connected&&rows.length&&box===realBox()?action('account','Connect for more mail','more','cloud'):''));
- $('list').scrollTop=y;
+ (!q&&(box===realBox()||box.startsWith('folder:'))&&connected&&state.pages[realBox()]?.more?action('older','Load older messages','more'):(!connected&&rows.length&&(box===realBox()||box.startsWith('folder:'))?action('account','Connect for more mail','more','cloud'):''));
+ $('list').scrollTop=y;window.selection?.refresh();
  document.querySelector('[data-do="refresh"]').classList.toggle('loading',syncing);
  if(refreshReader)reader();
 }
@@ -153,12 +162,12 @@ function reader(){
  button('pin','pin',pin?'Unpin (P)':'Pin (P)',pin?'on':'')+
  (m.box==='Inbox'||sleepy(m)?button('snooze','clock',sleepy(m)?'Return to inbox':'Snooze on this Mac',sleepy(m)?'on':''):'')+
  (m.box==='Trash'?'':button('trash','trash','Move to Trash','danger'))+
- '<div class="sep"></div>'+button('reply','reply','Reply (R)')+button('forward','forward','Forward (F)');
+ '<div class="sep"></div>'+button('reply','reply','Reply (R)')+button('forward','forward','Forward (F)')+button('mailMore','more','Move, create reminder or save note');
  let links=m.links?.length?'<details><summary>Links in this message ('+m.links.length+')</summary>'+m.links.map((l,i)=>'<button class="link" data-do="link-'+i+'">'+icon('link',16)+'<span class="cut">'+esc(l.title)+'</span><small class="cut">'+esc(l.host)+'</small></button>').join('')+'</details>':'';
  let files=m.files.map((f,i)=>'<button class="file" data-do="file-'+i+'">'+icon('clip')+'<span class="cut">'+esc(f.name)+'</span><small>'+(f.size?Math.ceil(f.size/1024)+' KB':'Attachment')+'</small>'+icon('download',16)+'</button>').join('');
  const shouldOpen=connected&&m.partial&&m.uid;
  let follow=m.partial?'<div class="source">'+(shouldOpen?'Loading the full message…':'This saved copy is incomplete. '+action('account','Connect to load the rest'))+'</div>':'';
- let recipients=m.to.map(v=>v.toLowerCase()===state.user?.toLowerCase()?'me':v).join(', ');
+ let recipients=m.to.map(v=>senders().some(a=>a.toLowerCase()===v.toLowerCase())?'me':v).join(', ');
  let sender=local?'Local draft':m.name||m.fromAddr||'Unknown sender';
  const tags='<div class="tags">'+(m.box==='Inbox'?'<button class="pill color" data-do="category" style="--accent:'+tag[1]+'">'+icon(tag[0],14)+cat+icon('down',12)+'</button>':'<span class="pill">'+(local?'Draft':esc(m.box))+'</span>')+(pin?'<span class="pill pin">'+icon('pin',12)+'Pinned</span>':'')+(sleepy(m)?'<span class="pill">Until '+when(state.snooze[key(m)],true)+'</span>':'')+'</div>';
  r.innerHTML='<header class="bar">'+controls+'<div class="rest">'+button('prev','up','Previous (K)')+button('next','down','Next (J)')+'</div></header><div class="scroll"><article class="letter">'+tags+'<h2>'+esc(m.subject||'(No subject)')+'</h2><div class="sender">'+avatar(sender)+'<div class="meta"><strong class="cut" title="'+esc(m.fromAddr)+'">'+esc(sender)+'</strong><button class="to" data-do="details"><span class="cut">to '+esc(recipients||'undisclosed recipients')+'</span>'+icon('down',13)+'</button></div><span class="when">'+when(m.date,true)+'</span></div>'+
@@ -174,7 +183,7 @@ async function openFull(m){
   if(key(res)!==id)throw Error('Message changed. Please refresh.');
   let saved=state.rows.find(v=>key(v)===id);
   if(saved)Object.assign(saved,res,{read:saved.read,flagged:saved.flagged});
-  Object.assign(m,res);
+  Object.assign(m,res,{read:m.read,flagged:m.flagged});
   if(selected===id)render();
   save()
  }catch(e){if(selected===id){let n=document.querySelector('.source');if(n)n.textContent=e.message}}
@@ -199,6 +208,7 @@ async function login(){
  finally{syncing=false;sidebar()}
 }
 function integrate(folder,page,older=false){
+ if(Array.isArray(page.boxes))state.boxes=page.boxes;
  let now=state.rows.filter(m=>m.box===folder);
  let others=state.rows.filter(m=>m.box!==folder);
  const updated=page.rows.map(m=>{
@@ -220,53 +230,34 @@ function integrate(folder,page,older=false){
 }
 async function sync(folder=realBox(),mode='',quiet=false){
  if(!connected){if(!quiet)account();return}
- if(syncing||busy){if(!quiet)toast('Mail is updating. Please try again in a moment.');return}
+ if(busy){queuedBox=folder;if(!quiet)toast('Refreshing after your mail changes.');return}
+ if(syncing){if(!quiet)toast('Mail is updating. Please try again in a moment.');return}
  syncing=true;sidebar();document.querySelector('[data-do="refresh"]').classList.add('loading');
- const q=query(),param={box:folder,limit:50};
+ const epoch=changeEpoch,q=query(),param={box:folder,limit:50};
  if(mode==='older'){param.before=state.pages[folder].cursor;param.valid=state.pages[folder].valid}
  if(mode==='remote')param.query=q;
  let previous=current();
  try {
   let page=await api('page',param);
+  if(busy||epoch!==changeEpoch){queuedBox=realBox();return}
   offline=false;
   if(mode==='remote'){if(q===query()){searchHits=page.rows;toast(page.more?'Showing the 50 newest iCloud matches and local results.':'iCloud search complete.')}}
   else{integrate(folder,page,mode==='older');if(searchHits&&mode!=='older')searchHits=null;save()}
   let fresh=state.rows.find(m=>key(m)===selected);
   render(!quiet||!!previous&&!!fresh&&(previous.read!==fresh.read||previous.flagged!==fresh.flagged));
  }catch(e){offline=true;if(!quiet||e.message.includes('sign in'))fail(e)}
- finally{syncing=false;sidebar();document.querySelector('[data-do="refresh"]').classList.remove('loading');if(queuedBox){let next=queuedBox;queuedBox=null;if(next===box)sync(next,'',true)}}
+ finally{syncing=false;sidebar();document.querySelector('[data-do="refresh"]').classList.remove('loading');if(queuedBox){let next=queuedBox;queuedBox=null;if(next===realBox())sync(next,'',true)}}
 }
 function navigate(k){
+ showMail();selection.clear();
  if(editing)finish();
  box=k;filter='All';$('search').value='';searchHits=null;selected='';$('list').scrollTop=0;render();
- if(connected&&box===realBox()){if(syncing)queuedBox=box;else sync(box,'',true)}
+ if(connected&&(box===realBox()||box.startsWith('folder:'))){if(syncing||busy)queuedBox=realBox();else sync(realBox(),'',true)}
 }
 async function change(m,op){
  if(!m||m.box==='Local')return;
- if(op==='archive'&&m.box!=='Inbox')return;
- if(op==='pin'){state.pins[key(m)]=!isPin(m);save();render();return}
- if(!connected){account('Connect to change this message on iCloud.');return}
- if(!m.uid){toast('Refreshing this mailbox. Select the message again to continue.');await sync(m.box);return}
- if(busy||syncing){toast('Please wait for the current update.');return}
- busy=true;
- try{
-  const target={archive:'Archive',restore:'Inbox',trash:'Trash'}[op];
-  await api(target?'move':'read',{...refs(m),...(target?{target}:{on:!m.read})});
-  let id=key(m);
-  if(target){
-   let i=shown.findIndex(v=>key(v)===id);
-   if(id===selected)selected=key(shown[i+1]||shown[i-1]||{});
-   delete state.snooze[key(m)];
-   state.rows=state.rows.filter(n=>key(n)!==id);
-   if(searchHits)searchHits=searchHits.filter(n=>key(n)!==id);
-   toast('Moved to '+target+'.','nav-'+target,'View');
-  }else{
-   let value=!m.read;
-   [m,...state.rows,...(searchHits||[])].filter(n=>key(n)===id).forEach(n=>n.read=value);
-  }
-  save();render()
- }catch(e){fail(e)}
- finally{busy=false}
+ if(op==='read'&&m.read)op='unread';
+ return window.performMail([m],op);
 }
 function select(id,withScroll=false){
  if(editing)finish();
@@ -298,7 +289,7 @@ function outgoingBody(d){
 }
 function draftData(){
  if(!editing)return null;
- let draft={id:editing.id,mid:editing.mid,date:Date.now(),files:attachments.map(f=>f.name),
+ let draft={fromAddress:$('from').value,id:editing.id,mid:editing.mid,date:Date.now(),files:attachments.map(f=>f.name),
  quote:editing.quote,includeQuote:$('includeQuote').checked};
  for(let k of fieldIDs)draft[k]=$(k).value;
  return draft;
@@ -311,6 +302,7 @@ async function persist(){
  await save();sidebar();if(editing?.id===d.id)$('draftStatus').textContent='Saved on this Mac';
 }
 function compose(kind='new',m){
+ showMail();selection.clear();
  if(activeSend)return;
  if(editing){persist();clearTimeout(savingTimer)}
  let d={id:crypto.randomUUID(),mid:''};
@@ -323,7 +315,7 @@ function compose(kind='new',m){
   let reply=m.box==='Sent'?m.to:m.replyTo?.length?m.replyTo:[m.fromAddr];
   d.to=fwd?'':reply.join(', ');
   if(kind==='replyAll'){
-   let skip=[...reply,state.user].map(s=>(s||'').toLowerCase());
+   let skip=[...reply,...senders()].map(s=>(s||'').toLowerCase());
    d.cc=[...new Set([...m.to,...m.cc])].filter(s=>!skip.includes(s.toLowerCase())).join(', ');
   }
   d.subject=((fwd?/^fw(d)?:/i:/^re:/i).test(m.subject)?'':fwd?'Fwd: ':'Re: ')+m.subject;
@@ -336,7 +328,7 @@ function compose(kind='new',m){
  $('quote').hidden=!editing.quote;$('quotedText').textContent=editing.quote;
  $('includeQuote').checked=d.includeQuote!==false;showQuote(false);
  attachments=(d.files||[]).map(name=>({name,id:''}));
- $('from').textContent=state.user||'iCloud Mail';$('composeTitle').textContent=({new:'New message',edit:'Draft',reply:'Reply',replyAll:'Reply all',forward:'Forward'})[kind];
+ chooseSender(d,m);$('composeTitle').textContent=({new:'New message',edit:'Draft',reply:'Reply',replyAll:'Reply all',forward:'Forward'})[kind];
  $('reader').hidden=true;$('composer').hidden=false;
  editorSize(state.wideEditor??(kind==='new'||kind==='edit'&&!d.quote));
  $('copies').hidden=!(d.cc||d.bcc);
@@ -377,6 +369,13 @@ function confirmDiscard(id){
 async function run(op,el){
  let m=current(),[cmd,arg]=op.split('-');
  if(activeSend)return;
+ if(op==='undoMove'){window.undoMove();return}
+ if(op==='Mail'){showMail();return}
+ if(op==='Tasks'||op==='Notes'){showOrganizer(op);return}
+ if(op==='folder'){navigate('folder:'+el.dataset.folder);return}
+ if(op==='mailMore'){mailMenu(el,m);return}
+ if(op==='createTask'||op==='createNote'){showOrganizer(op==='createTask'?'Tasks':'Notes',m);return}
+ if(op==='moveTo'){await performMail([m],'move',el.dataset.to);return}
  if(cmd==='nav'){navigate(arg);return}
  if(cmd==='select'){select(el.dataset.key);return}
  if(cmd==='group'){if(collapsed.has(arg))collapsed.delete(arg);else collapsed.add(arg);render(false);return}
@@ -446,19 +445,20 @@ document.addEventListener('click',e=>{
  if($('toast').contains(el))$('toast').hidden=true;
  run(el.dataset.do,el).catch(fail)
 });
-$('search').addEventListener('input',()=>{if(editing)finish();filter='All';searchHits=null;selected='';$('list').scrollTop=0;render()});
+$('search').addEventListener('input',()=>{selection.clear();if(editing)finish();filter='All';searchHits=null;selected='';$('list').scrollTop=0;render()});
 $('composer').addEventListener('input',()=>{clearTimeout(savingTimer);$('draftStatus').textContent='Saving…';savingTimer=setTimeout(persist,280)});
 window.addEventListener('resize',()=>$('pop').hidden=true);
 function shortcut(k){
  if(!loaded||activeSend)return;
  if(!$('overlay').hidden&&k!==',')return;
  if(k==='n')compose();
- if(k==='k'||k==='f'){if(editing)finish();$('search').focus();$('search').select()}
- if(k==='r')run('refresh').catch(fail);
+ if(k==='k'||k==='f'){showMail();if(editing)finish();$('search').focus();$('search').select()}
+ if(k==='r'&&$('organizer').hidden)run('refresh').catch(fail);
  if(k===',')settings()
 }
 document.addEventListener('keydown',e=>{
  if(!loaded||activeSend)return;
+ if(!$('organizer').hidden&&$('overlay').hidden)return;
  if(e.key==='Enter'&&e.target.matches('a[role=link]')){e.target.click();return}
  if(e.key==='Escape'){
   if(!$('overlay').hidden)$('overlay').hidden=true;
@@ -476,7 +476,8 @@ document.addEventListener('keydown',e=>{
 });
 async function boot(){
  let data=await api('boot');connected=!!data.connected;delete data.connected;
- Object.assign(state,data);loaded=true;render();
+ Object.assign(state,data);state.pages=Object.assign(Object.create(null),state.pages);
+ applyTheme(state.theme);loaded=true;render();
  if(connected)sync('Inbox','',true);
  else if(!state.rows.length)account();
  setInterval(()=>{if(connected&&!syncing&&!busy&&!activeSend)sync('Inbox','',true)},120000);
@@ -493,4 +494,4 @@ async function openMailbox(){
   view.querySelector('.empty').append(retry)
  }
 }
-openMailbox()
+window.addEventListener('DOMContentLoaded',openMailbox,{once:true});

@@ -4,10 +4,10 @@ cd "$(dirname "$0")"
 out="$HOME/Library/Caches/com.local.lumenmail.build"
 mkdir -p "$out" build
 app="$out/Lumen Mail.app"
-flags=(-O src/main.swift src/Trackpad.swift)
+flags=(-O src/main.swift src/Trackpad.swift src/AppleServices.swift)
 if [[ "${1-}" == "--test" ]]; then
   app="$out/Lumen Test.app"
-  flags=(-D QA src/main.swift src/Trackpad.swift tests/Interface.swift)
+  flags=(-D QA src/main.swift src/Trackpad.swift src/AppleServices.swift tests/Interface.swift)
 fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/ui"
 cp Info.plist "$app/Contents/"

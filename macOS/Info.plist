@@ -7,9 +7,12 @@
 <key>CFBundleIdentifier</key><string>com.local.lumenmail.desktop</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIconFile</key><string>Lumen</string>
-<key>CFBundleVersion</key><string>3</string>
-<key>CFBundleShortVersionString</key><string>1.1.1</string>
+<key>CFBundleVersion</key><string>5</string>
+<key>CFBundleShortVersionString</key><string>1.2.0</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
+<key>NSRemindersUsageDescription</key><string>Use your Apple Reminders lists to view, create and complete tasks inside Lumen.</string>
+<key>NSRemindersFullAccessUsageDescription</key><string>Use your Apple Reminders lists to view, create and complete tasks inside Lumen.</string>
+<key>NSAppleEventsUsageDescription</key><string>Lumen uses Apple Notes to display your notes and save the changes you make in Lumen.</string>
 </dict></plist>

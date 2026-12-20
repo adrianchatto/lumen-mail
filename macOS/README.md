@@ -1,17 +1,23 @@
 # Lumen Mail
 
-A Mac email client with a Spark-inspired layout for one iCloud Mail account. This independent app uses its own design and has no affiliation with Spark or Apple.
+Lumen Mail 1.2 combines an iCloud inbox with Apple Reminders and Apple Notes. Each Mac uses its own login Keychain and encrypted mail cache.
+
+## Update an existing installation
+
+Finish mailbox changes and quit Lumen first. In Finder open the disk image and drag **Lumen Mail** to the folder containing your current copy. Choose **Replace**. If you installed in your home folder’s Applications directory, open that folder separately in Finder. Keep the previous installer available. Launch the updated copy from its installed location.
+
+The app reuses the existing profile and Keychain entries. This is an ad hoc build. macOS may ask for your login Keychain password to grant the replacement permission. If you cannot unlock the profile, leave the existing encrypted files and Keychain entries intact.
 
 ## Install on another Mac
 
-The Lumen Mail 1.1.2 disk image supports Apple silicon and Intel Macs running macOS 13 or later. It includes the mail runtime. The receiving Mac needs no Python installation or developer tools.
+The Lumen Mail 1.2.0 disk image supports Apple silicon and Intel Macs running macOS 13 or later. It includes the mail runtime. The receiving Mac needs no Python installation or developer tools.
 
-1. Transfer **Lumen-Mail-1.1.2.dmg** with AirDrop, iCloud Drive or a USB drive. Keep the existing copy of Lumen on the original Mac to avoid another Keychain prompt.
+1. Transfer **Lumen-Mail-1.2.0.dmg** with AirDrop, iCloud Drive or a USB drive.
 2. Open the disk image and drag **Lumen Mail** onto **Applications**. If your Mac requires administrator approval to install there, you can instead use the Applications folder inside your home folder.
 3. Eject the disk image. Launch Lumen from the folder you copied it to. This personal build is locally signed and has no Apple notarisation. If macOS blocks first launch, see [Apple’s instructions](https://support.apple.com/en-us/102445) and check the app’s source before approving it.
 4. Sign in on this Mac with a new app-specific password. Give each password a name that identifies the Mac, so that you can revoke it separately.
 
-The installer includes no messages or account information. A fresh installation starts with the iCloud connection screen. Mailbox operations sync through iCloud after sign-in. Local drafts, pins, snoozes and preferences stay on the Mac that created them.
+The installer contains no mail or passwords. A personal build can include a suggested From address. A fresh installation starts with the iCloud connection screen. Mailbox operations sync through iCloud after sign-in. Local drafts, pins, snoozes and preferences stay on the Mac that created them.
 
 ## Connect to iCloud
 
@@ -21,15 +27,34 @@ The installer includes no messages or account information. A fresh installation 
 
 See [Apple’s app-specific password guide](https://support.apple.com/en-us/102654) and [Apple’s iCloud Mail settings](https://support.apple.com/en-la/102525). If you revoke the password, use the iCloud Mail button in the sidebar to disconnect, then reconnect with a new one.
 
-The original Mac has an encrypted snapshot of recent messages. Some long messages have only an excerpt until connected. The app checks Inbox every two minutes while running and refreshes other mailboxes when opened. The left-hand counts refer to mail currently loaded. Use **Load older messages** to go further back.
+A previous installation may hold an encrypted snapshot of recent messages. Some long messages have only an excerpt until connected. The app checks Inbox every two minutes while running and refreshes other mailboxes when opened. The left-hand counts refer to mail currently loaded. Use **Load older messages** to go further back.
 
 ## Swipe actions
 
 Swipe across an Inbox message with two fingers on the trackpad or drag it with the mouse. Release once the action lights up. Drag back towards the centre before releasing to cancel. A left swipe archives by default and a right swipe moves the message to Trash. To recover a message, open Archive or Trash and choose **Move to Inbox**. Mailbox moves require a live connection.
 
-Click the sliders beside Lumen or press **⌘,**. Choose each direction under **Swipe actions** and click **Done**. You can select Archive, Delete, Read / unread, Pin / unpin, Snooze 1 hour or Off. Archive and Snooze apply to Inbox messages. Local drafts ignore swipes. The choices are saved on this Mac. **Restore defaults** followed by **Done** returns to the original directions.
+Click the sliders beside Lumen or press **⌘,**. Choose each direction under **Swipe actions** and click **Done**. You can select Archive, Delete, Read / unread, Pin / unpin, Snooze 1 hour or Off. Archive and Snooze apply to Inbox messages. Local drafts ignore swipes. The choices are saved on this Mac. **Reset swipes** followed by **Done** returns to the original directions.
+
+## Organise mail
+
+- Click **Undo** within four seconds of a move to cancel it. Changes run in the background. A failed move leaves that item in the list. Refresh if a network interruption leaves the outcome uncertain.
+- Archive marks messages read by default. To keep their previous status, turn off **Mark as read when archiving** in Settings.
+- Drag the sender’s initials onto a mailbox. Scroll the sidebar to find custom folders. You can also use **…** above the message to choose a destination.
+- Use ⌘-click to toggle individual messages, Shift-click for a range and ⌘A for all visible messages. The selection toolbar offers Archive, Delete, Read, Unread, Pin and Move. Local drafts stay on this Mac.
+- Choose **System**, **Light** or **Dark** in Settings. System follows your Mac’s appearance.
+
+## Tasks and Notes
+
+The first time you open **Tasks**, allow access to Reminders. Choose a list, add a reminder and optionally set a date and time to schedule an alert. Use the circle to complete or reopen a reminder. Editing a due time replaces existing time alerts with one at the chosen time. To keep existing alerts, leave the due time unchanged.
+
+Choose **Notes** and allow Automation access to Apple Notes. Choose a folder to see titles, then open a note to read its text. You can create notes, edit a title and append text. Use Apple Notes for protected notes, rich formatting and attachments. Apple apps manage sync according to the selected accounts and lists. Changes to a shared folder or list can be visible to others.
+
+The **…** menu on a message opens a reminder or note form with the message subject and sender context. Check the destination before saving. The original email stays in its mailbox. The refresh button reloads changes made in Apple apps. Permission controls are in System Settings under Privacy & Security.
 
 ## Writing mail
+
+Choose an address in **From**. To add an alias or custom domain, enable it in iCloud Mail and enter it in **Settings → Sending addresses**. You can choose a default. Replies prefer the address that received the original. iCloud validates the sender when you send. The app signs in with your primary iCloud address.
+
 
 New messages open across the workspace beside the sidebar. Replies and forwards fill the reading pane. The diagonal arrows in the toolbar switch between these two sizes. The app remembers the size you choose. Selecting another message saves the draft. The original text appears under **Original message** and goes with the reply unless you clear **Include in message**.
 
@@ -62,7 +87,7 @@ New messages open across the workspace beside the sidebar. Replies and forwards 
 
 The portable disk image includes Swift, AppKit and WebKit client code with a separate mail worker, a bundled subset of CPython 3.14.11 and OpenSSL 3.5.10. The worker uses TLS for IMAP and STARTTLS for SMTP. The app supplies credentials through a private pipe. See the third-party licences inside Contents/Resources/Notices in the app bundle.
 
-To build a new disk image from source, use a build Mac with Apple Command Line Tools and Python 3.11 or later. From the unzipped source directory, run **./distribution/package.sh**. The build script downloads the official CPython package for extraction, verifies its signature and digest, and installs disk imaging tools into a temporary environment. It produces **build/Lumen-Mail-1.1.2.dmg**. Distribute the same image to all your Macs. Rebuilding can change the app signature and trigger another Keychain request.
+To build a new disk image from source, use a build Mac with Apple Command Line Tools and Python 3.11 or later. From the unzipped source directory, run **./distribution/package.sh**. The build script downloads the official CPython package for extraction, verifies its signature and digest, and installs disk imaging tools into a temporary environment. It produces **build/Lumen-Mail-1.2.0.dmg**. Distribute the same image to all your Macs. Rebuilding can change the app signature and trigger another Keychain request.
 
 The following commands run local tests on an Apple silicon build machine.
 

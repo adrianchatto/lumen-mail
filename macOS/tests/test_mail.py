@@ -7,10 +7,11 @@ import engine
 USER='person@icloud.com'
 class Fake:
     def __init__(self,raw=b''):
-        self.moves=[];self.raw=raw;self.copies=[];self.capabilities=('MOVE','UIDPLUS')
+        self.moves=[];self.raw=raw;self.copies=[];self.capabilities=('MOVE','UIDPLUS');self.selects=0
     def list(self):
         return 'OK',[b'(\\HasNoChildren) "/" "INBOX"',b'(\\Sent) "/" "Sent Messages"',b'(\\Archive) "/" "Archive"',b'(\\Trash) "/" "Trash"']
     def select(self,name,readonly=True):
+        self.selects+=1
         self.selected=name;self.readonly=readonly
         return 'OK',[b'1']
     def response(self,k):return k,[b'31']
@@ -57,6 +58,55 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.server.moves[-3:], [('COPY','51','"Trash"'),('STORE','51','+FLAGS.SILENT','(\\Deleted)'),('EXPUNGE','51')])
         self.server.capabilities=()
         with self.assertRaises(engine.Problem):self.act('move',target='Trash')
+    def test_selectable_hierarchy_names(self):
+        self.server.list=lambda:('OK',[b'(\\HasNoChildren) "/" "INBOX"',b'(\\HasChildren) "/" "Projects"',b'(\\HasNoChildren) "/" "Projects/&ZeVnLIqe-"',b'(\\Archive) "/" "Archive"'])
+        found=engine.boxes(self.server)
+        self.assertEqual(found['Projects/日本語'],'Projects/&ZeVnLIqe-')
+        self.assertEqual(engine.decode_mailbox(b'Projects/&ZeVnLIqe-'),'Projects/日本語')
+        self.assertEqual(engine.display_boxes(found),['Inbox','Projects','Projects/日本語','Archive'])
+    def test_batch_order_and_validity(self):
+        result=self.act('batch',op='read',on=True,items=[
+            {'box':'Inbox','uid':51,'valid':'31'},
+            {'box':'Inbox','uid':52,'valid':'12'},
+            {'box':'Inbox','uid':51,'valid':'31'}])
+        self.assertEqual([r['ok'] for r in result['results']],[True,False,True])
+        self.assertEqual([x[1] for x in self.server.moves if x[0]=='STORE'],['51','51'])
+        # Always reselect after a failed validation, even if the previous folder matches.
+        self.assertEqual(self.server.selects,3)
+    def test_batch_archive_and_read_flag(self):
+        result=self.act('batch',op='move',target='Archive',items=[{'box':'Inbox','uid':51,'valid':'31'}]*2)
+        self.assertEqual(self.server.selects,1)
+        self.assertTrue(all(r['ok'] for r in result['results']))
+        self.assertEqual([x[0] for x in self.server.moves],['FETCH','STORE','MOVE']*2)
+        self.assertEqual(self.server.moves[1][2],'+FLAGS.SILENT')
+    def test_batch_archive_failure_restores_unread(self):
+        original=self.server.uid
+        def fail_move(cmd,*args):
+            if cmd=='MOVE':return 'NO',[b'failure']
+            return original(cmd,*args)
+        self.server.uid=fail_move
+        result=self.act('batch',op='move',target='Archive',items=[{'box':'Inbox','uid':51,'valid':'31'}])
+        self.assertFalse(result['results'][0]['ok'])
+        self.assertEqual([x[2] for x in self.server.moves if x[0]=='STORE'],['+FLAGS.SILENT','-FLAGS.SILENT'])
+    def test_batch_rejects_missing_identity_before_uid_commands(self):
+        result=self.act('batch',op='read',on=True,items=[
+            {'box':'Inbox','uid':0,'valid':'31'},
+            {'box':'Inbox','uid':51},
+            {'box':'missing','uid':51,'valid':'31'}])
+        self.assertEqual([x['ok'] for x in result['results']],[False,False,False])
+        self.assertFalse(any(x[0] in ('FETCH','STORE','MOVE','COPY','EXPUNGE') for x in self.server.moves))
+    def test_batch_move_marks_archive_by_default_only(self):
+        result=self.act('batch',op='move',items=[{'box':'Inbox','uid':51,'valid':'31'}],target='Trash')
+        self.assertTrue(result['results'][0]['ok'])
+        self.assertFalse(any(x[0]=='STORE' for x in self.server.moves))
+    @patch.object(engine.smtplib,'SMTP')
+    def test_selected_from_address(self,fake):
+        fake.return_value.sendmail.return_value={}
+        self.act('send',fromAddress='alias@example.com')
+        addr,_,data=fake.return_value.sendmail.call_args.args
+        self.assertEqual(addr,'alias@example.com')
+        self.assertEqual(email.message_from_bytes(data)['From'],'alias@example.com')
+        with self.assertRaises(engine.Problem):engine.compose(USER,{**self.p,'fromAddress':'alias@example.com\nBcc: evil@example.com'})
     def test_stale(self):
         with self.assertRaises(engine.Problem):self.act('move',target='Trash',valid='12')
         self.assertFalse(self.server.moves)

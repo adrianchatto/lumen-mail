@@ -1,9 +1,11 @@
 'use strict';
+window.applyTheme=theme=>{document.documentElement.dataset.theme=['light','dark'].includes(theme)?theme:'system'};
+window.applyTheme(state?.theme||'system');
 // Keep the action and the originating message fixed for a single gesture.
 const swipeOptions={
- archive:['Archive','archive','#198469'],trash:['Delete','trash','#ce394d'],
- read:['Read / unread','mail','#2e68d4'],pin:['Pin / unpin','pin','#7955ca'],
- later:['Snooze 1 hour','clock','#b5651d'],off:['Off','minus','#758197']
+ archive:['Archive','archive','#E56732'],trash:['Delete','trash','#c84539'],
+ read:['Read / unread','mail','#b65a31'],pin:['Pin / unpin','pin','#a45d3e'],
+ later:['Snooze 1 hour','clock','#a85e2e'],off:['Off','minus','#758197']
 };
 const defaults={left:'archive',right:'trash'};
 const preference=side=>Object.hasOwn(swipeOptions,state.swipes?.[side])?state.swipes[side]:defaults[side];
@@ -11,13 +13,13 @@ function settings(){
  const options=(side)=>Object.entries(swipeOptions).map(([v,a])=>'<option value="'+v+'" '+(v===preference(side)?'selected':'')+'>'+a[0]+'</option>').join('');
  const line=side=>'<label class="setting"><span class="swipeSample" id="sample-'+side+'"></span><strong>Swipe '+side+'</strong><select id="swipe-'+side+'">'+options(side)+'</select></label>';
  modal('<div class="flex"><strong class="settingsTitle">Settings</strong><div class="space"></div>'+button('close','x','Close settings')+'</div>'+
- '<h3>Swipe actions</h3><p>Swipe across a message with two fingers or drag it with the mouse. Release after the action lights up.</p>'+
+ '<h3>Swipe actions</h3><p>Swipe across a message with two fingers or drag it with the mouse. Release after the action lights up. Drag the sender’s initials to move mail to a folder.</p>'+
  line('left')+line('right')+'<p class="hint">Delete moves mail to Trash. Swipe actions never permanently erase mail.</p>'+
- '<div class="flex">'+action('resetSwipes','Restore defaults','textBtn')+'<div class="space"></div>'+action('applySettings','Done','primary')+'</div>'+
- '<div class="settingsAccount">'+action('account','iCloud account','textBtn','cloud')+'</div>');
+ '<h3>Appearance and behavior</h3><label class="setting"><strong>Theme</strong><select id="theme-choice"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>'+ '<label class="setting"><strong>Mark as read when archiving</strong><input id="mark-read-archive" type="checkbox"></label>'+(window.senderSettings?.()||'')+ '<div class="flex">'+action('resetSwipes','Reset swipes','textBtn')+'<div class="space"></div>'+action('applySettings','Done','primary')+'</div>');
  for(let side of ['left','right']){
   $('swipe-'+side).onchange=paintChoices;
  }
+ $('theme-choice').value=state.theme||'system';$('mark-read-archive').checked=state.markReadOnArchive!==false;
  paintChoices()
 }
 function paintChoices(){
@@ -27,10 +29,11 @@ function paintChoices(){
  }
 }
 async function applySettings(){
- let old=state.swipes;
+ let old=state.swipes,aliases=state.aliases,prior=state.defaultFrom;
  state.swipes={left:$('swipe-left').value,right:$('swipe-right').value};
- try{await save()}catch(e){if(old)state.swipes=old;else delete state.swipes;throw e}
- $('overlay').hidden=true;toast('Swipe actions saved.')
+ const oldTheme=state.theme,oldMark=state.markReadOnArchive;state.theme=$('theme-choice').value;state.markReadOnArchive=$('mark-read-archive').checked;window.applyTheme?.(state.theme);
+ try{await window.saveSenders?.();await save()}catch(e){state.aliases=aliases;state.defaultFrom=prior;if(old)state.swipes=old;else delete state.swipes;state.theme=oldTheme;state.markReadOnArchive=oldMark;window.applyTheme?.(state.theme);throw e}
+ $('overlay').hidden=true;if(editing)chooseSender(draftData());toast('Settings saved.')
 }
 function swipeAction(m,dir){
  if(!m||m.box==='Local')return 'off';
@@ -41,7 +44,7 @@ function swipeAction(m,dir){
 let gesture=null, blockClickUntil=0;
 function startSwipe(row,source){
  cancelSwipe();
- if(!row||!row.closest('#list')||!loaded||activeSend||!$('overlay').hidden||!$('pop').hidden)return;
+ if(!row||row.classList.contains('committing')||!row.closest('#list')||!loaded||activeSend||!$('overlay').hidden||!$('pop').hidden)return;
  const m=shown.find(v=>key(v)===row.dataset.key);
  if(!m||m.box==='Local')return;
  gesture={row,source,message:m,threshold:Math.max(68,Math.min(98,row.clientWidth*.24)),dx:0,dy:0,locked:false,op:'off',armed:false};
@@ -72,7 +75,7 @@ function updateSwipe(dx,dy,source){
  }
  g.armed=ax>=g.threshold&&op!=='off';
  g.back.hidden=op==='off';g.back.classList.toggle('armed',g.armed);
- const amount=op==='off'?0:Math.min(g.threshold+24,Math.min(ax,g.threshold)+Math.max(ax-g.threshold,0)*.23);
+ const amount=op==='off'?0:Math.min(g.row.clientWidth,ax);
  g.row.style.transform='translateX('+(side==='left'?-amount:amount)+'px)';
 }
 function cancelSwipe(){endSwipe(false)}
@@ -83,17 +86,16 @@ function endSwipe(commit,source){
  if(!g.locked)return;
  if(g.source==='mouse')blockClickUntil=performance.now()+200;
  g.row.classList.remove('sliding');
- g.row.style.removeProperty('transform');
- g.back.remove();
+ if(commit&&g.armed&&g.row.isConnected){g.row.classList.add('committing');g.row.style.transform='translateX('+(g.side==='left'?-g.row.clientWidth:g.row.clientWidth)+'px)';setTimeout(()=>{g.back.remove();g.row.classList.remove('committing');g.row.style.removeProperty('transform')},200)}else{g.row.style.removeProperty('transform');g.back.remove()}
  if(!commit||!g.armed||!g.row.isConnected||!$('overlay').hidden||activeSend)return;
  const m=shown.find(v=>key(v)===g.row.dataset.key);
  if(!m||m.valid!==g.message.valid||swipeAction(m,g.side)!==g.op)return;
  if(g.op==='later'){
-  if(sleepy(m)){delete state.snooze[key(m)];save();render();toast('Returned to your inbox.')}
-  else later(m,1);
+  setTimeout(()=>{if(sleepy(m)){delete state.snooze[key(m)];save();render();toast('Returned to your inbox.')}
+  else later(m,1)},175);
   return
  }
- change(m,g.op).catch(fail)
+ setTimeout(()=>{if(g.op==='read')change(m,'read').catch(fail);else change(m,g.op).catch(fail)},175)
 }
 // AppKit supplies physical direction and the finger-lift event, excluding momentum.
 function trackpad(phase,x=0,y=0){
@@ -104,6 +106,7 @@ function trackpad(phase,x=0,y=0){
 let drag=null;
 $('list').addEventListener('pointerdown',e=>{
  if(e.button!==0||!e.isPrimary||e.target.closest('button'))return;
+ if(e.target.closest('.av')&&!e.altKey)return;
  const row=e.target.closest('.row');if(!row)return;
  startSwipe(row,'mouse');
  if(gesture)drag={x:e.clientX,y:e.clientY,id:e.pointerId};

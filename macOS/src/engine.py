@@ -87,6 +87,25 @@ def guard(result):
     if result[0]!='OK':raise Problem('iCloud declined the request. Refresh the mailbox and try again.')
     return result[1]
 def quote(s):return '"'+s.replace('\\','\\\\').replace('"','\\"')+'"'
+def decode_mailbox(raw):
+    """Decode RFC 3501 modified UTF-7 mailbox names for presentation."""
+    value=raw.decode('ascii','replace') if isinstance(raw,bytes) else str(raw)
+    def sub(m):
+        token=m.group(1)
+        if token==',':return '&'
+        try:return base64.b64decode(token.replace(',','/').encode()+b'===').decode('utf-16-be')
+        except Exception:return m.group(0)
+    return re.sub(r'&([^-]*)-',sub,value)
+def mailbox_wire(raw):
+    return raw.decode('ascii','strict') if isinstance(raw,bytes) else str(raw)
+def display_boxes(folders):
+    result=[];seen=set()
+    for label,wire in folders.items():
+        canonical=next((alias for alias in MAILBOXES if alias in folders and folders[alias]==wire),None)
+        name=canonical or label
+        if wire not in seen:
+            result.append(name);seen.add(wire)
+    return result
 def login(user,pw):
     im=imaplib.IMAP4_SSL('imap.mail.me.com',993,ssl_context=CTX,timeout=24)
     try:im.login(user,pw)
@@ -99,14 +118,18 @@ def boxes(im):
     found={}
     for line in guard(im.list()):
         if not isinstance(line,bytes):continue
-        m=re.match(rb'\(([^)]*)\)\s+(?:"."|NIL)\s+(.+)',line)
+        m=re.match(rb'\(([^)]*)\)\s+(?:"(?:[^"\\]|\\.)*"|NIL)\s+(.+)',line)
         if not m:continue
         flags=m[1].lower().split()
         if b'\\noselect' in flags:continue
-        name=m[2].decode('ascii','ignore').strip('"')
+        token=m[2].strip()
+        if token.startswith(b'"') and token.endswith(b'"'):token=token[1:-1].replace(b'\\"',b'"').replace(b'\\\\',b'\\')
+        name=mailbox_wire(token)
+        display=decode_mailbox(token)
         for box,default in MAILBOXES.items():
             if ('\\'+box).lower().encode() in flags:found[box]=name
-            elif name.lower()==default.lower():found.setdefault(box,name)
+            elif display.lower()==default.lower():found.setdefault(box,name)
+        found.setdefault(display,name)
     found['Inbox']='INBOX'
     return found
 def select(im,folders,box,write=False,expected=None):
@@ -159,7 +182,7 @@ def read_batch(im,folder,uids,valid):
     return result
 def page(im,folders,p):
     box=p['box'];count,valid=select(im,folders,box,expected=p.get('valid'))
-    if not count:return dict(rows=[],more=False,boxes=list(folders),total=0,valid=valid)
+    if not count:return dict(rows=[],more=False,boxes=display_boxes(folders),total=0,valid=valid)
     query=p.get('query','').strip()
     if query:
         if not query.isascii() or any(ord(c)<32 for c in query):raise Problem('Use the local search for non-ASCII text.')
@@ -172,7 +195,7 @@ def page(im,folders,p):
     wanted=[int(u) for u in uids[-n:]]
     rows=[]
     for i in range(0,len(wanted),20):rows+=read_batch(im,box,wanted[i:i+20],valid)
-    return dict(rows=sorted(rows,key=lambda a:a['uid'],reverse=True),more=len(uids)>n,boxes=list(folders),
+    return dict(rows=sorted(rows,key=lambda a:a['uid'],reverse=True),more=len(uids)>n,boxes=display_boxes(folders),
                 total=count,cursor=min(wanted) if wanted else None,valid=valid)
 def fetch_one(im,p,valid):
     uid=str(int(p['uid']))
@@ -192,7 +215,7 @@ def modify(im,folders,p):
     uid=str(int(p['uid']))
     if p['action']=='move':
         target=p['target']
-        if target not in ('Archive','Trash','Inbox') or target not in folders or p['box']==target:
+        if target not in folders or p['box']==target:
             raise Problem('Destination unavailable.')
         if 'MOVE' in im.capabilities:
             guard(im.uid('MOVE',uid,quote(folders[target])))
@@ -209,9 +232,53 @@ def modify(im,folders,p):
         guard(im.uid('STORE',uid,('+' if p['on'] else '-')+'FLAGS.SILENT','('+flag+')'))
     return dict(ok=True)
 
+def batch(im,folders,p):
+    results=[]
+    selected=None
+    for item in p.get('items',[]):
+        try:
+            box=item.get('box');uid_value=item.get('uid');expected=item.get('valid')
+            if not isinstance(box,str) or not box or box not in folders:raise Problem('Mailbox unavailable.')
+            if not isinstance(uid_value,(str,int)) or not str(uid_value).isdigit() or int(uid_value)<=0:raise Problem('Message UID is invalid.')
+            if expected is None or not str(expected).isdigit() or int(expected)<=0:raise Problem('Mailbox validity is required. Refresh before continuing.')
+            uid=str(int(uid_value))
+            if selected is None or selected[0]!=box or (expected is not None and selected[1]!=str(expected)):
+                _,valid=select(im,folders,box,True,expected)
+                selected=(box,valid)
+            else:
+                valid=selected[1]
+                if expected is not None and str(expected)!=valid:raise Problem('The mailbox changed. Refresh before continuing.')
+            meta=guard(im.uid('FETCH',uid,'(UID FLAGS)'))
+            info=next((row for row in meta if isinstance(row,bytes) and re.search(rb'\bUID '+uid.encode()+rb'\b',row)),None)
+            if not info:raise Problem('Message no longer in this mailbox. Refresh to update.')
+            was_seen=b'\\seen' in info.lower()
+            if p['op']=='read':
+                want_seen=bool(p.get('on'))
+                if want_seen!=was_seen:guard(im.uid('STORE',uid,('+' if want_seen else '-')+'FLAGS.SILENT','(\\Seen)'))
+            elif p['op']=='move':
+                if box not in folders or p.get('target') not in folders or box==p.get('target'):raise Problem('Destination unavailable.')
+                mark=bool(p.get('markRead',p.get('target')=='Archive'))
+                if mark and not was_seen:guard(im.uid('STORE',uid,'+FLAGS.SILENT','(\\Seen)'))
+                try:modify(im,folders,dict(action='move',uid=uid,box=box,target=p['target']))
+                except Exception:
+                    if mark and not was_seen:
+                        try:guard(im.uid('STORE',uid,'-FLAGS.SILENT','(\\Seen)'))
+                        except Exception:pass
+                    raise
+            else:raise Problem('Unknown batch operation.')
+            results.append({'ok':True})
+        except Exception as e:
+            # A failed SELECT may have changed the server-side mailbox.
+            selected=None
+            results.append({'ok':False,'error':str(e)[:300] or 'Operation failed.'})
+    return {'results':results}
+
 def compose(user,p):
     m=EmailMessage(policy=email.policy.SMTP)
-    m['From']=user;m['Subject']=p.get('subject','');m['Date']=email.utils.formatdate(localtime=True)
+    sender=p.get('fromAddress',user)
+    if not isinstance(sender,str) or any(c in sender for c in '\r\n') or not re.fullmatch(r'[^@\s<>(),;:"]+@[^@\s<>(),;:"]+\.[^@\s<>(),;:"]+',sender):
+        raise Problem('Check the selected sending address.')
+    m['From']=sender;m['Subject']=p.get('subject','');m['Date']=email.utils.formatdate(localtime=True)
     m['Message-ID']=email.utils.make_msgid(domain=user.split('@')[-1])
     if re.fullmatch('<[^<>\\s]+@[^<>\\s]+>',p.get('mid','')):
         m['In-Reply-To']=p['mid'];m['References']=p['mid']
@@ -235,14 +302,15 @@ def compose(user,p):
         m.add_attachment(path.read_bytes(),maintype=mt[0],subtype=mt[1],filename=path.name)
     return m,list(dict.fromkeys(dest))
 def send(im,folders,user,pw,p):
-    m,dest=compose(user,p);wire=m.as_bytes()
+    m,dest=compose(user,p);sender=str(m['From']);wire=m.as_bytes()
     try:
         smtp=smtplib.SMTP('smtp.mail.me.com',587,timeout=25)
         try:
             smtp.ehlo();smtp.starttls(context=CTX);smtp.ehlo();smtp.login(user,pw)
-            failed=smtp.sendmail(user,dest,wire)
+            failed=smtp.sendmail(sender,dest,wire)
         finally:smtp.close()
     except smtplib.SMTPAuthenticationError:raise Problem('iCloud SMTP sign-in failed. Check your primary address and app-specific password.')
+    except smtplib.SMTPSenderRefused:raise Problem('iCloud rejected the From address. Check that this alias or custom domain is enabled in iCloud Mail.')
     except smtplib.SMTPResponseException:raise Problem('The outgoing server rejected the message. Check recipients and size.')
     except smtplib.SMTPRecipientsRefused:raise Problem('The recipients were refused by iCloud.')
     except Exception:raise Problem('Delivery could not be confirmed. Check Sent before trying again.')
@@ -263,6 +331,9 @@ def request(p):
         folders=boxes(im)
         if action=='page':return page(im,folders,p)
         if action=='send':return send(im,folders,user,pw,p)
+        if action=='batch':
+            if p.get('op') not in ('move','read'):raise Problem('Unknown batch operation.')
+            return batch(im,folders,p)
         if action not in ('file','open','move','read','star'):raise Problem('Unknown action.')
         _,valid=select(im,folders,p['box'],action in ('move','read','star'),p['valid'])
         if action in ('file','open'):return fetch_one(im,p,valid)

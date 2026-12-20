@@ -14,9 +14,9 @@ func paint(at factor:Int) throws {
         let str=NSAttributedString(string:s,attributes:[.foregroundColor:color(c),.font:NSFont.systemFont(ofSize:size,weight:weight)])
         str.draw(at:NSPoint(x:(680-str.size().width)/2,y:410-y-str.size().height/2))
     }
-    NSGradient(starting:color(0xf7faff),ending:color(0xe3edff))!.draw(in:NSRect(x:0,y:0,width:680,height:410),angle:-90)
+    NSGradient(starting:color(0xfffaf6),ending:color(0xf8eee6))!.draw(in:NSRect(x:0,y:0,width:680,height:410),angle:-90)
     let header=NSRect(x:0,y:300,width:680,height:110)
-    NSGradient(colors:[color(0x1b44bb),color(0x2869ec),color(0x4554d6)])!.draw(in:header,angle:8)
+    NSGradient(colors:[color(0x9c3619),color(0xc14b1d),color(0xd76128)])!.draw(in:header,angle:8)
     context.saveGState()
     context.clip(to:header)
     for i in 0...5 {
@@ -28,22 +28,22 @@ func paint(at factor:Int) throws {
         }
     }
     context.restoreGState()
-    text("Install Lumen Mail",38,28,.bold,0xffffff)
-    text("Drag Lumen Mail to Applications.",77,16,.medium,0xf5f9ff)
+    text("Install Lumen Mail 1.2",38,28,.bold,0xffffff)
+    text("Drag Lumen Mail to Applications.",77,16,.medium,0xfff4ef)
     for x:CGFloat in [173,507] {
         let r=NSRect(x:x-100,y:87,width:200,height:185)
         let tile=NSBezierPath(roundedRect:r,xRadius:24,yRadius:24)
         context.saveGState()
-        context.setShadow(offset:CGSize(width:0,height:-4),blur:13,color:color(0x274dae).withAlphaComponent(0.12).cgColor)
+        context.setShadow(offset:CGSize(width:0,height:-4),blur:13,color:color(0x984623).withAlphaComponent(0.12).cgColor)
         NSColor.white.setFill();tile.fill();context.restoreGState()
     }
     let arrow=NSBezierPath()
     arrow.move(to:NSPoint(x:309,y:195));arrow.line(to:NSPoint(x:371,y:195))
     arrow.move(to:NSPoint(x:355,y:211));arrow.line(to:NSPoint(x:371,y:195));arrow.line(to:NSPoint(x:355,y:179))
     arrow.lineCapStyle = .round;arrow.lineJoinStyle = .round;arrow.lineWidth=5
-    color(0x366aea).setStroke();arrow.stroke()
-    text("Eject the disk, then open Lumen Mail from Applications.",357,15,.medium,0x273854)
-    text("macOS 13 or later   •   Apple silicon and Intel",383,12,.regular,0x556785)
+    color(0xd65a21).setStroke();arrow.stroke()
+    text("Eject the disk, then open Lumen Mail from Applications.",357,15,.medium,0x3c2921)
+    text("macOS 13 or later   •   Apple silicon and Intel",383,12,.regular,0x796357)
     rep.size=NSSize(width:width,height:height)
     let name=factor==2 ? "Install@2x.png" : "Install.png"
     try rep.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:name))

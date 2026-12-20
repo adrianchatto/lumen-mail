@@ -14,9 +14,15 @@ extension App {
         let rows:[Dict]=fixtures.enumerated().map{(i,t) in
             return ["name":t.0,"fromAddr":"person\(i)@example.org","subject":t.1,"body":t.2,"to":["demo@example.org"],"cc":["test@example.org"],"id":"test\(i)","box":"Inbox","read":i%2==1,"date":Int(Date().timeIntervalSince1970*1000)-i*4853000,"files":i==0 ? [["name":"Review notes.pdf","size":5678]]:[],"links":[]]
         }
-        return ["user":"demo@example.org","rows":rows]
+        return ["user":"demo@example.org","rows":rows,"aliases":["other@example.org"],"boxes":["Inbox","Archive","Work/Projects & Design"]]
     }
     func startTests() {
+        do {
+            let sample="Line 1\n<test> \"quoted\" · ☀"
+            let response=try AppleServices.invokeNotes(["probe",sample])
+            precondition(response.stringValue==sample)
+            print("Notes script and argument round trip passed without accessing Notes")
+        } catch {print("Notes script error: \(error)");exit(1)}
         var tracker=Trackpad()
         var phases=[String]()
         func record(_ p:String,_ x:CGFloat,_ y:CGFloat){phases.append(p)}
@@ -65,7 +71,7 @@ extension App {
         hit('archive');ok(!$('overlay').hidden&&shown.length===7,'Disconnected archive blocked');hit('close');
         $('search').value='Marcus';$('search').dispatchEvent(new Event('input'));ok(shown.length===1&&current().name==='Marcus Tan','Search');hit('nav-Inbox');
         const start=()=>{const r=document.querySelector('.row').getBoundingClientRect();trackpad('begin',r.left+67,r.top+32)};
-        const swipe=async(dx,dy=0,phase='end')=>{start();trackpad('move',dx,dy);trackpad(phase);await Promise.resolve()};
+        const swipe=async(dx,dy=0,phase='end')=>{start();trackpad('move',dx,dy);trackpad(phase);await new Promise(done=>setTimeout(done,300))};
         ok(preference('left')==='archive'&&preference('right')==='trash','Default swipes');
         await swipe(-120);ok(!$('overlay').hidden&&shown.length===7,'Offline action gated');hit('close');
         hit('settings');$('swipe-right').value='pin';$('swipe-left').value='off';hit('applySettings');
@@ -77,15 +83,72 @@ extension App {
         await swipe(-121);ok($('overlay').hidden&&isPin(current()),'Left disabled');
         const row=document.querySelector('.row');
         const mouse=(t,x)=>row.dispatchEvent(new PointerEvent(t,{buttons:1,button:0,clientX:x,bubbles:true,isPrimary:true,pointerId:123}));
-        mouse('pointerdown',100);mouse('pointerup',228);ok(!isPin(current()),'Mouse drag unpins');
+        mouse('pointerdown',100);mouse('pointerup',228);await new Promise(done=>setTimeout(done,300));ok(!isPin(current()),'Mouse drag unpins');
         hit('settings');hit('resetSwipes');hit('applySettings');await new Promise(done=>setTimeout(done,100));
         ok(preference('left')==='archive'&&preference('right')==='trash','Restore defaults');
+        hit('settings');$('theme-choice').value='dark';$('mark-read-archive').checked=false;hit('applySettings');await new Promise(done=>setTimeout(done,100));
+        ok(document.documentElement.dataset.theme==='dark'&&state.theme==='dark'&&state.markReadOnArchive===false,'Theme and archive preference');
+        hit('settings');$('theme-choice').value='system';$('mark-read-archive').checked=true;hit('applySettings');await new Promise(done=>setTimeout(done,100));
         const mailbox=state.rows,transport=api,moves=[];
-        api=async(a,p)=>{if(a==='move'){moves.push(p);return {ok:true}}return transport(a,p)};
-        state.rows=mailbox.map((m,i)=>({...m,uid:i+55,valid:'test'}));connected=true;render();
-        await swipe(-120);await swipe(115);
-        ok(moves.length===2&&moves[0].target==='Archive'&&moves[0].uid===55&&moves[1].target==='Trash'&&moves[1].uid===56&&shown.length===5,'Directional moves');
-        api=transport;connected=false;state.rows=mailbox;render();$('toast').hidden=true;
+        let failSecond=false,orgWrites=[];
+        api=async(a,p)=>{
+         if(a==='pending')return true;
+         if(a==='batch'){moves.push(p);return {results:p.items.map((_,i)=>failSecond&&i===1?{ok:false,error:'Mock failure'}:{ok:true})}}
+         if(a==='organizer'){
+          if(p.op==='note.read')return {body:'<img src=x onerror=alert(1)>\nLine 2'};
+          if(p.op.match(/create|update|complete/))orgWrites.push(p);
+          if(p.op==='task.lists'||p.op==='note.folders')return [{id:'example',title:'Sample'}];
+          if(p.op==='note.list')return {items:[{id:'one',title:'Plan',body:'Line 1 & <b>Line 2</b>'}]};
+          if(p.op==='task.list')return {items:[{id:'one',title:'Offline reminder',completed:false}]};
+          return {ok:true}
+         }
+         return transport(a,p)
+        };
+        state.rows=mailbox.map((m,i)=>({...m,uid:i+55,valid:'42'}));connected=true;render();
+        const selectRows=()=>Array.from(document.querySelectorAll('#list .row[data-key]'));
+        const press=(i,mods)=>selectRows()[i].dispatchEvent(new MouseEvent('click',{bubbles:true,...mods}));
+        press(0,{metaKey:true});press(2,{metaKey:true});
+        ok(selection.selected().length===2&&!$('bulk').hidden,'Command multi-select');
+        press(1,{shiftKey:true});ok(selection.selected().length===3,'Shift range selection');
+        document.querySelector('[data-bulk="archive"]').click();
+        ok(shown.length===4&&moves.length===0&&!$('undoBar').hidden,'Instant bulk archive');
+        hit('undoMove');ok(shown.length===7&&!busy,'Undo optimistic move');
+        ok(selectAllMail()&&selection.selected().length===7,'Select all mail');
+        document.querySelector('[data-bulk="read"]').click();await flushMoves();
+        ok(moves.at(-1).op==='read'&&shown.every(m=>m.read),'Bulk mark read');
+        const custom=document.querySelector('[data-folder="Work/Projects & Design"]');
+        ok(custom&&selectRows()[0].querySelector('.av').draggable,'Draggable message and custom destination');
+        const dataTransfer=new DataTransfer();
+        selectRows()[0].querySelector('.av').dispatchEvent(new DragEvent('dragstart',{dataTransfer,bubbles:true}));
+        custom.dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true}));
+        ok(shown.length===6,'Drop onto a custom folder');undoMove();
+        moves.length=0;await swipe(-120);await swipe(115);await flushMoves();
+        ok(moves.length===2&&moves[0].target==='Archive'&&moves[0].markRead&&moves[0].items[0].uid===55&&moves[1].target==='Trash'&&!moves[1].markRead&&moves[1].items[0].uid===56&&shown.length===5,'Directional moves');
+        failSecond=true;const survivors=shown.slice(0,2);
+        await performMail(survivors,'archive');await flushMoves();
+        ok(shown.length===4&&!shown.includes(survivors[0])&&shown.includes(survivors[1]),'Partial failure rollback');
+        hit('Tasks');await new Promise(done=>setTimeout(done,60));ok($('organizer').textContent.includes('Offline reminder'),'Reminders view');
+        hit('Notes');await new Promise(done=>setTimeout(done,60));ok($('organizer').textContent.includes('Plan'),'Notes view');const orgClick=op=>document.querySelector('[data-org="'+op+'"]').click();
+        const tick=()=>new Promise(done=>setTimeout(done,45));
+        orgClick('edit');await tick();ok(document.querySelector('.orgOriginal').innerText.includes('Line 2')&&!document.querySelector('.orgOriginal img'),'Plain text note');
+        document.querySelector('.orgForm textarea').value='New line';document.querySelector('.orgSave').click();await tick();
+        ok(orgWrites.at(-1)?.op==='note.update'&&orgWrites.at(-1).append==='New line','Append note');
+        hit('Mail');hit('mailMore');hit('createTask');await tick();
+        const taskForm=document.querySelector('.orgForm');
+        ok(!taskForm.hidden&&taskForm.elements.title.value===current().subject,'Reminder linked from email');
+        taskForm.elements.due.value='2028-01-03T11:45';taskForm.querySelector('.orgSave').click();await tick();
+        ok(orgWrites.at(-1)?.op==='task.create'&&orgWrites.at(-1).due.endsWith(':00Z')&&orgWrites.at(-1).context.includes(current().fromAddr),'Reminder with due date and source');
+        orgClick('edit');document.querySelector('.orgForm input').value='Updated';document.querySelector('.orgSave').click();await tick();
+        ok(orgWrites.at(-1)?.op==='task.update'&&!('due' in orgWrites.at(-1)),'Edit preserves reminder alerts');
+        orgClick('complete');await tick();ok(orgWrites.at(-1)?.op==='task.complete','Complete reminder');
+        hit('Mail');hit('mailMore');hit('createNote');await tick();
+        ok(document.querySelector('.orgForm textarea').value.includes(current().fromAddr),'Save email context to note');
+        document.querySelector('.orgSave').click();await tick();ok(orgWrites.at(-1)?.op==='note.create','Create note');
+        hit('Mail');
+        api=transport;connected=false;state.rows=mailbox;selected='';render();$('toast').hidden=true;
+        hit('compose');ok($('from').options.length===2,'Alias menu');
+        $('from').value='other@example.org';ok(draftData().fromAddress==='other@example.org','Selected From');
+        hit('closeDraft');
         hit('replyAll');ok($('to').value==='person0@example.org'&&$('cc').value==='test@example.org'&&$('subject').value.startsWith('Re: '),'Reply all');
         ok($('reader').hidden&&$('composer').clientHeight===innerHeight&&!document.body.classList.contains('wide'),'Full pane reply');
         ok(outgoingBody(draftData()).includes('Thursday morning'),'Includes quoted reply');hit('quoteToggle');ok(!$('quotedText').hidden,'View original');
@@ -105,6 +168,7 @@ extension App {
             case .success(let answer):
                 print(answer)
                 self.capture("replyLarge"){
+                    self.web.evaluateJavaScript("applyTheme(\u{27}light\u{27})")
                     self.window.setContentSize(NSSize(width:958,height:630))
                     DispatchQueue.main.asyncAfter(deadline:.now()+0.5) {
                         self.capture("reply"){
