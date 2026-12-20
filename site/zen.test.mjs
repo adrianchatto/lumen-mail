@@ -18,6 +18,7 @@ try {
       window.calls.push(request);
       if(request.action==='boot')return {user:'sample@example.test',rows,connected:true};
       if(request.action==='page')return {rows,matched:rows.length,more:false,valid:'17',cursor:1};
+      if(request.action==='domainSync')return {records:request.records};
       if(request.action==='zenPreferences')return {preferences:request.value};
       if(request.action==='zenHint')return '';
       if(request.action==='send')return {ok:true,sentID:'<out@example.test>'};
@@ -83,4 +84,80 @@ try {
     console.error(errors,(await page.locator('body').innerText()).slice(0,1100));
     throw error;
   }
+  await checkQuietReview(browser);
 } finally { await browser.close() }
+
+async function checkQuietReview(browser){
+  const page=await browser.newPage({viewport:{width:980,height:720}});
+  page.setDefaultTimeout(5000);
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  // Keep the test away from a scheduled batch boundary.
+  await page.clock.setFixedTime(new Date('2026-12-20T09:04:00Z'));
+  await page.addInitScript(()=>{
+    window.incoming=[];
+    window.remote=[];
+    window.rounds=0;
+    window.webkit={messageHandlers:{lumen:{postMessage:async request=>{
+      if(request.action==='boot')return {
+        user:'example@icloud.com',connected:true,rows:[],smart:false,zen:{enabled:true},
+        domainReview:{seeded:true,seededInbox:true,cursor:{uid:10,valid:'17'},
+          decisions:{'declined.test':'declined'},known:{'batch.test':true}}
+      };
+      if(request.action==='page')return {rows:structuredClone(window.incoming),matched:window.incoming.length,more:false,valid:'17',cursor:11};
+      if(request.action==='domainSync'){window.rounds++;return {records:window.remote}}
+      if(request.action==='save')return true;
+      throw new Error('Unexpected sample request: '+request.action);
+    }}}};
+  });
+  await page.goto(new URL('../macOS/ui/index.html',import.meta.url).href);
+  const idle=()=>page.waitForFunction(()=>window.rounds>0&&!syncing&&!domainSyncing&&!domainSaving);
+  const refresh=async (arrivals,records)=>{
+    await idle();
+    const previous=await page.evaluate(({arrivals,records})=>{
+      for(const [uid,host,snoozed] of arrivals){
+        window.incoming.push({uid,id:'mail-'+uid,mid:'<'+uid+'@example.test>',valid:'17',box:'Inbox',
+          name:'Sample sender',fromAddr:'sender@'+host,subject:'Message '+uid,body:'Sample text',
+          date:Date.now()+uid,read:true,flagged:false,to:['example@icloud.com'],cc:[],links:[],files:[],
+          snoozeKeyword:snoozed?'$LumenSnooze-v1-1-'+(Math.floor(Date.now()/1000)+3600):''});
+      }
+      if(records)window.remote=records;
+      const before=window.rounds;
+      window.dispatchEvent(new Event('online'));
+      return before;
+    },{arrivals,records});
+    await page.waitForFunction(before=>window.rounds>before,previous);
+    await idle();
+  };
+  const visible=()=>page.locator('#list .row .sub').allTextContents();
+  const held=()=>page.evaluate(()=>state.rows.filter(zen.held).map(m=>m.uid).sort());
+  const inbox=async()=>{await page.locator('#folders [data-do=nav-Inbox]').click();await idle()};
+  await refresh([[11,'new.test'],[12,'declined.test'],[13,'batch.test',true]]);
+  assert.deepEqual(await held(),[],'Pending, declined and snoozed mail are not quiet-delivery items');
+  assert.equal(await page.locator('#reader .zero-review').isVisible(),true);
+  assert.equal(await page.locator('#folders [data-do=nav-Review] small').innerText(),'1');
+  await page.locator('#reader .zero-review').click();await idle();
+  assert.deepEqual(await visible(),['Message 11']);
+  await inbox();
+  await refresh([[14,'batch.test']]);
+  assert.deepEqual(await held(),[14]);
+  await page.locator('#filter').click();
+  await page.locator('[data-do=filter-Unread]').click();
+  assert.doesNotMatch(await page.locator('#notice').innerText(),/read hidden|Show all/);
+  assert.equal(await page.locator('#reader [data-do=zenRelease]').count(),0);
+  await refresh([],[{host:'new.test',decision:'allowed',ms:1,id:'0'.repeat(32)}]);
+  assert.deepEqual(await held(),[14]);
+  assert.deepEqual(await visible(),[]);
+  assert.match(await page.locator('#notice').innerText(),/Unread only · 1 read hidden/);
+  await page.locator('#notice').getByText('Show all').click();
+  assert.deepEqual(await visible(),['Message 11']);
+  await refresh([[15,'new.test'],[16,'local.test']]);
+  assert.deepEqual(await held(),[14,15],'Repeated approvals leave later mail in its batch');
+  await page.locator('#folders [data-do=nav-Review]').click();await idle();
+  await page.locator('#reader [data-domain="local.test"][data-decision="allowed"]').click();await idle();
+  await inbox();
+  assert.deepEqual(await visible(),['Message 16','Message 11'],'Local approval releases its held message');
+  assert.deepEqual(await held(),[14,15]);
+  assert.deepEqual(errors,[]);
+  console.log('PASS Inbox Zero review, quiet delivery, local and synced approvals, read filters, snoozes and future batches');
+}

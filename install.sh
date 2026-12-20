@@ -1,7 +1,7 @@
 #!/bin/bash
 # Installs the Buddha Mail release for the current user.
 set -euo pipefail
-version=1.5.1
+version=1.5.2
 repo=adrianchatto/lumen-mail
 base="Buddha-Mail-$version"
 case "$(uname -s)" in

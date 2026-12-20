@@ -1,4 +1,4 @@
-BUDDHA MAIL FOR IPHONE    •    1.3 (build 8)
+BUDDHA MAIL FOR IPHONE    •    1.3.1 (build 9)
 Inbox zero. Inner peace.
 
 Install or update from your Mac
@@ -43,7 +43,8 @@ Sender review
 Files and attachments
 
 • Tap Files beside Smart and All mail, or choose Mailboxes → Files. Tap Browse iCloud Drive & Files, then Browse in Apple’s picker. Select iCloud Drive, On My iPhone, a connected external drive or a storage provider enabled in Files. Only selected documents open in the app.
-• In a message, tap a downloaded attachment to preview it with Quick Look. PDFs, photos and supported documents open in the app. Use Save to Files or Share for other formats.
+• Tap a downloaded attachment to open it in the app. You can zoom and scroll through PDFs and select text in plain-text documents. Photos and other supported formats use Quick Look. Save to Files and Share keep the complete original.
+• For long text files the preview shows the first 256 KB. Password-protected PDFs and PDFs over 64 MB or 2,000 pages can be saved or shared for viewing in another app.
 • Tap the pin on an attachment or preview to save a protected copy in Files → Pinned files. Pins stay on this iPhone for the signed-in account, even if the original moves. Changes to the original do not update the pinned copy. Unpinning removes only the copy. Sample pins disappear when you exit.
 • When writing a message, tap Attach to choose iCloud Drive & Files or Pinned files. Attachments may total up to 14 MB. Send goes straight to delivery after validation unless your subject or message mentions an attachment and none is present. You can attach a file, send anyway or cancel.
 

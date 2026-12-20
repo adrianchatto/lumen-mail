@@ -82,6 +82,8 @@ struct FilePin: Codable, Identifiable {
     let source: String
     let fingerprint: String
     let date: Date
+    var mediaType: String?
+    var charset: String?
 }
 
 /// A folder per account, with one atomically published document and metadata pair per pin.
@@ -130,7 +132,7 @@ struct FilePinStorage {
     func read(_ pin: FilePin) throws -> Enclosure {
         let url = root.appendingPathComponent(pin.id.uuidString).appendingPathComponent("document")
         let bytes = try Data(contentsOf: url, options: .mappedIfSafe)
-        let file = Enclosure(name: pin.name, bytes: bytes)
+        let file = Enclosure(name: pin.name, bytes: bytes, mediaType: pin.mediaType, charset: pin.charset)
         guard file.fingerprint == pin.fingerprint else { throw MailProblem("Couldn’t verify this file. Pin it again from its original location.") }
         return file
     }
@@ -163,7 +165,7 @@ struct FilePinStorage {
     func add(_ file: Enclosure, source: String, fingerprint: String) async throws {
         guard pin(for: fingerprint) == nil else { return }
         let pin = FilePin(id: UUID(), name: file.safeName, size: file.bytes.count, source: source,
-                          fingerprint: fingerprint, date: .now)
+                          fingerprint: fingerprint, date: .now, mediaType: file.mediaType, charset: file.charset)
         if demo { samples[pin.id] = file }
         else if let storage {
             try await Task.detached(priority: .userInitiated) { try storage.save(file, pin: pin) }.value

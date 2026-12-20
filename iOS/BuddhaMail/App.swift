@@ -267,8 +267,12 @@ struct InboxView:View {
                         Text("All mail").tag(false)
                     }.pickerStyle(.segmented)
                         .onChange(of:store.prefs.smart){_,_ in store.save()}
-                    Button("Files", systemImage: "folder") { showFiles = true }
-                        .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
+                    Button { showFiles = true } label: {
+                        Label("Files", systemImage: "folder")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
                 }.padding(.horizontal).padding(.vertical, 2)
             }
             if store.offline {
@@ -396,7 +400,7 @@ struct InboxView:View {
             }else{ForEach(visible){row($0)}}
             if visible.isEmpty && store.showInboxZero, let scene = store.zeroScene {
                 InboxZeroView(scene: scene).listRowSeparator(.hidden)
-            } else if visible.isEmpty && store.folder == .inbox && store.customFolder == nil && store.query.isEmpty && store.mail.contains(where:store.isHeld) {
+            } else if visible.isEmpty && store.folder == .inbox && store.customFolder == nil && store.query.isEmpty && store.hiddenReadCount == 0 && store.mail.contains(where:store.isHeld) {
                 ContentUnavailableView("Quiet delivery",systemImage:"clock",description:Text("New mail will appear in the next batch."))
             } else if visible.isEmpty && !store.busy && !store.searching {
                 if store.hiddenReadCount > 0 {

@@ -55,7 +55,25 @@ const zen = (() => {
  }
  let session=null,lastDay='',lastDue=0,deskNotice='';
  const available=()=>state.rows.filter(m=>activeInbox(m)&&mailVisible(m)&&!held(m)).sort((a,b)=>b.date-a.date);
- const held=m=>on('quiet')&&m.box==='Inbox'&&!m.desk&&!isPin(m)&&!work().vip.includes(m.fromAddr?.toLowerCase())&&work().deferred[uid(m)]>Date.now();
+ // Keep the batch deadline, but only offer release for mail that could
+ // otherwise appear in the inbox. Review and snooze still take precedence.
+ const held=m=>on('quiet')&&activeInbox(m)&&mailVisible(m)&&!m.desk&&!isPin(m)&&!work().vip.includes(m.fromAddr?.toLowerCase())&&work().deferred[uid(m)]>Date.now();
+ // Snapshot before a decision changes. Replaying an existing approval must
+ // not release later messages from the same sender or change another batch.
+ function reviewBatch(){
+  const deadlines=state.zenWork?.deferred;
+  if(!deadlines)return [];
+  return state.rows.filter(m=>m.box==='Inbox'&&deadlines[uid(m)]&&!isAccepted(m));
+ }
+ function releaseApproved(previous){
+  const released={};
+  for(const m of previous)if(isAccepted(m)){
+   const id=uid(m);
+   released[id]=work().deferred[id];
+   delete work().deferred[id];
+  }
+  return released;
+ }
  const task=m=>work().tasks.find(t=>t.id===uid(m));
  const title=m=>m.subject||m.name||'(No subject)';
  function add(m,priority=false,note=''){
@@ -275,7 +293,7 @@ const zen = (() => {
    else if(on('drafts')&&state.drafts.length)toast('Pick up an unfinished draft.','zenHome','My day');
   }
  },1000);
- return {on,settingsPanel,apply,upload,receive,ingest,held,navHTML,paint,controls,run,stop,sent,compose:renderFollowUpOption,snoozed,moved,bar,active:()=>!!session,serialize,config,work,today};
+ return {on,settingsPanel,apply,upload,receive,ingest,held,reviewBatch,releaseApproved,navHTML,paint,controls,run,stop,sent,compose:renderFollowUpOption,snoozed,moved,bar,active:()=>!!session,serialize,config,work,today};
 })();
 paths.lotus='M12 20C4 20 2 14 2 9c4 0 7 2 10 6 3-4 6-6 10-6 0 5-2 11-10 11ZM8 11c0-4 2-7 4-9 2 2 4 5 4 9M12 15v5';
 $('zenToggle').innerHTML=icon('lotus',20);

@@ -326,7 +326,13 @@ enum InboxZeroScene: String {
         resetFolderFilters()
         await refresh()
     }
-    func accept(_ page: Page, box: Mailbox, older: Bool, name: String?) {
+    func accept(_ page: Page, box: Mailbox, older: Bool, name: String?, quiet: Bool = false) {
+        if box == .inbox, name == nil, !older {
+            let pins = Set(page.rows.filter { pinned($0) }.map(\.id))
+            prefs.zen.reconcile(page.rows, seen: Set(mail.map(\.id)), quiet: quiet && zenLoaded, pinned: pins)
+            zenLoaded = true
+            save()
+        }
         offline = false
         syncFailure = nil
         let cached = mail.filter { $0.folder == box && $0.serverFolder == name }
@@ -373,13 +379,7 @@ enum InboxZeroScene: String {
                 let page = try await imap.page(box, before: limit, expected: expected,
                                                serverFolder: name, expectedPath: expectedPath)
                 guard token == session, !Task.isCancelled else { return }
-                if mainInbox && !older {
-                    let pins=Set(page.rows.filter { pinned($0) }.map(\.id))
-                    prefs.zen.reconcile(page.rows,seen:Set(mail.map(\.id)),quiet:quiet && zenLoaded,pinned:pins)
-                    zenLoaded=true
-                    save()
-                }
-                accept(page, box: box, older: older, name: name)
+                accept(page, box: box, older: older, name: name, quiet: quiet)
                 if mainInbox { await migrateSnoozes(in: page.rows, using: imap) }
                 reportSync("success")
                 if mainInbox {
@@ -626,7 +626,7 @@ enum InboxZeroScene: String {
     var pendingReviewCount: Int { mail.filter { reviewStatus($0) == .pending }.count }
     var hiddenReadCount: Int {
         guard unread, folder == .inbox, customFolder == nil, query.isEmpty else { return 0 }
-        return current.filter { $0.read && !snoozed($0) && reviewStatus($0) == .allowed }.count
+        return current.filter { $0.read && !snoozed($0) && reviewStatus($0) == .allowed && !isHeld($0) }.count
     }
     func reviewDomains(_ decision: DomainDecision) -> [String] {
         var domains = Set(prefs.domainReview.decisions.filter { $0.value == decision.rawValue }.keys)
@@ -656,8 +656,22 @@ enum InboxZeroScene: String {
         undoTitle = "Sender review updated"
     }
 
+    // An approval releases mail already waiting for this choice. Other new arrivals
+    // retain their quiet delivery times, including later arrivals from the same domain.
+    private func releaseApprovedMail(previous: DomainReview) {
+        guard !prefs.zen.deferred.isEmpty else { return }
+        let own = senderAddresses
+        for row in mail where row.isInbox && prefs.zen.deferred[row.id] != nil {
+            if previous.status(sender: row.address, ownAddresses: own) != "allowed", reviewStatus(row) == .allowed {
+                prefs.zen.deferred[row.id] = nil
+            }
+        }
+    }
+
     private func applyChoice(_ domain: String, _ value: String) {
+        let prior = prefs.domainReview
         prefs.domainReview.decide(domain, value)
+        releaseApprovedMail(previous: prior)
         updateZeroScene()
         save()
         guard login != nil, !demo else { return }
@@ -671,6 +685,7 @@ enum InboxZeroScene: String {
         let previous = prefs.domainReview
         let uploads = prefs.domainReview.merge(records)
         if previous != prefs.domainReview {
+            releaseApprovedMail(previous: previous)
             if let host = reviewingDomain, undoReview != nil,
                previous.sharedDecisions?[host] != prefs.domainReview.sharedDecisions?[host] {
                 // A later choice on another device supersedes the local Undo affordance.
@@ -811,7 +826,9 @@ extension InboxStore {
             zenSyncWarning=false; save()
         } catch { if token==session { zenSyncWarning=true } }
     }
-    func isHeld(_ m: Message) -> Bool { prefs.zen.held(m,pinned:pinned(m)) }
+    func isHeld(_ m: Message) -> Bool {
+        m.isInbox && prefs.zen.held(m, pinned: pinned(m)) && !snoozed(m) && reviewStatus(m) == .allowed
+    }
     var nextZenWake: Date? {
         guard prefs.zen.options.enabled else { return nil }
         return (Array(prefs.zen.deferred.values)+prefs.zen.waiting.compactMap(\.due)).filter { $0 > Date() }.min()

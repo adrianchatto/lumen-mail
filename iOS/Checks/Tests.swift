@@ -140,6 +140,8 @@ final class ScriptedWire:MailWire {
         store.disconnect()
         try check(refused && store.user.isEmpty && store.mail.isEmpty,"Preview cannot send or retain credentials")
         try await verifyZen()
+        try verifyQuietReview()
+        try verifyDocumentPreviews()
         try await verifyFiles()
         try verifyAttachmentReminder(first)
         try await verifyDefaultInbox()
@@ -324,6 +326,49 @@ final class ScriptedWire:MailWire {
         try check(retrieved.inheritedSubject == "Re: Report attached", "Draft restoration retains the inherited subject")
     }
 
+    @MainActor static func verifyQuietReview() throws {
+        let store = InboxStore()
+        store.preview()
+        store.updateZen { $0.enabled = true }
+        var held = store.mail[0]
+        held.uid = 100
+        held.read = true
+        var pending = held
+        pending.uid = 101
+        pending.address = "pat@new.test"
+        func accept(_ rows: [Message], quiet: Bool) {
+            store.accept(Page(rows: rows, before: nil, validity: held.validity), box: .inbox,
+                         older: false, name: nil, quiet: quiet)
+        }
+        accept([], quiet: false)
+        accept([held, pending], quiet: true)
+        store.unread = true
+        try check(store.isHeld(held) && store.hiddenReadCount == 0 && store.visible.isEmpty,
+                  "A read message in the quiet batch does not produce a misleading Show all button")
+        try check(store.pendingReviewCount == 1 && store.reviewMessages("new.test").first?.id == pending.id && !store.isHeld(pending),
+                  "Quiet delivery cannot hide pending reviews or classify them as waiting for the next batch")
+        let remote = SenderDecision(domain: "new.test", decision: "allowed", ms: 1, id: SenderDecision.legacyID)
+        store.mergeSenderDecisions([remote])
+        try check(store.unread && store.hiddenReadCount == 1 && !store.isHeld(pending) && store.isHeld(held),
+                  "An existing Mac approval releases only the previously pending mail and preserves Unread only")
+        store.unread = false
+        try check(store.visible.map(\.id) == [pending.id], "Show all reveals exactly the approved read message")
+        var later = pending
+        later.uid = 102
+        accept([held, pending, later], quiet: true)
+        try check(store.isHeld(later) && store.visible.count == 1, "Later arrivals from an allowed sender still respect quiet delivery")
+        store.decide("new.test", .pending)
+        try check(store.pendingReviewCount == 2 && !store.isHeld(later), "Review again stays accessible during a quiet batch")
+        store.decide("new.test", .allowed)
+        try check(store.visible.count == 2 && store.isHeld(held), "Local approval leaves unrelated quiet mail waiting")
+        accept([held, pending, later], quiet: false)
+        try check(store.visible.count == 3 && store.prefs.zen.deferred.isEmpty, "Manual refresh releases the quiet batch and keeps approved read mail visible")
+        store.prefs.zen.deferred[held.id] = Date().addingTimeInterval(300)
+        store.prefs.snoozes[held.id] = Date().addingTimeInterval(300)
+        try check(!store.isHeld(held), "Snoozed mail is not counted as a quiet arrival")
+        store.disconnect()
+    }
+
     @MainActor static func verifyZen() async throws {
         let store=InboxStore()
         store.preview()
@@ -379,7 +424,7 @@ final class ScriptedWire:MailWire {
         let pdf = Data("%PDF-1.4\n%%EOF".utf8)
         let body = Data("Content-Type: application/pdf\r\nContent-Transfer-Encoding: base64\r\n\r\n\(pdf.base64EncodedString())".utf8)
         let message = MIME.parse(body, folder: .inbox, uid: 123, validity: 45, flags: "", partial: false)
-        try check(message.files.first?.safeName == "Attachment.pdf" && message.files.first?.bytes == pdf, "An unnamed MIME PDF can be previewed")
+        try check(message.files.first?.safeName == "Attachment.pdf" && message.files.first?.bytes == pdf, "An unnamed MIME PDF receives a usable filename")
         let attachment = Enclosure(name: "../../Contract.pdf", bytes: pdf)
         try check(!attachment.safeName.contains("/") && attachment.safeName.hasSuffix(".pdf"), "Untrusted names stay inside the preview directory")
         let long = Enclosure(name: String(repeating: "桜", count: 240) + ".pdf", bytes: pdf)
@@ -414,6 +459,14 @@ final class ScriptedWire:MailWire {
         let after = FileShelf(account: "one@icloud.com", base: base)
         let originalBytes = try Data(contentsOf: original)
         try check(after.pins.count == 1 && originalBytes == pdf, "Unpinning persists without deleting the original")
+        let text = Enclosure(name: "notes", bytes: Data([67, 97, 102, 233]), mediaType: "text/plain", charset: "iso-8859-1")
+        try await after.add(text, source: "Mail", fingerprint: text.fingerprint)
+        let reload = FileShelf(account: "one@icloud.com", base: base)
+        guard let note = reload.pin(for: text.fingerprint),
+              case .text(let value, false) = AttachmentPreview.prepare(try await reload.open(note)) else {
+            throw BrokenTest(label: "Reopen plain-text pin")
+        }
+        try check(value == "Café", "An extensionless pin retains its MIME type and encoding across restart")
         try await demo.add(attachment, source: "Mail", fingerprint: attachment.fingerprint)
         try check(FileShelf().pins.isEmpty, "Sample pins never persist")
     }

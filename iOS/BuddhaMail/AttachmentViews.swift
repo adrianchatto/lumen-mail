@@ -1,5 +1,6 @@
 import SwiftUI
 import QuickLook
+import PDFKit
 import UniformTypeIdentifiers
 
 private struct PreviewController: UIViewControllerRepresentable {
@@ -111,7 +112,7 @@ struct AttachmentRow: View {
 }
 
 /// The viewer gets a protected temporary copy, never a writable URL into a provider or the pin store.
-private final class PreviewCopy {
+private final class PreviewCopy: Identifiable {
     let folder: URL
     let url: URL
     init(_ file: Enclosure) throws {
@@ -124,54 +125,157 @@ private final class PreviewCopy {
     deinit { try? FileManager.default.removeItem(at: folder) }
 }
 
+private struct NativePDF: UIViewRepresentable {
+    let document: PDFDocument
+    let onLink: (URL) -> Void
+
+    final class Coordinator: NSObject, PDFViewDelegate {
+        let onLink: (URL) -> Void
+        init(_ onLink: @escaping (URL) -> Void) { self.onLink = onLink }
+        func pdfViewWillClick(onLink sender: PDFView, with url: URL) {
+            if let safe = HTMLDocument.externalURL(url) { onLink(safe) }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onLink) }
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.delegate = context.coordinator
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.backgroundColor = .secondarySystemBackground
+        view.document = document
+        view.autoScales = true
+        return view
+    }
+
+    func updateUIView(_ view: PDFView, context: Context) {
+        if view.document !== document {
+            view.document = document
+            view.autoScales = true
+        }
+    }
+}
+
+private struct NativePlainText: UIViewRepresentable {
+    let text: String
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.isEditable = false
+        view.isSelectable = true
+        view.alwaysBounceVertical = true
+        view.font = .preferredFont(forTextStyle: .body)
+        view.adjustsFontForContentSizeCategory = true
+        view.textColor = .label
+        view.backgroundColor = .systemBackground
+        view.textContainerInset = UIEdgeInsets(top: 20, left: 16, bottom: 24, right: 16)
+        view.text = text
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        if view.text != text { view.text = text }
+    }
+}
+
 private struct DocumentPreview: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     let file: Enclosure
     let source: String
+    @State private var content: AttachmentPreview?
     @State private var preview: PreviewCopy?
     @State private var error: String?
-    @State private var sharing = false
+    @State private var link: URL?
+    @State private var preparingShare = false
+    @State private var sharing: PreviewCopy?
     @State private var exporting = false
+
+    @ViewBuilder private var viewer: some View {
+        switch content {
+        case .pdf(let document):
+            NativePDF(document: document) { link = $0 }
+        case .text(let text, let truncated):
+            VStack(spacing: 0) {
+                if truncated {
+                    Text("Showing the first 256 KB. Save or share to read the complete file.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding().background(.bar)
+                }
+                NativePlainText(text: text)
+            }
+        case .quickLook:
+            if let preview, QLPreviewController.canPreview(preview.url as NSURL) {
+                PreviewController(url: preview.url)
+            } else {
+                ContentUnavailableView("Preview unavailable", systemImage: "doc",
+                    description: Text("Save the file or share it with an app that can open this format."))
+            }
+        case .unavailable(let reason):
+            ContentUnavailableView("Preview unavailable", systemImage: "doc", description: Text(reason))
+        case nil:
+            ProgressView("Preparing preview…")
+        }
+    }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if let preview {
-                    if QLPreviewController.canPreview(preview.url as NSURL) {
-                        PreviewController(url: preview.url)
-                    } else {
-                        ContentUnavailableView("Preview unavailable", systemImage: "doc",
-                            description: Text("Save the file or share it with an app that can open this format."))
+            viewer
+                .navigationTitle(file.safeName).navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
+                    ToolbarItem(placement: .primaryAction) { FilePinButton(file: file, source: source) }
+                    ToolbarItemGroup(placement: .bottomBar) {
+                        Button("Save to Files", systemImage: "square.and.arrow.down") { exporting = true }
+                            .labelStyle(.titleAndIcon)
+                        Spacer()
+                        if preparingShare { ProgressView() }
+                        Button("Share", systemImage: "square.and.arrow.up") { share() }
+                            .labelStyle(.titleAndIcon).disabled(preparingShare || content == nil)
                     }
-                } else if let error {
-                    ContentUnavailableView("Couldn’t open file", systemImage: "doc", description: Text(error))
-                } else { ProgressView("Preparing preview…") }
-            }
-            .navigationTitle(file.safeName).navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
-                ToolbarItem(placement: .primaryAction) { FilePinButton(file: file, source: source) }
-                ToolbarItemGroup(placement: .bottomBar) {
-                    Button("Save to Files", systemImage: "square.and.arrow.down") { exporting = true }
-                        .labelStyle(.titleAndIcon)
-                    Spacer()
-                    Button("Share", systemImage: "square.and.arrow.up") { sharing = true }
-                        .labelStyle(.titleAndIcon).disabled(preview == nil)
                 }
-            }
         }
         .task(id: file.id) {
-            do { preview = try await Task.detached(priority: .userInitiated) { try PreviewCopy(file) }.value }
-            catch { self.error = error.localizedDescription }
+            let result = await Task.detached(priority: .userInitiated) { AttachmentPreview.prepare(file) }.value
+            guard !Task.isCancelled else { return }
+            if case .quickLook = result {
+                do { preview = try await copyForSystem() }
+                catch {
+                    content = .unavailable("Couldn’t prepare this file for Quick Look. You can still save or share it.")
+                    return
+                }
+            }
+            if !Task.isCancelled { content = result }
         }
-        .sheet(isPresented: $sharing) { if let preview { FileShareSheet(url: preview.url) } }
+        .sheet(item: $sharing) { copy in FileShareSheet(url: copy.url) }
         .fileExporter(isPresented: $exporting, document: SavedAttachment(file.bytes), contentType: .data,
                       defaultFilename: file.safeName) { result in
             if case .failure(let failure) = result { error = failure.localizedDescription }
         }
-        .alert("Couldn’t save file", isPresented: .init(get: { error != nil && preview != nil }, set: { if !$0 { error = nil } })) {
+        .alert("Couldn’t save or share file", isPresented: .init(get: { error != nil }, set: { if !$0 { error = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(error ?? "") }
+        .confirmationDialog("Open this link in your browser?", isPresented: .init(get: { link != nil }, set: { if !$0 { link = nil } }),
+                            titleVisibility: .visible, presenting: link) { url in
+            Button("Open link") { openURL(url) }
+        } message: { url in Text(verbatim: String(url.absoluteString.prefix(220))) }
+    }
+
+    private func copyForSystem() async throws -> PreviewCopy {
+        try await Task.detached(priority: .userInitiated) { try PreviewCopy(file) }.value
+    }
+
+    private func share() {
+        guard !preparingShare else { return }
+        if let preview { sharing = preview; return }
+        preparingShare = true
+        Task {
+            defer { preparingShare = false }
+            do {
+                sharing = try await copyForSystem()
+            } catch { self.error = error.localizedDescription }
+        }
     }
 }
 

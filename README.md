@@ -6,7 +6,7 @@ Buddha Mail is an independent iCloud Mail client for Mac, Windows, Linux and iPh
 
 [Try Zen Mode in the interactive demo](https://adrianchatto.github.io/lumen-mail/#zen)
 
-[Download Buddha Mail](https://github.com/adrianchatto/lumen-mail/releases/tag/v1.5.1) · [Installation and upgrades](INSTALL.md) · [What changed](releases/v1.5.1.md)
+[Download Buddha Mail](https://github.com/adrianchatto/lumen-mail/releases/tag/v1.5.2) · [Installation and upgrades](INSTALL.md) · [What changed](releases/v1.5.2.md)
 
 ![Buddha Mail for Mac with the Stillness illustration at Inbox Zero](Previews/Mac-Stillness.png)
 
@@ -14,12 +14,12 @@ Buddha Mail is an independent iCloud Mail client for Mac, Windows, Linux and iPh
 
 | Platform | Download | Setup |
 | --- | --- | --- |
-| Mac 1.5.1 | [Universal DMG](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.1/Buddha-Mail-1.5.1.dmg) | [macOS 13 or later](macOS/README.md) |
-| Windows 1.5.1 | [x64 installer](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.1/Buddha-Mail-1.5.1-windows-x64.exe) | [Windows 10 or 11](INSTALL.md#windows) |
-| Linux 1.5.1 | [Desktop package](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.1/Buddha-Mail-1.5.1-linux.tar.gz) | [Ubuntu or Debian](INSTALL.md#linux) |
-| iPhone 1.3 | [Xcode project](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.1/Buddha-Mail-iPhone-1.3.zip) | [Build and sign on a Mac](iOS/Start%20Here.txt) |
+| Mac 1.5.2 | [Universal DMG](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.2/Buddha-Mail-1.5.2.dmg) | [macOS 13 or later](macOS/README.md) |
+| Windows 1.5.2 | [x64 installer](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.2/Buddha-Mail-1.5.2-windows-x64.exe) | [Windows 10 or 11](INSTALL.md#windows) |
+| Linux 1.5.2 | [Desktop package](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.2/Buddha-Mail-1.5.2-linux.tar.gz) | [Ubuntu or Debian](INSTALL.md#linux) |
+| iPhone 1.3.1 | [Xcode project](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.2/Buddha-Mail-iPhone-1.3.1.zip) | [Build and sign on a Mac](iOS/Start%20Here.txt) |
 
-The Mac app is ad hoc signed and has no Apple notarisation. The Windows installer is unsigned. Check the [SHA-256 manifest](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.1/SHA256SUMS.txt) before opening a download. The iPhone download requires Xcode and your own signing team.
+The Mac app is ad hoc signed and has no Apple notarisation. The Windows installer is unsigned. Check the [SHA-256 manifest](https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.2/SHA256SUMS.txt) before opening a download. The iPhone download requires Xcode and your own signing team.
 
 ## Zen Mode
 
@@ -37,7 +37,7 @@ A separate `Buddha Mail Settings` mailbox stores numeric Zen switches and interv
 ## How it works
 
 - Open PDFs, images and text from a message. Pin a copy for quick access and attach it again from Files.
-- On iPhone, open Files and choose **Browse iCloud Drive & Files** to browse Apple’s document picker.
+- On iPhone, choose **Files → Browse iCloud Drive & Files**. In the picker, choose **Browse → iCloud Drive**. Tap a PDF or text attachment to read it in the app. A pin saves a copy on this device.
 - Send immediately. A reminder appears only when the subject or message suggests you meant to include a file and none is attached.
 - On iPhone, tap the pending review count to open a held message and decide whether to allow its domain. A cleared inbox can still have reviews waiting.
 - Allow, Decline and Review again sync through the same iCloud Mail account. Existing approvals are included. Declined messages stay recoverable.
@@ -46,7 +46,7 @@ A separate `Buddha Mail Settings` mailbox stores numeric Zen switches and interv
 - On Mac, work with Apple Notes and Reminders directly. Windows and Linux open their iCloud web apps. On iPhone, create a reminder or share a message to Notes.
 - A complete inbox check triggers the illustrations. A filtered list, a search with no matches or an incomplete fetch cannot trigger them.
 
-Buddha Mail stores explicit sender decisions in a mailbox named `Buddha Mail Decisions`. Other email apps may show it. Leave the mailbox in place so your devices can exchange updates. These records contain a sender domain and the decision, never a copy of the held email. Automatically recognised senders stay local. When you reconnect, the latest explicit choice wins. If **Unread only** is active, an approved message that’s already read stays hidden until you turn off the filter.
+Buddha Mail stores explicit sender decisions in a mailbox named `Buddha Mail Decisions`. Other email apps may show it. Leave the mailbox in place so your devices can exchange updates. These records contain a sender domain and the decision, never a copy of the held email. Automatically recognised senders stay local. When you reconnect, the latest explicit choice wins. Approving a domain releases its held messages even during Quiet delivery. Later messages still follow your schedule. If **Unread only** is active, choose **Show all** to see an approved message that’s already been read.
 
 The two Inbox Zero illustrations are [Stillness](Brand/stillness.png) and [Tea break](Brand/tea.png). Try them in the [interactive website](https://adrianchatto.github.io/lumen-mail/#preview) by choosing **Clear inbox**. Its messages are fictional and never connect to a mailbox.
 

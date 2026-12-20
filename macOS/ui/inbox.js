@@ -69,7 +69,9 @@ async function syncDomains(){
   domainSyncError=false;
   // Merge into live state so that a newer edit made while waiting cannot
   // be overwritten by an older reply or by an offline device reconnecting.
+  const waiting=zen.reviewBatch();
   if(domainGate.merge(state,result.records)){
+   zen.releaseApproved(waiting);
    if(lastDomainChange&&review.records[lastDomainChange.host]?.id!==lastDomainChange.id)lastDomainChange=null;
    updateGoal();render();await save();
   }
@@ -92,7 +94,9 @@ async function applyDomain(host,decision,manage=false,undo=false){
  const review=domainGate.initialize(state);
  const prior=review.decisions[host],record=review.records[host];
  const previous=prior||(Object.hasOwn(review.known,host)?'allowed':'pending');
+ const waiting=decision==='allowed'?zen.reviewBatch():[];
  if((previous===decision&&record)||!domainGate.decide(state,host,decision))return;
+ const released=zen.releaseApproved(waiting);
  domainSaving=true;
  const oldGoal=state.zeroArt;
  try{
@@ -100,6 +104,7 @@ async function applyDomain(host,decision,manage=false,undo=false){
  }catch(e){
   if(prior)review.decisions[host]=prior;else delete review.decisions[host];
   if(record)review.records[host]=record;else delete review.records[host];
+  if(waiting.length)Object.assign(zen.work().deferred,released);
   state.zeroArt=oldGoal;render();throw e;
  }finally{domainSaving=false}
  lastDomainChange=undo?null:{host,previous,id:review.records[host].id};

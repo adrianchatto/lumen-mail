@@ -191,7 +191,8 @@ enum MIME {
                 guard let raw = partial ? Data() : transferDecoded(bytes, fields, partial: false) else { return BodyParts() }
                 let hint = decoded((file ?? (media == "application/pdf" ? "Attachment.pdf" : "Attachment")).replacing(#"^utf-8'[^']*'"#, ""))
                 let safe = (hint.removingPercentEncoding ?? hint).replacing(#"[/\\:\x00-\x1f]"#, "_")
-                message.files.append(Enclosure(name: safe.isEmpty ? "Attachment" : String(safe.prefix(150)), bytes: raw))
+                message.files.append(Enclosure(name: safe.isEmpty ? "Attachment" : String(safe.prefix(150)), bytes: raw,
+                                               mediaType: media, charset: parameter("charset", in: type)))
                 return BodyParts()
             }
             if media.hasPrefix("multipart/"), let boundary = parameter("boundary", in: type),

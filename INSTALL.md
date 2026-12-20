@@ -1,6 +1,6 @@
 # Install Buddha Mail
 
-[Choose a download in the 1.5.1 release](https://github.com/adrianchatto/lumen-mail/releases/tag/v1.5.1). The desktop packages include the mail interface and its two Inbox Zero illustrations. The iPhone download is an Xcode project with its own guide.
+[Choose a download for desktop 1.5.2 or iPhone 1.3.1](https://github.com/adrianchatto/lumen-mail/releases/tag/v1.5.2). The desktop packages include the mail interface and its two Inbox Zero illustrations. The iPhone download is an Xcode project with its own guide.
 
 ## Before updating
 
@@ -13,7 +13,7 @@ Download `SHA256SUMS.txt` alongside the package. Check the entire hash against t
 Use macOS 13 or later on Intel or Apple silicon. In the download folder, run the following command.
 
 ```sh
-shasum -a 256 Buddha-Mail-1.5.1.dmg
+shasum -a 256 Buddha-Mail-1.5.2.dmg
 ```
 
 Open the disk image, drag **Buddha Mail** to Applications and eject the image. The app is locally signed without Apple notarisation. If macOS blocks it, review [Apple’s guidance](https://support.apple.com/en-us/102445) and verify the source before approving it. Keep your Keychain entries when prompted. See the [Mac guide](macOS/README.md) for detailed setup.
@@ -23,10 +23,10 @@ Open the disk image, drag **Buddha Mail** to Applications and eject the image. T
 Use 64-bit Windows 10 or 11, .NET Framework 4.8 and the [Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/). This installer is unsigned. From the download folder in PowerShell, run the following command.
 
 ```powershell
-Get-FileHash .\Buddha-Mail-1.5.1-windows-x64.exe -Algorithm SHA256
+Get-FileHash .\Buddha-Mail-1.5.2-windows-x64.exe -Algorithm SHA256
 ```
 
-Run the verified installer for your Windows account and open **Buddha Mail** from Start. Setup puts the application under `%LOCALAPPDATA%\Programs\Buddha Mail\1.5.1`.
+Run the verified installer for your Windows account and open **Buddha Mail** from Start. Setup puts the application under `%LOCALAPPDATA%\Programs\Buddha Mail\1.5.2`.
 
 ## Linux
 
@@ -35,9 +35,9 @@ Use Ubuntu 24.04 or Debian 12 with a graphical desktop and an unlocked desktop k
 ```sh
 sudo apt-get update
 sudo apt-get install -y python3 python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-poppler-0.18 python3-gi-cairo python3-cryptography libsecret-tools gnome-keyring
-grep '  Buddha-Mail-1.5.1-linux.tar.gz$' SHA256SUMS.txt | sha256sum -c - &&
-tar -xzf Buddha-Mail-1.5.1-linux.tar.gz &&
-sh Buddha-Mail-1.5.1/install.sh
+grep '  Buddha-Mail-1.5.2-linux.tar.gz$' SHA256SUMS.txt | sha256sum -c - &&
+tar -xzf Buddha-Mail-1.5.2-linux.tar.gz &&
+sh Buddha-Mail-1.5.2/install.sh
 ```
 
 Launch **Buddha Mail** from the desktop menu or run `"$HOME/.local/bin/buddha-mail"`. The installer honours `XDG_DATA_HOME` and `XDG_BIN_HOME`. If you installed a new keyring, you may need to sign out and back in.
@@ -47,18 +47,18 @@ Launch **Buddha Mail** from the desktop menu or run `"$HOME/.local/bin/buddha-ma
 Save `install.sh`, the matching desktop package and `SHA256SUMS.txt` together. Verify the script and package with `shasum -a 256` on Mac or `sha256sum` on Linux. Run one command for your system.
 
 ```sh
-bash install.sh Buddha-Mail-1.5.1.dmg
+bash install.sh Buddha-Mail-1.5.2.dmg
 ```
 
 ```sh
-bash install.sh Buddha-Mail-1.5.1-linux.tar.gz
+bash install.sh Buddha-Mail-1.5.2-linux.tar.gz
 ```
 
 On Mac, the script checks the DMG and app signature, runs an isolated startup test and installs into your home Applications folder. Use Finder for a system-wide installation. With no path, the script looks beside itself first, then uses the GitHub CLI to download the release and verify its manifest.
 
 ## iPhone
 
-On a Mac with Xcode, verify `Buddha-Mail-iPhone-1.3.zip`, extract the project and open `BuddhaMail.xcodeproj`. Choose your signing team, select your connected iPhone and press ⌘R. Updates require the original bundle identifier and team to keep local data. See [Start Here](iOS/Start%20Here.txt) for the full instructions, including the free Personal Team signing period.
+On a Mac with Xcode, verify `Buddha-Mail-iPhone-1.3.1.zip`, extract the project and open `BuddhaMail.xcodeproj`. Choose your signing team, select your connected iPhone and press ⌘R. Updates require the original bundle identifier and team to keep local data. See [Start Here](iOS/Start%20Here.txt) for the full instructions, including the free Personal Team signing period.
 
 ## Connect your mailbox
 

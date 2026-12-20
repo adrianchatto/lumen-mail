@@ -66,6 +66,8 @@ struct Enclosure:Identifiable, Codable {
     var id=UUID()
     let name:String
     let bytes:Data
+    var mediaType: String?
+    var charset: String?
 }
 struct Draft:Identifiable,Codable {
     var id=UUID()
