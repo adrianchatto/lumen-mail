@@ -321,6 +321,7 @@ footer>a{gap:6px}
 .zenSample small{font-size:.86rem;color:var(--muted);font-weight:450}
 .zenSampleHead small{margin-left:auto}
 #zenExample{padding:26px 0 14px;min-height:208px}
+#zenExample img{display:block;width:100%;height:auto;margin-bottom:15px;border-radius:15px}
 #zenExample h3{font:600 clamp(1.65rem,2.3vw,2.25rem)/1.15 var(--display);margin-top:12px;letter-spacing:-.04em}
 .zenActions button{min-height:44px;border-radius:24px;font-size:.94rem;font-weight:600;background:#f3eee2;padding:10px 16px;flex:1;white-space:nowrap}
 .zenActions button:first-child,.zenActions button:last-child{color:white;background:var(--green)}
