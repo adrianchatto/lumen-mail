@@ -156,8 +156,8 @@
     <details><summary>Can I use Apple Notes and Reminders?</summary><p>On Mac, use Notes and Tasks to work with Apple Notes and Reminders. Windows and Linux open them on iCloud.com. On iPhone, a message’s More menu lets you create a reminder or share the message to Notes.</p></details>
     <details><summary>How do I check a download?</summary><p>Save the checksums beside your download. In that folder, run <code>shasum -a 256 FILENAME</code> on Mac, <code>sha256sum FILENAME</code> on Linux or <code>Get-FileHash FILENAME -Algorithm SHA256</code> in PowerShell. Substitute the downloaded filename and compare the entire result with its entry in SHA256SUMS.txt. Stop if they differ.</p></details>
     <details><summary>Can I install from Terminal?</summary><p>On Mac or Linux, save the <a download href="downloads/install.sh">terminal installer</a>, the desktop package and the checksums in Downloads. Verify both files first. Quit the app and install the Linux dependencies if applicable. Run the command for your system as your usual user.</p>
-      <b>Mac</b><pre>cd "$HOME/Downloads" &amp;&amp; bash install.sh Buddha-Mail-1.5.0.dmg</pre><p>This installs in your home Applications folder. If you use the system-wide Applications folder, follow the Finder instructions above.</p>
-      <b>Linux</b><pre>cd "$HOME/Downloads" &amp;&amp; bash install.sh Buddha-Mail-1.5.0-linux.tar.gz</pre>
+      <b>Mac</b><pre>cd "$HOME/Downloads" &amp;&amp; bash install.sh Buddha-Mail-1.5.1.dmg</pre><p>This installs in your home Applications folder. If you use the system-wide Applications folder, follow the Finder instructions above.</p>
+      <b>Linux</b><pre>cd "$HOME/Downloads" &amp;&amp; bash install.sh Buddha-Mail-1.5.1-linux.tar.gz</pre>
     </details>
     <details><summary>Can I build from source?</summary><p>The iPhone download contains the Xcode project. Get the <a href="https://github.com/adrianchatto/lumen-mail">desktop source on GitHub</a>. From its root, use Python 3.11 or later. Windows also needs a recent .NET SDK and an internet connection.</p>
       <b>Linux only</b><pre>python3 desktop/build.py --linux-only</pre>
