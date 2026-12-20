@@ -48,7 +48,7 @@ A separate `Buddha Mail Settings` mailbox stores numeric Zen switches and interv
 
 Buddha Mail stores explicit sender decisions in a mailbox named `Buddha Mail Decisions`. Other email apps may show it. Leave the mailbox in place so your devices can exchange updates. These records contain a sender domain and the decision, never a copy of the held email. Automatically recognised senders stay local. When you reconnect, the latest explicit choice wins. If **Unread only** is active, an approved message that’s already read stays hidden until you turn off the filter.
 
-The two Inbox Zero illustrations are [Stillness](Brand/stillness.png) and [Tea break](Brand/tea.png). Try them in the [interactive website](site/dist/index.html) by opening that file in a browser and choosing **Clear inbox**. Its messages are fictional and never connect to a mailbox.
+The two Inbox Zero illustrations are [Stillness](Brand/stillness.png) and [Tea break](Brand/tea.png). Try them in the [interactive website](https://adrianchatto.github.io/lumen-mail/#preview) by choosing **Clear inbox**. Its messages are fictional and never connect to a mailbox.
 
 ## Build and verify
 
@@ -77,10 +77,8 @@ The Mac interface test uses synthetic mail and services on Apple silicon. The op
 
 ## Website
 
-Open `site/dist/index.html` directly or run `node site/server.mjs` and visit [the local preview](http://127.0.0.1:8765/). A clean checkout links to GitHub Releases. To use local packages, place the iPhone project ZIP in `iOS/build`, build the desktop installers and run `node site/refresh.mjs`. The command copies the available packages, recalculates the checksums and updates the download buttons.
+[Edit the website copy on GitHub](https://github.com/adrianchatto/lumen-mail/edit/main/site/content.md) · [Publishing status](https://github.com/adrianchatto/lumen-mail/actions/workflows/website.yml) · [View the site](https://adrianchatto.github.io/lumen-mail/)
 
-To host the public site, run `docker compose -f site/compose.yaml up -d --build --wait` from a clean checkout. Point your HTTPS reverse proxy or tunnel at `http://127.0.0.1:18765` on the same host. Change the loopback port with `BUDDHA_SITE_PORT` if needed. The read-only container serves only the nine static web assets. The image build checks that the download links use GitHub Releases. It excludes local installers, account data and source files.
-
-For browser tests, install Chrome and run `npm install` followed by `npm test` and `node zen.test.mjs` inside `site`. Set `BUDDHA_URL` to the local preview URL to exercise local downloads as well.
+The homepage, Zen Mode examples, feature guide, setup instructions and FAQs live in [site/content.md](site/content.md). Merging or committing an edit to `main` rebuilds and tests the site before publishing to GitHub Pages. See [the editing and hosting guide](site/README.md) for examples, local previews, Docker and release downloads.
 
 The project used to be called Lumen Mail. Its repository URL, internal account identifiers and storage locations remain compatible with earlier installations.

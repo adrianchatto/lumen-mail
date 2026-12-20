@@ -8,13 +8,15 @@ if [[ -z "$nodebin" ]]; then
     if [[ -x "$p" ]]; then nodebin="$p"; break; fi
   done
 fi
-if [[ ! -x "$nodebin" ]]; then echo "Install Node.js or open dist/index.html directly."; exit 1; fi
+if [[ ! -x "$nodebin" ]]; then echo "Install Node.js 22 or later to preview this site."; exit 1; fi
+if [[ ! -d node_modules/markdown-it ]]; then echo "Run npm ci --ignore-scripts in site first."; exit 1; fi
+"$nodebin" build.mjs
 runtime="$HOME/Library/Caches/com.local.buddhamail.preview"
 mkdir -p "$runtime/dist/downloads"
 chmod 700 "$runtime"
-cp server.mjs "$runtime/"
-cp dist/{index.html,main.js,packages.js,style.css,icon.png,stillness.png,tea.png,mist.png} "$runtime/dist/"
-for file in dist/downloads/{Buddha-Mail-1.5.1.dmg,Buddha-Mail-1.5.1-linux.tar.gz,Buddha-Mail-1.5.1-windows-x64.exe,Buddha-Mail-iPhone-1.3.zip,SHA256SUMS.txt,install.sh}; do
+cp server.mjs platforms.mjs "$runtime/"
+cp dist/{index.html,main.js,packages.js,style.css,icon.png,stillness.png,tea.png,mist.png,bonsai.png} "$runtime/dist/"
+for file in dist/downloads/Buddha-Mail-*(.N) dist/downloads/SHA256SUMS.txt dist/downloads/install.sh; do
   if [[ -f "$file" ]]; then cp "$file" "$runtime/dist/downloads/"; fi
 done
 launchctl remove com.local.buddhamail.preview 2>/dev/null || true

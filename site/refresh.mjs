@@ -1,3 +1,4 @@
+import { files } from './platforms.mjs';
 // Rebuild the website's availability, size labels and checksum manifest from local packages.
 import { mkdirSync, readFileSync, writeFileSync, existsSync, copyFileSync, statSync } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -6,10 +7,10 @@ import { join } from 'node:path';
 const here = fileURLToPath(new URL('.',import.meta.url));
 const root = join(here,'dist','downloads');
 const packages = {
-  'Buddha-Mail-1.5.1.dmg':'../macOS/build',
-  'Buddha-Mail-1.5.1-linux.tar.gz':'../desktop/build/artifacts',
-  'Buddha-Mail-1.5.1-windows-x64.exe':'../desktop/build/artifacts',
-  'Buddha-Mail-iPhone-1.3.zip':'../iOS/build',
+  [files.Mac]:'../macOS/build',
+  [files.Linux]:'../desktop/build/artifacts',
+  [files.Windows]:'../desktop/build/artifacts',
+  [files.iPhone]:'../iOS/build',
   'install.sh':'..'
 };
 mkdirSync(root,{recursive:true});

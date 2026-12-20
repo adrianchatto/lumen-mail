@@ -1,0 +1,286 @@
+<!--
+This file supplies the public website. Edit the text and commit to main to publish.
+Keep the section markers below. See site/README.md for adding tools and questions.
+The build fills in {{desktop}} with the current desktop version.
+-->
+
+<!-- title -->
+Buddha Mail · ADHD-friendly email management for iCloud Mail
+
+<!-- description -->
+An ADHD-friendly iCloud Mail app for iPhone, Mac, Windows and Linux. Choose three priorities, work through one email at a time and remember who owes you a reply.
+
+<!-- label -->
+ADHD-friendly email management
+
+<!-- hero -->
+# Inbox zero. *Inner peace.*
+
+Turn on Zen Mode to choose three priorities, read one email at a time and keep track of the replies you’re waiting for in iCloud Mail.
+
+<!-- primary -->
+Get Buddha Mail
+
+<!-- secondary -->
+Try Zen Mode
+
+<!-- preview-hint -->
+Try opening an attachment or archiving a message. Choose **Clear inbox** to see Inbox Zero.
+
+<!-- zen -->
+## One email. *One decision.*
+
+Ever read an email on the train, plan to reply at your desk and forget by the time you get there? Zen Mode gives you a place to leave that thought.
+
+Tap the lotus or choose **Settings → Mail experience → Zen Mode**. All the tools switch on together. Use **Customise Zen Mode** to keep just the ones you want.
+
+Try it with the sample emails. Choose **Done**, **Later** or **To do** for each one.
+
+<!-- examples -->
+### Maya Patel
+
+A table for Thursday
+
+Can you confirm whether 7 pm works? I’ll book the table this afternoon.
+
+### Jamie Wright
+
+The print proofs are ready
+
+Could you check the cover before we send it to the printer on Friday?
+
+### The garden team
+
+Saturday morning
+
+We’re meeting at the allotment at ten. Bring a mug for tea.
+
+<!-- features -->
+## What would help *right now?*
+
+Choose a moment in your day to see what Zen Mode can do.
+
+### Getting started
+
+#### Today’s three priorities
+
+Open **My day** for up to three suggestions. Mark a message **Today** to put it ahead of the suggestions.
+
+#### One email at a time
+
+Hide the surrounding inbox while you read. Reply, save a task or choose **Skip** to leave the message as it is.
+
+#### Five-minute clear
+
+Start a short session with a visible timer. When the five minutes are up, take a break or start another round.
+
+### Staying focused
+
+#### Quiet delivery
+
+Group new arrivals into 15, 30 or 60-minute batches while the app is open. A manual refresh brings the next batch forward.
+
+#### Let VIPs through
+
+Add the people you want to hear from straight away. VIPs and pinned mail appear at the next inbox check.
+
+#### Hide the counts
+
+Turn off inbox counts and work through the batch in front of you. A small watercolour marks your progress as you go.
+
+### Following up
+
+#### Don’t let me forget
+
+Choose **To do** to keep a reminder after you read a message. Write a next step like “Check the train time” and find it in **My day**.
+
+#### Waiting for replies
+
+When you send, choose whether to track a reply. After 1, 2, 3, 5 or 7 days, **My day** reminds you if it hasn’t found an answer. You decide whether to send a follow-up.
+
+#### A smarter snooze
+
+Snoozed the same email twice? **Try a smaller step** helps you break it down. On supported Apple devices, on-device AI can suggest a next step for you to review.
+
+### Picking up later
+
+#### Back at my desk
+
+Swipe right on an iPhone message and tap **At desk**. Refresh Buddha Mail on your computer and open **My day** to pick it up. The email stays in your inbox.
+
+#### Unfinished drafts
+
+Interrupted halfway through a reply? Open **My day** on the same device and select the draft to carry on where you stopped.
+
+#### Keep your preferences
+
+Your Zen Mode switches and timing sync through iCloud Mail. Switch back to **Classic** whenever you like. Your saved work stays on the device.
+
+<!-- everyday -->
+## Everyday tools for *both modes.*
+
+### Choose who gets in
+
+Review new senders together. Allow a domain once and your decision follows you across devices. You can revisit declined mail later.
+
+### Keep files close
+
+Open PDFs and images right in the message. Pin a copy for quick access, or browse iCloud Drive from your iPhone. Buddha Mail checks for a missing attachment when your email mentions one.
+
+### Enjoy Inbox Zero
+
+Archive a batch in one go, with four seconds to undo it. When your inbox is clear, one of two illustrated scenes gives you a moment to pause.
+
+<!-- downloads -->
+## Get Buddha Mail
+
+Choose your device for downloads and setup instructions. Classic is the default. Tap the lotus to turn on Zen Mode.
+
+<!-- mac -->
+### Install on Mac
+
+For Apple silicon and Intel Macs running macOS 13 or later. The mail runtime is included.
+
+1. Quit the previous version. Check the download against the checksums and open the DMG in Finder.
+2. Drag Buddha Mail to Applications. Eject the disk image and open the installed app.
+3. This build is locally signed without Apple notarisation. If blocked, review [Apple’s guidance](https://support.apple.com/en-us/102445) and verify the source before approving it. Keep your existing Keychain entries.
+
+<!-- windows -->
+### Install on Windows
+
+For Windows 10 or 11 x64 with .NET Framework 4.8 and the [Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
+
+1. Quit the previous version. This installer is unsigned. In PowerShell, compare the result with the supplied checksum before running it.
+
+   ```powershell
+   Get-FileHash .\Buddha-Mail-{{desktop}}-windows-x64.exe -Algorithm SHA256
+   ```
+
+2. Run the verified installer for your Windows account and confirm installation.
+3. Open Buddha Mail from Start. If WebView2 is missing, install the Evergreen Runtime from Microsoft.
+
+<!-- linux -->
+### Install on Linux
+
+For Ubuntu 24.04 or Debian 12 with a graphical desktop and an unlocked keyring.
+
+1. Install the desktop dependencies in Terminal.
+
+   ```sh
+   sudo apt-get update && sudo apt-get install -y python3 python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-poppler-0.18 python3-gi-cairo python3-cryptography libsecret-tools gnome-keyring
+   ```
+
+2. Save the package and checksums together in a fresh folder. Quit the previous version and run these commands as your regular user.
+
+   ```sh
+   grep "  Buddha-Mail-{{desktop}}-linux.tar.gz$" SHA256SUMS.txt | sha256sum -c - &&
+   tar -xzf Buddha-Mail-{{desktop}}-linux.tar.gz &&
+   sh Buddha-Mail-{{desktop}}/install.sh
+   ```
+
+3. Open Buddha Mail from Applications. If you just installed a desktop keyring, you may need to sign out and back in.
+
+<!-- iphone -->
+### Build for iPhone
+
+The download is an Xcode project. You’ll need a Mac with Xcode, an Apple Account and an iPhone running iOS 17 or later.
+
+1. On your Mac, check the ZIP against the checksums and unzip it. Open **BuddhaMail.xcodeproj** in Xcode.
+2. Pick the BuddhaMail target. Under **Signing & Capabilities**, select your Apple development team. Keep the same bundle ID and team when updating.
+3. Connect your iPhone, select it as the destination and press **⌘R**. The included Start Here guide covers device setup and signing.
+
+<!-- faq -->
+## Good to know
+
+### How do I turn on the ADHD-friendly tools?
+
+Tap the lotus in the inbox toolbar or choose **Settings → Mail experience → Zen Mode**. To start small, open **Customise Zen Mode** and leave just one or two tools on. You can return to Classic at any time.
+
+### How does Buddha Mail know someone replied?
+
+Buddha Mail checks the thread information in the messages it has downloaded to your inbox. A reply in another folder or a new conversation can be missed. Mark a reminder **Done** to clear it yourself. Reminders appear inside the app and never send an email for you.
+
+### Does Find next step send my email to an AI service?
+
+No. On compatible Macs and iPhones, **Find next step** can use Apple’s on-device model when it’s available. Otherwise, Buddha Mail can pick out a line from the message for you to edit. You can always write your own step. Check the suggestion before saving it.
+
+### What syncs between my phone and computer?
+
+Messages, sender decisions, snoozes, desktop hand-offs and Zen preferences use your iCloud Mail account. Two folders called **Buddha Mail Decisions** and **Buddha Mail Settings** can appear in other mail apps. Leave them in place for syncing.
+
+Drafts, pins, VIP addresses, saved next steps and follow-up reminders stay on the device where you create them. Your credentials are protected by Apple Keychain, Windows DPAPI or the Linux desktop keyring.
+
+### How do I connect my iCloud account?
+
+Turn on two-factor authentication for your [Apple Account](https://account.apple.com/). Go to Sign-In and Security, then App-Specific Passwords. Make one for each device. Enter your primary iCloud Mail address and that password in Buddha Mail. Keep your regular Apple password private.
+
+### Where are my iCloud Drive files on iPhone?
+
+Open **Files → Browse iCloud Drive & Files**. In Apple’s picker, tap Browse and choose iCloud Drive under Locations. Pin a copy to open it again or attach it to a new message. If the original changes, pin the updated file again.
+
+### Will I get a reminder if I forget an attachment?
+
+Yes. If your subject or message mentions an attachment and you haven’t added a file, you can go back and attach it or send anyway. Other messages send as soon as you choose Send.
+
+### Where did a message from a new sender go?
+
+Open the review count in your iPhone inbox to read held messages and decide which domains to allow. You can do this even at Inbox Zero. If you already allowed the sender on another device, open both updated apps online and check whether **Unread only** is hiding a message you’ve read.
+
+### What happens when I reach Inbox Zero?
+
+Once Buddha Mail confirms that your inbox is clear, one of two illustrations appears. The next time you clear it, the scene changes. Filtering or hiding a list of messages won’t trigger it.
+
+### Can I switch from Lumen Mail?
+
+Yes. Quit the previous app before you start Buddha Mail. On the same device, the new version keeps the previous profile and credential identifiers. Keep your existing app data and Keychain entries. For iPhone, sign with the same team and bundle identifier when updating.
+
+### Can I use Apple Notes and Reminders?
+
+On Mac, use Notes and Tasks to work with Apple Notes and Reminders. Windows and Linux open them on iCloud.com. On iPhone, a message’s More menu lets you create a reminder or share the message to Notes.
+
+### How do I check a download?
+
+Save the checksums beside your download. In that folder, run `shasum -a 256 FILENAME` on Mac, `sha256sum FILENAME` on Linux or `Get-FileHash FILENAME -Algorithm SHA256` in PowerShell. Substitute the downloaded filename and compare the entire result with its entry in SHA256SUMS.txt. Stop if they differ.
+
+### Can I install from Terminal?
+
+On Mac or Linux, save the [terminal installer](downloads/install.sh), the desktop package and the checksums in Downloads. Verify both files first. Quit the app and install the Linux dependencies if applicable. Run the command for your system as your usual user.
+
+**Mac**
+
+```sh
+cd "$HOME/Downloads" && bash install.sh Buddha-Mail-{{desktop}}.dmg
+```
+
+This installs in your home Applications folder. If you use the system-wide Applications folder, follow the Finder instructions above.
+
+**Linux**
+
+```sh
+cd "$HOME/Downloads" && bash install.sh Buddha-Mail-{{desktop}}-linux.tar.gz
+```
+
+### Can I build from source?
+
+The iPhone download contains the Xcode project. Get the [desktop source on GitHub](https://github.com/adrianchatto/lumen-mail). From its root, use Python 3.11 or later. Windows also needs a recent .NET SDK and an internet connection.
+
+**Linux only**
+
+```sh
+python3 desktop/build.py --linux-only
+```
+
+**Windows and Linux**
+
+```sh
+python3 desktop/test_backend.py && python3 desktop/build.py
+```
+
+**Mac with Apple Command Line Tools**
+
+```sh
+cd macOS && ./build.sh --test && ./distribution/package.sh
+```
+
+<!-- footer -->
+Independent iCloud Mail client

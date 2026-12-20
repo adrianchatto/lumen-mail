@@ -3,13 +3,8 @@ import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 
+import { files as packages } from './platforms.mjs';
 const url = process.env.BUDDHA_URL || new URL('./dist/index.html', import.meta.url).href;
-const packages = {
-  Mac: 'Buddha-Mail-1.5.1.dmg',
-  Windows: 'Buddha-Mail-1.5.1-windows-x64.exe',
-  Linux: 'Buddha-Mail-1.5.1-linux.tar.gz',
-  iPhone: 'Buddha-Mail-iPhone-1.3.zip',
-};
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
   for (const width of [1440, 820, 390, 320]) {
@@ -24,7 +19,32 @@ try {
     page.on('response', res => { if (res.status() >= 400) issues.push(res.url()); });
     await page.goto(url);
     await page.evaluate(() => Promise.all(Array.from(document.images, image => image.decode())));
-    assert.equal(await page.locator('h1').textContent(), 'Inbox zero. Inner peace.');
+    assert.ok((await page.locator('h1').textContent()).trim());
+    const tools=page.locator('.toolTabs [role=tab]');
+    const groups=await tools.count();
+    assert.ok(groups>0);
+    for(let i=0;i<groups;i++){
+      await tools.nth(i).click();
+      const panel=page.locator('.toolPanel:visible');
+      assert.equal(await panel.count(),1);
+      assert.equal(await panel.getAttribute('id'),await tools.nth(i).getAttribute('aria-controls'));
+      assert.ok(await panel.locator('h4').count());
+      await fits('tool group '+i);
+    }
+    await tools.last().focus();
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await tools.first().getAttribute('aria-selected'),'true');
+    await page.keyboard.press('End');
+    assert.equal(await tools.last().getAttribute('aria-selected'),'true');
+    await page.keyboard.press('Home');
+    const faq=page.locator('#help details');
+    assert.ok(await faq.count());
+    for(const item of await faq.all()){
+      await item.locator('summary').click();
+      assert.ok(await item.locator('p').first().isVisible());
+      await fits('expanded answer');
+      await item.locator('summary').click();
+    }
     for (const button of await page.locator('#messages button').all()) {
       await button.click();
       const attachment = await page.locator('#reader img').evaluate(async image => { await image.decode(); return image.src; });
@@ -59,8 +79,13 @@ try {
     }
 
     assert.equal(await page.locator('[data-zen=done]').isVisible(),true);
-    for (const action of ['todo','later','done']) await page.locator('[data-zen='+action+']').click();
-    assert.match(await page.locator('#zenExample').innerText(),/1 done · 1 for later · 1 to do/);
+    const count = await page.locator('#zenMessages').evaluate(t=>t.content.childElementCount);
+    for(let i=0;i<count;i++){
+      const action=['todo','later','done'][i%3];
+      await page.locator('[data-zen='+action+']').click();
+    }
+    assert.match(await page.locator('#zenExample').innerText(),/Session complete/);
+    await page.locator('#zenExample img').evaluate(image=>image.decode());
     await page.locator('[data-zen=reset]').click();
     await fits('Zen demo');
     const preview = page.locator('#preview');
@@ -124,6 +149,8 @@ try {
     for (const [i, [name, file]] of Object.entries(packages).entries()) {
       await platforms.nth(i).click();
       assert.equal(await page.locator('#product').innerText(), 'Buddha Mail for ' + name);
+      assert.ok(await page.locator('#how li').count(), 'Missing instructions for ' + name);
+      assert.equal(await page.locator('#download').getAttribute('aria-disabled'),null);
       const href = await page.locator('#download').getAttribute('href');
       assert.equal(new URL(href, url).href, new URL(downloadBase + file, url).href);
       await fits(name);

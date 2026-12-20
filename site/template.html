@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#fcf8ef">
+  <meta name="description" content="{{description}}">
+  <meta property="og:title" content="{{title}}">
+  <meta property="og:description" content="{{description}}">
+  <meta property="og:type" content="website">
+  <title>{{title}}</title>
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="packages.js" defer></script>
+  <script src="main.js" defer></script>
+</head>
+<body id="top">
+<a class="skip" href="#downloads">Skip to downloads</a>
+<header class="wrap">
+  <nav aria-label="Main">
+    <a class="brand" href="#top"><img src="icon.png" width="46" height="46" alt="">Buddha Mail</a>
+    <div class="navlinks" id="links">
+      <a href="#zen">Zen Mode</a><a href="#features">Features</a><a href="#preview" data-zero>Inbox Zero</a><a href="#help">FAQ</a>
+    </div>
+    <a href="#downloads" class="button dark"><span data-icon="download"></span>Download</a>
+    <button class="menu" aria-expanded="false" aria-controls="links" aria-label="Menu"><span data-icon="menu"></span></button>
+  </nav>
+</header>
+<main>
+  <div class="stage">
+    <section class="wrap hero" aria-labelledby="headline">
+      <div class="copy">
+        <span class="zenKicker">{{label}}</span>
+        {{hero}}
+        <div class="actions">
+          <a class="button saffron" href="#downloads"><span data-icon="download"></span>{{primary}}</a>
+          <a class="demo" href="#zen">{{secondary}} <span data-icon="arrow"></span></a>
+        </div>
+        <div class="systems">For <a href="#downloads" data-platform="iPhone">iPhone</a>, <a href="#downloads" data-platform="Mac">Mac</a>, <a href="#downloads" data-platform="Windows">Windows</a> and <a href="#downloads" data-platform="Linux">Linux</a></div>
+      </div>
+      <figure class="art">
+        <img id="scene" class="watercolour" src="stillness.png" width="1536" height="1024" fetchpriority="high" alt="A smiling Buddha meditates by a lotus pond as an envelope floats away.">
+        <figcaption id="scenes" aria-label="Choose an Inbox Zero illustration" role="group">
+          <button data-scene="0" aria-pressed="true"><span data-icon="lotus"></span>Stillness</button>
+          <button data-scene="1" aria-pressed="false"><span data-icon="tea"></span>Tea break</button>
+        </figcaption>
+      </figure>
+    </section>
+    <section id="preview" aria-label="Interactive sample inbox">
+      <div class="window">
+        <div class="bar">
+          <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
+          <div class="window-name">Buddha Mail</div>
+          <span class="sample">Sample inbox</span>
+          <button id="clear-inbox"><span data-icon="lotus"></span>Clear inbox</button>
+          <button id="reset-inbox" hidden><span data-icon="reset"></span>Reset demo</button>
+        </div>
+        <div class="workspace">
+          <aside class="sidebar" aria-label="Demo mailboxes">
+            <div class="cloud"><span data-icon="cloud"></span> iCloud</div>
+            <div id="folders"></div>
+          </aside>
+          <div class="inbox" id="inbox">
+            <div class="list">
+              <div class="list-title"><h2 id="box-title">Inbox</h2><span id="box-total"></span>
+                <button class="tool" id="search-toggle" title="Search this folder" aria-label="Search this folder" aria-expanded="false"><span data-icon="search"></span></button>
+              </div>
+              <input id="search" hidden type="search" aria-label="Search sample messages" placeholder="Search messages">
+              <div id="messages" role="group" aria-label="Sample messages"></div>
+            </div>
+            <article id="reader" aria-live="polite"></article>
+          </div>
+          <section id="sample-files" aria-labelledby="files-title" hidden>
+            <h2 id="files-title">Pinned files</h2>
+            <div id="file-grid" aria-live="polite"></div>
+          </section>
+          <div id="zero" hidden>
+            <img class="watercolour" id="zero-image" src="stillness.png" width="1536" height="1024" alt="">
+            <h2 tabindex="-1">Inbox zero. <em>Inner peace.</em></h2>
+            <div role="group" aria-label="Change the Inbox Zero scene" class="zero-switch">
+              <button data-scene="0" aria-pressed="true"><span data-icon="lotus"></span>Stillness</button>
+              <button data-scene="1" aria-pressed="false"><span data-icon="tea"></span>Tea break</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <dialog id="attachment" aria-labelledby="attachment-name">
+        <div class="file-bar">
+          <strong id="attachment-name"></strong>
+          <button class="tool" id="close-attachment" aria-label="Close preview" autofocus><span data-icon="close"></span></button>
+        </div>
+        <img src="tea.png" alt="">
+        <div class="file-bar">
+          <span id="attachment-source"></span>
+          <button class="pin-file" id="pin-attachment"></button>
+        </div>
+      </dialog>
+      <p class="hint" id="hint" role="status">{{hint}}</p>
+    </section>
+  </div>
+  <section id="zen" class="wrap zenStory" aria-labelledby="zenHeading">
+    <div>
+      <span class="zenKicker">Zen Mode</span>
+      {{zen}}
+      <a href="#features" class="demo">Explore the tools <span data-icon="arrow"></span></a>
+    </div>
+    <div class="zenSample">
+      <div class="zenSampleHead"><span data-icon="lotus"></span> Try Zen Mode <small>Sample mail</small></div>
+      <template id="zenMessages">{{examples}}</template>
+      <div aria-live="polite" id="zenExample"></div>
+      <div class="zenActions">
+        <button type="button" data-zen="done">Done</button>
+        <button type="button" data-zen="later">Later</button>
+        <button type="button" data-zen="todo">To do</button>
+        <button type="button" data-zen="reset" hidden>Try again</button>
+      </div>
+    </div>
+  </section>
+  <section id="features" aria-labelledby="toolsHeading">
+    <div class="wrap">
+      {{toolIntro}}
+      <div class="toolTabs" role="tablist" aria-labelledby="toolsHeading" hidden>{{tabs}}</div>
+      {{panels}}
+    </div>
+  </section>
+  <section class="wrap features" id="everyday" aria-labelledby="less">
+    {{everyday}}
+  </section>
+  <section id="downloads" aria-labelledby="get">
+    <div class="wrap">
+      {{downloads}}
+      {{guides}}
+      <noscript><p><a href="https://github.com/adrianchatto/lumen-mail/releases/latest">Download Buddha Mail from GitHub</a></p></noscript>
+      <div id="platforms" role="group" aria-label="Device">
+        <button aria-pressed="true">Mac</button><button aria-pressed="false">Windows</button><button aria-pressed="false">Linux</button><button aria-pressed="false">iPhone</button>
+      </div>
+      <div class="guide">
+        <div class="package">
+          <img src="icon.png" width="72" height="72" alt="">
+          <h3 id="product"></h3><p id="version"></p>
+          <a class="button saffron" id="download" download></a>
+          <a href="downloads/SHA256SUMS.txt" id="sums" download>Download SHA-256 checksums</a>
+        </div>
+        <div id="how" aria-live="polite"></div>
+      </div>
+    </div>
+  </section>
+  <section class="wrap faq" id="help" aria-labelledby="questions">
+    {{faq}}
+  </section>
+</main>
+<footer class="wrap"><a href="#top" class="brand"><img src="icon.png" width="38" height="38" alt="">Buddha Mail</a><span>{{footer}}</span><a href="#downloads">Downloads <span data-icon="arrow"></span></a></footer>
+</body>
+</html>

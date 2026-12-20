@@ -9,6 +9,10 @@ on:
         default: ''
   push:
     branches: [main]
+    paths-ignore:
+      - 'site/**'
+      - '.github/workflows/website.yml'
+      - 'README.md'
 permissions:
   contents: read
 jobs:
@@ -22,6 +26,11 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - name: Build the website from Markdown
+        run: npm ci --ignore-scripts && npm run build
       - name: Smoke test the isolated public site
         run: |
           set -euo pipefail

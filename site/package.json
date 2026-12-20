@@ -3,10 +3,17 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build": "node build.mjs",
+    "prestart": "npm run build",
     "start": "node server.mjs",
-    "test": "node test.mjs",
+    "test": "npm run build && node --test content.test.mjs && node test.mjs",
     "refresh": "node refresh.mjs",
-    "previews": "node capture.mjs"
+    "previews": "npm run build && node capture.mjs"
   },
-  "devDependencies": {"playwright-core": "1.66.1"}
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  },
+  "dependencies": {
+    "markdown-it": "15.1.1"
+  }
 }

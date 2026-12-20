@@ -3,7 +3,12 @@
 !nginx.conf
 !dist/
 dist/*
-!dist/index.html
+!package.json
+!package-lock.json
+!build.mjs
+!platforms.mjs
+!template.html
+!content.md
 !dist/main.js
 !dist/packages.js
 !dist/style.css

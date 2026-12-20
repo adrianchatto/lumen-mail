@@ -2,6 +2,9 @@
 const $ = selector => document.querySelector(selector);
 const all = selector => [...document.querySelectorAll(selector)];
 const paths = {
+  desk: 'M3 4h18v13H3zM12 17v4m-5 0h10',
+  draft: 'M14 5l5 5M4 20l4-1L21 6l-4-4L4 15zM13 20h8',
+  steps: 'M3 19h6v-5h6V9h6V4',
   download: 'M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4',
   arrow: 'M3 12h17m-6-6 6 6-6 6',
   reset: 'M3 10a9 9 0 1 1 1 7M3 4v6h6',
@@ -20,6 +23,34 @@ const paths = {
 };
 const icon = name => '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="'+paths[name]+'"/></svg>';
 all('[data-icon]').forEach(el => { el.innerHTML = icon(el.dataset.icon); });
+
+// All panels are readable before JavaScript and with scripts turned off.
+const toolTabs = all('.toolTabs [role="tab"]');
+function selectTool(index, focus=false) {
+  toolTabs.forEach((tab,i) => {
+    const selected = i===index;
+    const panel = document.getElementById(tab.getAttribute('aria-controls'));
+    tab.tabIndex = selected ? 0 : -1;
+    tab.setAttribute('aria-selected',String(selected));
+    panel.setAttribute('role','tabpanel');
+    panel.setAttribute('aria-labelledby',tab.id);
+    panel.tabIndex = 0;
+    panel.hidden = !selected;
+  });
+  if (focus) toolTabs[index].focus({preventScroll:true});
+}
+toolTabs.forEach((tab,i) => {
+  tab.onclick = () => selectTool(i);
+  tab.onkeydown = event => {
+    const n=toolTabs.length;
+    const next={ArrowLeft:(i+n-1)%n,ArrowRight:(i+1)%n,Home:0,End:n-1}[event.key];
+    if (next===undefined) return;
+    event.preventDefault();
+    selectTool(next,true);
+  };
+});
+selectTool(0);
+$('.toolTabs').hidden=false;
 
 const menu = $('.menu');
 function openMenu(isOpen) {
@@ -102,6 +133,7 @@ function avatar(m) {
   const initials = m.content[0].split(' ').map(part => part[0]).join('').slice(0,2);
   return '<span class="avatar a'+m.id+'">'+initials+'</span>';
 }
+const previewHint = $('#hint').innerHTML;
 function render() {
   const count = visibleIn('Inbox').length;
   const zero = box === 'Inbox' && count === 0;
@@ -113,7 +145,7 @@ function render() {
   $('#clear-inbox').hidden = count === 0;
   $('#reset-inbox').hidden = count !== 0;
   $('#hint').innerHTML = !count ? 'Your sample inbox is clear. <strong>Reset demo</strong> brings the messages back.' :
-    'Try archiving a message, or choose <strong>Clear inbox</strong> to see Inbox Zero.';
+    previewHint;
   if (box === 'Files') {
     const files = visibleIn('Files');
     $('#file-grid').innerHTML = files.map(fileCard).join('') ||
@@ -188,33 +220,17 @@ $('#search-toggle').onclick = () => {
   $('#search-toggle').setAttribute('aria-expanded',String(!search.hidden));
   if (search.hidden) { search.value = ''; render(); } else search.focus();
 };
-$('#try').onclick = reset;
+
 $('[data-zero]').onclick = clearSample;
 $('#clear-inbox').onclick = () => { clearSample(); $('#zero h2').focus({preventScroll:true}); };
 $('#reset-inbox').onclick = () => { reset(); $('#clear-inbox').focus({preventScroll:true}); };
 reset();
 
 const guides = {
-  Mac: ['1.5.1','Universal DMG','Buddha-Mail-1.5.1.dmg','Download for Mac',
-    'macOS 13 or later on Apple silicon or Intel. The mail runtime is included.',[
-      'Quit any previous version, check the download against the checksums and open the DMG in Finder.',
-      'Drag Buddha Mail to Applications. Eject the disk image and open the installed app.',
-      'This build is locally signed and has no Apple notarisation. If blocked, review <a href="https://support.apple.com/en-us/102445">Apple’s guidance</a> and verify the source before approving it. Keep your existing Keychain entries.']],
-  Windows: ['1.5.1','x64 EXE','Buddha-Mail-1.5.1-windows-x64.exe','Download for Windows',
-    '64-bit Windows 10 or 11 with .NET Framework 4.8 and the <a href="https://developer.microsoft.com/en-us/microsoft-edge/webview2/">Edge WebView2 Evergreen Runtime</a>.',[
-      'Quit any previous version. This installer is unsigned. In PowerShell, compare the result with the supplied checksum before running it.<pre>Get-FileHash .\\Buddha-Mail-1.5.1-windows-x64.exe -Algorithm SHA256</pre>',
-      'Run the verified EXE and confirm installation for your current Windows account.',
-      'Open Buddha Mail from the Start menu. If WebView2 is missing, install the Evergreen Runtime from Microsoft.']],
-  Linux: ['1.5.1','TAR.GZ','Buddha-Mail-1.5.1-linux.tar.gz','Download for Linux',
-    'Ubuntu 24.04 or Debian 12 with a graphical desktop and an unlocked keyring.',[
-      'Install the desktop dependencies in Terminal.<pre>sudo apt-get update &amp;&amp; sudo apt-get install -y python3 python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-poppler-0.18 python3-gi-cairo python3-cryptography libsecret-tools gnome-keyring</pre>',
-      'Save the package and checksums together. Quit any previous version and run as your regular user in a fresh folder.<pre>grep "  Buddha-Mail-1.5.1-linux.tar.gz$" SHA256SUMS.txt | sha256sum -c - &amp;&amp;\ntar -xzf Buddha-Mail-1.5.1-linux.tar.gz &amp;&amp;\nsh Buddha-Mail-1.5.1/install.sh</pre>',
-      'Open Buddha Mail from Applications. After installing a new desktop keyring, you may need to sign out and back in.']],
-  iPhone: ['1.3','Xcode project','Buddha-Mail-iPhone-1.3.zip','Get iPhone project',
-    'You’ll need a Mac with Xcode, an Apple Account and an iPhone running iOS 17 or later.',[
-      'On your Mac, check the ZIP against the checksums and unzip it. Open BuddhaMail.xcodeproj in Xcode.',
-      'Select the BuddhaMail target. Under Signing &amp; Capabilities, select your Apple development team. Keep the same bundle ID and team when updating.',
-      'Connect your iPhone, select it as the destination and press ⌘R. The included Start Here guide covers device setup and signing.']]
+  Mac: ['Universal DMG','Download for Mac'],
+  Windows: ['x64 EXE','Download for Windows'],
+  Linux: ['TAR.GZ','Download for Linux'],
+  iPhone: ['Xcode project','Get iPhone project']
 };
 // Published checkouts use the release. A locally packaged site supplies a relative directory.
 const downloadBase = window.buddhaDownloadBase || 'downloads/';
@@ -222,7 +238,9 @@ for (const a of all('a[href^="downloads/"]')) a.href = downloadBase + a.getAttri
 const platforms = all('#platforms button');
 function selectPlatform(name) {
   platforms.forEach(b => b.setAttribute('aria-pressed',String(b.textContent===name)));
-  const [version,format,file,cta,requires,steps] = guides[name];
+  const [format,cta] = guides[name];
+  const guide = $('#guide-'+name);
+  const {version,file} = guide.dataset;
   const size = window.buddhaPackages[file];
   $('#product').textContent = 'Buddha Mail for '+name;
   $('#version').textContent = version+' · '+format+(size?' · '+size:'');
@@ -237,12 +255,12 @@ function selectPlatform(name) {
     download.setAttribute('aria-disabled','true');
   }
   $('#sums').hidden = !size;
-  $('#how').innerHTML = '<h3>'+(name==='iPhone'?'Build for iPhone':'Install on '+name)+'</h3><p>'+requires+'</p><ol>'+steps.map(s=>'<li>'+s+'</li>').join('')+'</ol>';
+  $('#how').replaceChildren(guide.content.cloneNode(true));
   $('#how').querySelectorAll('pre').forEach(pre => {
     const b = document.createElement('button');
     b.textContent = 'Copy command';
     b.onclick = async () => {
-      try { await navigator.clipboard.writeText(pre.textContent); b.textContent = 'Copied'; }
+      try { await navigator.clipboard.writeText(pre.textContent.trimEnd()); b.textContent = 'Copied'; }
       catch { b.textContent = 'Select and copy manually'; }
     };
     pre.after(b);
@@ -254,11 +272,9 @@ selectPlatform(/iPhone|iPad/.test(navigator.userAgent)?'iPhone':/Windows/.test(n
 
 // This self-contained example never talks to a mailbox.
 (() => {
-  const examples = [
-    ['Maya Patel', 'A table for Thursday', 'Can you confirm whether 7 pm works? I’ll book the table this afternoon.'],
-    ['Jamie Wright', 'The print proofs are ready', 'Could you look over the cover before we send it to the printer on Friday?'],
-    ['The garden team', 'Saturday morning', 'We’re meeting at the allotment at ten. Bring a mug for tea.']
-  ];
+  const examples = [...$('#zenMessages').content.children].map(article =>
+    [...article.children].map(el => el.textContent)
+  );
   const panel = document.querySelector('#zenExample');
   let index = 0, later = 0, todo = 0;
   function paint() {
