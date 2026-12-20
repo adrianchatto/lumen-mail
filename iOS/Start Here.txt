@@ -1,4 +1,4 @@
-BUDDHA MAIL FOR IPHONE    •    1.2.1 (build 7)
+BUDDHA MAIL FOR IPHONE    •    1.3 (build 8)
 Inbox zero. Inner peace.
 
 Install or update from your Mac
@@ -72,3 +72,13 @@ https://developer.apple.com/help/account/basics/about-your-developer-account
 
 App-specific passwords
 https://support.apple.com/en-us/102654
+
+Zen Mode
+
+In Settings, choose Zen Mode under Mail experience, or tap the lotus in the inbox toolbar. Classic is the default. Customise Zen Mode lets you switch individual tools off. Switching back to Classic keeps your saved work.
+
+Open My day to choose a focus session, resume a draft or review your follow-ups. Today puts a message ahead of suggestions. To do saves a reminder that remains after you read the message. Done & archive completes the reminder after a successful move. Swipe right on an inbox message and choose At desk to bring it to the attention of the desktop app without forwarding it.
+
+Zen switches and timing sync via the Buddha Mail Settings folder in iCloud Mail. Leave that folder in place. VIPs, follow-ups, saved steps and drafts stay on this device. Follow-ups appear in My day and never send email. Reply detection checks the thread headers of downloaded inbox messages. Pull down to release a quiet batch.
+
+Find next step uses on-device AI on supported devices when available. Otherwise, edit a line from the message or write your own. Always review suggestions before saving.

@@ -58,6 +58,7 @@ struct ReaderView:View {
                 ScrollView{
                     VStack(alignment:.leading,spacing:18){
                         if m.isInbox {classification(m)}
+                        if m.isInbox && store.prefs.zen.options.enabled { ZenReaderTools(message:m) }
                         Text(verbatim:m.subject).font(.title2.bold()).textSelection(.enabled)
                         HStack(spacing:12){
                             Avatar(name:m.sender)
@@ -247,6 +248,10 @@ struct ComposeView:View {
                 if copies {
                     recipient("Cc",$draft.cc)
                     recipient("Bcc",$draft.bcc)
+                }
+                if store.zen(.wait) {
+                    Toggle("Follow up in \(store.prefs.zen.options.days) days if no reply",isOn:Binding(get:{ draft.trackReply ?? true },set:{ draft.trackReply=$0 }))
+                        .font(.footnote).padding(.vertical,4)
                 }
                 TextField("Subject",text:$draft.subject).font(.headline).padding(.vertical,12)
                 Divider()

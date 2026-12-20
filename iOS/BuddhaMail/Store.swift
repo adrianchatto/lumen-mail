@@ -69,6 +69,11 @@ enum InboxZeroScene: String {
 @MainActor final class InboxStore:ObservableObject {
     @Published private(set) var fileShelf = FileShelf()
     @Published var prefs=Preferences()
+    @Published var zenSession: ZenSession?
+    @Published var zenSummary: String?
+    @Published var zenSyncWarning = false
+    private var zenWriting = false
+    private var zenLoaded = false
     @Published var demo=false
     @Published var user=""
     @Published var folder:Mailbox = .inbox
@@ -145,7 +150,7 @@ enum InboxZeroScene: String {
         return candidates.filter { message in
             if term.isEmpty && folder == .pins && !pinned(message) { return false }
             if term.isEmpty && folder == .snoozed && !snoozed(message) { return false }
-            if folder == .inbox && term.isEmpty && (snoozed(message) || reviewStatus(message) != .allowed) { return false }
+            if folder == .inbox && term.isEmpty && (snoozed(message) || reviewStatus(message) != .allowed || isHeld(message)) { return false }
             return !unread || !message.read
         }.sorted { $0.date > $1.date }
     }
@@ -164,6 +169,7 @@ enum InboxZeroScene: String {
                 cached.read = message.read
                 cached.flagged = message.flagged
                 cached.snoozeKeyword = message.snoozeKeyword
+                cached.desk=message.desk; cached.replyIDs=message.replyIDs
                 matched[message.id] = cached
             } else { matched[message.id] = message }
         }
@@ -239,7 +245,10 @@ enum InboxZeroScene: String {
                 folder = .inbox
                 loadCache()
                 accept(page, box: .inbox, older: false, name: nil)
-                if (try? await imap.discoverFolders()) != nil { customFolders = imap.folders }
+                if (try? await imap.discoverFolders()) != nil {
+                    customFolders = imap.folders
+                    await syncZen(imap)
+                }
                 await syncSenderDecisions(using: imap)
             }
             return true
@@ -288,6 +297,7 @@ enum InboxZeroScene: String {
         pendingMove = nil
         undoReview = nil
         undoTitle = nil
+        zenSession=nil; zenSummary=nil; zenSyncWarning=false; zenLoaded=false
         customFolder = nil
         fileShelf = FileShelf()
         inboxComplete = false
@@ -337,6 +347,7 @@ enum InboxZeroScene: String {
             existing.read = row.read
             existing.flagged = row.flagged
             existing.snoozeKeyword = row.snoozeKeyword
+            existing.desk=row.desk; existing.replyIDs=row.replyIDs
             return existing
         }
         previous = page.before
@@ -349,7 +360,7 @@ enum InboxZeroScene: String {
         }
         persistCache()
     }
-    func refresh(older: Bool = false) async {
+    func refresh(older: Bool = false, quiet: Bool = false) async {
         guard let login, !busy, folder != .drafts, path.isEmpty, composer == nil else { return }
         let box = folder.source, name = customFolder, token = session
         let limit = older ? previous : nil, expected = older ? validity : nil
@@ -362,11 +373,20 @@ enum InboxZeroScene: String {
                 let page = try await imap.page(box, before: limit, expected: expected,
                                                serverFolder: name, expectedPath: expectedPath)
                 guard token == session, !Task.isCancelled else { return }
+                if mainInbox && !older {
+                    let pins=Set(page.rows.filter { pinned($0) }.map(\.id))
+                    prefs.zen.reconcile(page.rows,seen:Set(mail.map(\.id)),quiet:quiet && zenLoaded,pinned:pins)
+                    zenLoaded=true
+                    save()
+                }
                 accept(page, box: box, older: older, name: name)
                 if mainInbox { await migrateSnoozes(in: page.rows, using: imap) }
                 reportSync("success")
                 if mainInbox {
-                    if !older, (try? await imap.discoverFolders()) != nil { customFolders = imap.folders }
+                    if !older, (try? await imap.discoverFolders()) != nil {
+                        customFolders = imap.folders
+                        await syncZen(imap)
+                    }
                 } else { customFolders = imap.folders }
                 if !older { await syncSenderDecisions(using: imap) }
             }
@@ -429,6 +449,7 @@ enum InboxZeroScene: String {
             let wake = Date().addingTimeInterval(Double(hours) * 3_600)
             if demo {
                 for message in inbox {
+                    if !snoozed(message) { noteSnooze(message) }
                     prefs.snoozes[message.id] = snoozed(message) ? nil : wake
                     if path.last == message.id { path.removeLast() }
                 }
@@ -442,6 +463,7 @@ enum InboxZeroScene: String {
                 try await MailClient(login: login).imap(discover: false) { imap in
                     for message in inbox {
                         let keyword = try await imap.setSnooze(message, wake: snoozed(message) ? nil : wake)
+                        if !snoozed(message) { noteSnooze(message) }
                         applySharedSnooze(keyword, to: message)
                         if path.last == message.id { path.removeLast() }
                     }
@@ -476,7 +498,7 @@ enum InboxZeroScene: String {
         }
     }
 
-    func move(_ rows: [Message], to target: Mailbox, custom name: String? = nil) {
+    func move(_ rows: [Message], to target: Mailbox, custom name: String? = nil, completeStep: Bool=false) {
         guard !busy else { return }
         guard pendingMove == nil else {
             notice = "Finish or undo the current move first."
@@ -496,7 +518,7 @@ enum InboxZeroScene: String {
             guard !Task.isCancelled else { return }
             pendingMove = nil
             undoTitle = nil
-            await perform(eligible, target: target, name: name, read: nil)
+            await perform(eligible, target: target, name: name, read: nil,completeStep:completeStep)
             await refresh()
         }
     }
@@ -507,7 +529,7 @@ enum InboxZeroScene: String {
         undoReview = nil
         undoTitle = nil
     }
-    private func perform(_ rows: [Message], target: Mailbox?, name: String?, read: Bool?) async {
+    private func perform(_ rows: [Message], target: Mailbox?, name: String?, read: Bool?, completeStep: Bool=false) async {
         guard !Task.isCancelled, signedIn else { return }
         let latest = rows.map { row in
             guard let current = message(row.id), current.sourceServerPath == row.sourceServerPath else { return row }
@@ -551,6 +573,8 @@ enum InboxZeroScene: String {
                     if name == nil && target == .archive && prefs.archiveMarksRead { copy.read = true }
                     mail.append(copy)
                 }
+                if completeStep && target == .archive { self.completeStep(item.id) }
+                prefs.zen.snoozes[item.id] = nil; prefs.zen.deferred[item.id] = nil
                 prefs.pins[item.id] = nil
                 prefs.snoozes[item.id] = nil
                 if path.last == item.id { path.removeLast() }
@@ -705,7 +729,7 @@ enum InboxZeroScene: String {
     }
 
     func refreshWhileActive() async {
-        if path.isEmpty && composer == nil && folder != .drafts { await refresh() }
+        if path.isEmpty && composer == nil && folder != .drafts && zenSession == nil { await refresh(quiet:true) }
         else if !busy { await syncSenderDecisions() }
     }
     func addAlias(_ value: String) -> Bool {
@@ -733,8 +757,126 @@ enum InboxZeroScene: String {
         keep(draft)
         var outgoing = draft
         if outgoing.from == nil { outgoing.from = defaultSender }
-        let saved = try await MailClient(login: login).send(outgoing, aliases: prefs.aliases)
+        let saved = try await MailClient(login: login).send(outgoing, aliases: prefs.aliases) { id in
+            if self.zen(.wait), draft.trackReply != false {
+                let deadline = Date().addingTimeInterval(Double(self.prefs.zen.options.days)*86_400)
+                self.prefs.zen.waiting.append(ZenEntry(id:id,subject:draft.subject.isEmpty ? "(No subject)" : draft.subject,due:deadline))
+                self.save()
+            }
+        }
+        if let current=zenCurrent, !current.mid.isEmpty, current.mid == draft.inReplyTo { advanceZen() }
         discard(draft)
         return saved
     }
+}
+
+struct ZenSession {
+    var ids: [String]
+    var index = 0
+    var end: Date?
+}
+extension InboxStore {
+    func zen(_ feature: ZenFeature) -> Bool { prefs.zen.options.has(feature) }
+    func updateZen(_ change: (inout ZenOptions) -> Void) {
+        var value=prefs.zen.options
+        change(&value)
+        guard value != prefs.zen.options else { return }
+        value.revision=max(value.revision+1,Int64(Date().timeIntervalSince1970*1000))
+        prefs.zen.options=value; prefs.zen.pending=true
+        if !zen(.quiet) { prefs.zen.deferred.removeAll() }
+        if !value.enabled { zenSession=nil; zenSummary=nil }
+        save()
+    }
+    func uploadZen() async {
+        guard !zenWriting, prefs.zen.pending, let login, !demo, !offline else { return }
+        let token=session
+        do {
+            try await MailClient(login:login).imap { imap in
+                guard token == session else { return }
+                await syncZen(imap)
+            }
+        } catch { if token==session { zenSyncWarning=true } }
+    }
+    private func syncZen(_ imap: IMAP) async {
+        guard !zenWriting, prefs.zen.pending || imap.hasZenFolder else { return }
+        zenWriting=true; defer { zenWriting=false }
+        let token=session
+        let sent=prefs.zen.pending ? prefs.zen.options : nil
+        do {
+            let value=try await imap.zenPreferences(sent)
+            guard token==session else { return }
+            if let sent, sent==prefs.zen.options, value==sent { prefs.zen.pending=false }
+            if let value { prefs.zen.receive(value) }
+            if !prefs.zen.options.enabled { zenSession=nil; zenSummary=nil }
+            zenSyncWarning=false; save()
+        } catch { if token==session { zenSyncWarning=true } }
+    }
+    func isHeld(_ m: Message) -> Bool { prefs.zen.held(m,pinned:pinned(m)) }
+    var nextZenWake: Date? {
+        guard prefs.zen.options.enabled else { return nil }
+        return (Array(prefs.zen.deferred.values)+prefs.zen.waiting.compactMap(\.due)).filter { $0 > Date() }.min()
+    }
+    var zenRows: [Message] {
+        mail.filter { $0.isInbox && !snoozed($0) && !isHeld($0) && reviewStatus($0) == .allowed }.sorted { $0.date > $1.date }
+    }
+    var priorities: [ZenEntry] {
+        let saved=prefs.zen.todos.filter { entry in
+            guard let row=message(entry.id) else { return true }
+            return !isHeld(row) && !snoozed(row) && reviewStatus(row) == .allowed
+        }.sorted { ($0.priority ?? .distantPast) > ($1.priority ?? .distantPast) }
+        func score(_ m: Message) -> Int {
+            (m.desk == true ? 8 : 0) + (pinned(m) ? 4 : 0) + (group(m) == .people ? 2 : 0) + (m.read ? 0 : 1)
+        }
+        let chosen=Set(saved.map(\.id))
+        let suggested=zenRows.filter { !chosen.contains($0.id) }.sorted { score($0)>score($1) }.map { ZenEntry(id:$0.id,subject:$0.subject,mid:$0.mid) }
+        return Array((saved+suggested).prefix(3))
+    }
+    func todo(_ m: Message) -> ZenEntry? { prefs.zen.todos.first { $0.id==m.id } }
+    func keepStep(_ m: Message, priority: Bool=false, note: String?=nil) {
+        var item=todo(m) ?? ZenEntry(id:m.id,subject:m.subject,mid:m.mid)
+        if priority { item.priority=item.priority == nil ? Date() : nil }
+        if let note { item.note=String(note.prefix(200)); item.priority=Date() }
+        prefs.zen.todos.removeAll { $0.id==item.id }
+        prefs.zen.todos.insert(item,at:0)
+        save()
+    }
+    func completeStep(_ id: String) {
+        prefs.zen.todos.removeAll { $0.id==id }
+        save()
+    }
+    func noteSnooze(_ m: Message) {
+        if zen(.smart) { prefs.zen.snoozes[m.id,default:0]+=1 }
+    }
+    func handOff(_ m: Message) async {
+        guard m.isInbox,!busy,!offline else { notice="Refresh the inbox and try again."; return }
+        let on=m.desk != true
+        busy=true; defer { busy=false }
+        do {
+            if let login { try await MailClient(login:login).imap(discover:false) { try await $0.desk(m,on:on) } }
+            else if !demo { return }
+            guard var row=message(m.id) else { return }
+            row.desk=on; update(row);persistCache()
+            if zenCurrent?.id==m.id { advanceZen() }
+        } catch { notice=error.localizedDescription }
+    }
+    var zenCurrent: Message? {
+        guard zen(.focus),let s=zenSession,s.ids.indices.contains(s.index) else { return nil }
+        return message(s.ids[s.index])
+    }
+    func beginZen(timed: Bool) {
+        let rows=zenRows, ids=rows.map(\.id)
+        let chosen=zen(.today) ? priorities.map(\.id).filter(ids.contains) : []
+        let batch=chosen+ids.filter { !chosen.contains($0) }
+        guard !batch.isEmpty else { zenSummary="There’s nothing in this batch."; return }
+        zenSummary=nil; path=[]
+        zenSession=ZenSession(ids:batch,end:timed ? Date().addingTimeInterval(300) : nil)
+    }
+    func advanceZen() {
+        guard var value=zenSession else { return }
+        let remaining=Set(zenRows.map(\.id))
+        repeat { value.index+=1 } while value.index<value.ids.count && !remaining.contains(value.ids[value.index])
+        if value.index>=value.ids.count { endZen("You reached the end of this batch. Take a breath.") }
+        else { zenSession=value }
+    }
+    func endZen(_ text: String) { zenSession=nil; zenSummary=text }
 }

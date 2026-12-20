@@ -6,10 +6,10 @@ import { join } from 'node:path';
 const here = fileURLToPath(new URL('.',import.meta.url));
 const root = join(here,'dist','downloads');
 const packages = {
-  'Buddha-Mail-1.4.1.dmg':'../macOS/build',
-  'Buddha-Mail-1.4.1-linux.tar.gz':'../desktop/build/artifacts',
-  'Buddha-Mail-1.4.1-windows-x64.exe':'../desktop/build/artifacts',
-  'Buddha-Mail-iPhone-1.2.1.zip':'../iOS/build',
+  'Buddha-Mail-1.5.0.dmg':'../macOS/build',
+  'Buddha-Mail-1.5.0-linux.tar.gz':'../desktop/build/artifacts',
+  'Buddha-Mail-1.5.0-windows-x64.exe':'../desktop/build/artifacts',
+  'Buddha-Mail-iPhone-1.3.zip':'../iOS/build',
   'install.sh':'..'
 };
 mkdirSync(root,{recursive:true});

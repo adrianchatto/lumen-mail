@@ -44,6 +44,7 @@ async function commitMail(job){
   }
  }catch(e){errors=rows.map(()=>e.message||String(e))}
  if(op==='move'){
+  zen.moved(rows.filter(m=>success.has(key(m))),target,job.completeTask);
   for(const id of success){delete state.snooze[id];delete state.pins[id]}
   state.rows=state.rows.filter(m=>!success.has(key(m)));
   if(searchHits)searchHits=searchHits.filter(m=>!success.has(key(m)));
@@ -80,7 +81,7 @@ async function flushMoves(){
  paintQueue();
  do{await drain()}while(outbox[0]?.ready)
 }
-async function performMail(messages,actionName,target){
+async function performMail(messages,actionName,target,completeTask=false){
  const unique=new Map(messages.filter(m=>m&&m.box!=='Local'&&mailVisible(m)).map(m=>[key(m),m]));
  let rows=[...unique.values()];
  if(!rows.length){toast('Select a message in a mailbox.');return}
@@ -99,7 +100,7 @@ async function performMail(messages,actionName,target){
   rows=rows.filter(m=>m.box!==target);
   if(!rows.length){toast('Already in '+target+'.');return}
  }
- const job={rows,box,selected,op,on,target:target||'',markRead:target==='Archive'&&state.markReadOnArchive!==false,ready:op==='read'};
+ const job={rows,box,selected,op,completeTask,on,target:target||'',markRead:target==='Archive'&&state.markReadOnArchive!==false,ready:op==='read'};
  rows.forEach(m=>pendingRows.set(key(m),job));
  changeEpoch++;
  outbox.push(job);paintQueue();

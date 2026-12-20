@@ -34,6 +34,30 @@ class Tests(unittest.TestCase):
         self.server=Fake(msg.as_bytes())
         f=patch.object(engine,'login',return_value=self.server);f.start();self.addCleanup(f.stop)
     def act(self,a,**p):return engine.request({**self.p,'action':a,**p})
+    def test_zen_preferences(self):
+        folders={engine.ZEN_FOLDER:engine.ZEN_FOLDER}
+        value='1-1790000000000-111111111111-3-30'
+        self.assertIsNone(engine.zen_preferences(self.server,{}))
+        self.assertEqual(engine.zen_preferences(self.server,folders,value),value)
+        payload=self.server.copies[-1][-1]
+        self.assertNotIn(USER.encode(),payload)
+        self.server.fetch=lambda *_:('OK',[(rb'1 (FLAGS (\Draft \Seen)',payload)])
+        self.assertEqual(engine.zen_preferences(self.server,folders),value)
+        self.server.fetch=lambda *_:('OK',[(rb'1 (FLAGS (\Seen)',payload)])
+        self.assertIsNone(engine.zen_preferences(self.server,folders))
+        self.server.fetch=lambda *_:('OK',[(rb'1 (FLAGS (\Draft)',b'Received: outside\r\n'+payload)])
+        self.assertIsNone(engine.zen_preferences(self.server,folders))
+        with self.assertRaises(engine.Problem):engine.zen_preferences(self.server,folders,value+'\r\n')
+        self.assertEqual(engine.display_boxes(folders),[])
+
+    def test_zen_hand_off(self):
+        m=engine.parse(self.server.raw,rb'1 (UID 51 FLAGS (\Seen $BuddhaDesk))','Inbox',51,'31',False)
+        self.assertTrue(m['desk'])
+        self.assertIn(self.p['mid'],m['replyIDs'])
+        self.assertTrue(self.act('batch',op='desk',items=[dict(self.p,on=False)])['results'][0]['ok'])
+        self.assertIn(('STORE','51','-FLAGS.SILENT','($BuddhaDesk)'),self.server.moves)
+        self.assertFalse(self.act('batch',op='desk',items=[dict(self.p,valid='99',on=True)])['results'][0]['ok'])
+
     def test_shared_snooze_flags_round_trip(self):
         flags = {r'\Flagged', '$OtherApp'}
         calls = []

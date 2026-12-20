@@ -5,10 +5,10 @@ import { chromium } from 'playwright-core';
 
 const url = process.env.BUDDHA_URL || new URL('./dist/index.html', import.meta.url).href;
 const packages = {
-  Mac: 'Buddha-Mail-1.4.1.dmg',
-  Windows: 'Buddha-Mail-1.4.1-windows-x64.exe',
-  Linux: 'Buddha-Mail-1.4.1-linux.tar.gz',
-  iPhone: 'Buddha-Mail-iPhone-1.2.1.zip',
+  Mac: 'Buddha-Mail-1.5.0.dmg',
+  Windows: 'Buddha-Mail-1.5.0-windows-x64.exe',
+  Linux: 'Buddha-Mail-1.5.0-linux.tar.gz',
+  iPhone: 'Buddha-Mail-iPhone-1.3.zip',
 };
 const browser = await chromium.launch({ channel: 'chrome', headless: true });
 try {
@@ -58,6 +58,11 @@ try {
       await fits(file);
     }
 
+    assert.equal(await page.locator('[data-zen=done]').isVisible(),true);
+    for (const action of ['todo','later','done']) await page.locator('[data-zen='+action+']').click();
+    assert.match(await page.locator('#zenExample').innerText(),/1 done · 1 for later · 1 to do/);
+    await page.locator('[data-zen=reset]').click();
+    await fits('Zen demo');
     const preview = page.locator('#preview');
     const files = page.locator('#folders [data-box="Files"]');
     const fileCount = () => files.locator('span').textContent();

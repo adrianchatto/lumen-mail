@@ -150,9 +150,37 @@ def decode_mailbox(raw):
     return re.sub(r'&([^-]*)-',sub,value)
 def mailbox_wire(raw):
     return raw.decode('ascii','strict') if isinstance(raw,bytes) else str(raw)
+ZEN_FOLDER = 'Buddha Mail Settings'
+DESK_FLAG = '$BuddhaDesk'
+ZEN_VALUE = re.compile(r'1-[0-9]{13}-[01]{12}-(?:1|2|3|5|7)-(?:15|30|60)')
+
+def zen_record(value):
+    return ('From: Buddha Mail <settings@buddhamail.invalid>\r\n'
+            'Subject: Mail preferences\r\nX-Buddha-Preferences: '+value+
+            '\r\n\r\nApp settings for your devices. No email content is stored here.\r\n').encode('ascii')
+
+def zen_preferences(im, folders, outgoing=None):
+    """Only numeric switches are shared. Never send a message or store mail content."""
+    if outgoing is not None:
+        if not isinstance(outgoing,str) or not ZEN_VALUE.fullmatch(outgoing):
+            raise Problem('Invalid Zen preferences.')
+        if ZEN_FOLDER not in folders:
+            guard(im.create(quote(ZEN_FOLDER)))
+        guard(im.append(quote(ZEN_FOLDER),r'(\Draft \Seen)',None,zen_record(outgoing)))
+        return outgoing
+    if ZEN_FOLDER not in folders: return None
+    if not int(guard(im.select(quote(ZEN_FOLDER),readonly=True))[0]): return None
+    rows=guard(im.fetch('*','(FLAGS BODY.PEEK[]<0.512>)'))
+    for row in rows:
+        if isinstance(row,tuple) and b'\\draft' in row[0].lower() and b'\\deleted' not in row[0].lower():
+            value=email.message_from_bytes(row[1]).get('X-Buddha-Preferences','').strip()
+            if ZEN_VALUE.fullmatch(value) and row[1]==zen_record(value):return value
+    return None
+
 def display_boxes(folders):
     result=[];seen=set()
     for label,wire in folders.items():
+        if wire==ZEN_FOLDER:continue
         canonical=next((alias for alias in MAILBOXES if alias in folders and folders[alias]==wire),None)
         name=canonical or label
         if wire not in seen:
@@ -284,6 +312,8 @@ def parse(raw,flags,folder,uid,valid,partial=False,*,format_body=True):
         files=[f for f,d in rawparts(m)],listMail=bool(headers(m,'List-Unsubscribe') or headers(m,'List-ID')))
     result['htmlAvailable']=html_part is not None
     snooze = snooze_states(flags) if folder == 'Inbox' else []
+    result['desk']=bool(re.search(rb'\bFLAGS *\([^)]*\$BuddhaDesk(?=[ )])',flags,re.I)) if folder=='Inbox' else False
+    result['replyIDs']=re.findall(r'<[^<>\s]{1,500}>',headers(m,'In-Reply-To')+' '+headers(m,'References'))[-30:]
     result['snoozeKeyword'] = snooze[-1][2] if snooze else None
     if format_body and not partial and html_part is not None:
         try:
@@ -320,8 +350,15 @@ def page(im,folders,p):
     wanted=[int(u) for u in uids[-n:]]
     rows=[]
     for i in range(0,len(wanted),20):rows+=read_batch(im,box,wanted[i:i+20],valid)
+    cursor=min(wanted) if wanted else None
+    if box=='Inbox' and p.get('desk') and not query and not p.get('before') and len(uids)>n:
+        # Include older hand-offs without changing normal pagination.
+        try:
+            extra=set(map(int,guard(im.uid('SEARCH',None,'UNDELETED','KEYWORD',DESK_FLAG))[0].split()))-set(wanted)
+            if extra:rows+=read_batch(im,box,sorted(extra)[-20:],valid)
+        except (Problem,imaplib.IMAP4.error):pass
     return dict(rows=sorted(rows,key=lambda a:a['uid'],reverse=True),more=len(uids)>n,boxes=display_boxes(folders),
-                total=count,matched=len(uids),cursor=min(wanted) if wanted else None,valid=valid)
+                total=count,matched=len(uids),cursor=cursor,valid=valid)
 def fetch_one(im,p,valid):
     uid=str(int(p['uid']))
     meta=guard(im.uid('FETCH',uid,'(UID RFC822.SIZE)'))
@@ -376,6 +413,17 @@ def batch(im,folders,p):
             else:
                 valid=selected[1]
                 if expected is not None and str(expected)!=valid:raise Problem('The mailbox changed. Refresh before continuing.')
+            if p['op']=='desk':
+                if box!='Inbox' or folders[box]!='INBOX' or type(item.get('on')) is not bool:
+                    raise Problem('Select a message in Inbox.')
+                snooze_flags(im,uid)  # verify UID and that the row is not deleted
+                guard(im.uid('STORE',uid,'+FLAGS.SILENT' if item['on'] else '-FLAGS.SILENT','('+DESK_FLAG+')'))
+                rows=guard(im.uid('FETCH',uid,'(UID FLAGS)'))
+                row=next((v for v in rows if isinstance(v,bytes) and re.search(rb'\bUID '+uid.encode()+rb'\b',v)),None)
+                if not row or b'\\deleted' in row.lower() or bool(re.search(rb'\$BuddhaDesk(?=[ )])',row,re.I))!=item['on']:
+                    raise Problem('Could not confirm the desktop hand-off. Refresh and retry.')
+                results.append({'ok':True,'desk':item['on']})
+                continue
             if p['op']=='snooze':
                 if box != 'Inbox' or folders[box] != 'INBOX':
                     raise Problem('Snooze is available in Inbox.')
@@ -467,7 +515,7 @@ def send(im,folders,user,pw,p):
         if not existing:guard(im.append(quote(folders['Sent']),'(\\Seen)',imaplib.Time2Internaldate(time.time()),wire))
     except Exception:warn='Sent, but the copy in Sent could not be confirmed.'
     if failed:warn='Sent only to accepted recipients. Rejected: '+', '.join(failed)
-    return dict(ok=True,warning=warn)
+    return dict(ok=True,warning=warn,sentID=str(m['Message-ID']))
 # Immutable sender decisions live in one private IMAP mailbox. Nothing is sent
 # over SMTP or written to an Inbox message. The digest identifies the canonical
 # bytes, not the author. Trust comes from authenticated access to this mailbox,
@@ -598,10 +646,16 @@ def request(p):
     try:
         if action=='domainSync':return sync_domains(im,user,p.get('records'))
         folders=boxes(im)
-        if action=='page':return page(im,folders,p)
+        if action=='zenPreferences':return dict(preferences=zen_preferences(im,folders,p.get('value')))
+        if action=='page':
+            result=page(im,folders,p)
+            if p.get('box')=='Inbox' and not p.get('before') and not p.get('query') and ZEN_FOLDER in folders:
+                try:result['zenPreferences']=zen_preferences(im,folders)
+                except Exception:result['zenError']=True
+            return result
         if action=='send':return send(im,folders,user,pw,p)
         if action=='batch':
-            if p.get('op') not in ('move','read','snooze'):raise Problem('Unknown batch operation.')
+            if p.get('op') not in ('move','read','snooze','desk'):raise Problem('Unknown batch operation.')
             return batch(im,folders,p)
         if action not in ('file','open','move','read','star'):raise Problem('Unknown action.')
         _,valid=select(im,folders,p['box'],action in ('move','read','star'),p['valid'])

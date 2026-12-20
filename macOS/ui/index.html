@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="review.css"><link rel="stylesheet" href="inbox.css"><link rel="stylesheet" href="files.css">
 <script defer src="domains.js"></script><script defer src="mail-reader.js"></script><script defer src="app.js"></script><script defer src="workspace.js"></script><script defer src="actions.js"></script>
 <script defer src="review.js"></script><script defer src="inbox.js"></script>
-<script defer src="gestures.js"></script><script defer src="selection.js"></script><script defer src="organizer.js"></script><script defer src="files.js"></script></head>
+<script defer src="gestures.js"></script><script defer src="selection.js"></script><script defer src="organizer.js"></script><script defer src="files.js"></script><link rel="stylesheet" href="zen.css"><script defer src="zen.js"></script></head>
 <body>
 <aside>
 <div class="drag"></div>
@@ -23,11 +23,11 @@
 <div class="foot" id="account"></div>
 </aside>
 <main>
-<div class="find"><i data-i="search"></i><input type="search" id="search" placeholder="Search mail" spellcheck="false"><kbd>⌘K</kbd></div>
+<div class="find"><i data-i="search"></i><input type="search" id="search" placeholder="Search mail" spellcheck="false"><kbd>⌘K</kbd><button class="icon" id="zenToggle" aria-label="Zen Mode" data-do="zenToggle"></button></div>
 <header class="listHead"><h1 id="heading">Inbox</h1><span id="count"></span><div class="space"></div><button class="icon" data-do="selectMode" title="Select messages" aria-label="Select messages"><i data-i="tasks"></i></button><button class="icon" title="Refresh (⌘R)" data-do="refresh"><i data-i="refresh"></i></button><button id="filter" title="Filter messages" class="icon" data-do="filter"><i data-i="filter"></i></button></header>
 <div id="tabs"></div><div id="notice"></div><div id="bulk" hidden></div><div id="list"></div>
 </main>
-<section id="reader"></section><section id="organizer" hidden></section>
+<div id="zenBar" hidden></div><section id="reader"></section><section id="organizer" hidden></section>
 <div id="pop" hidden></div>
 <div id="overlay" hidden></div>
 <section id="composer" aria-label="Write mail" hidden>
@@ -48,7 +48,7 @@
 <div id="copies" hidden><div class="field"><label for="cc">Cc</label><input id="cc" spellcheck="false"></div><div class="field"><label for="bcc">Bcc</label><input id="bcc" spellcheck="false"></div></div>
 <div class="field subjectLine"><input id="subject" placeholder="Add a subject" aria-label="Subject"></div>
 </div>
-<div id="included"></div>
+<div id="zenCompose"></div><div id="included"></div>
 <textarea id="body" aria-label="Message" placeholder="Write a message…" spellcheck="true"></textarea>
 <div id="quote" hidden>
 <div class="quoteBar"><button data-do="quoteToggle" id="quoteToggle" aria-expanded="false"></button><div class="space"></div><label><input type="checkbox" id="includeQuote" checked> Include in message</label></div>

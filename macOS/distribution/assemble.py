@@ -44,7 +44,7 @@ for d in (bin,res/'ui',libs,licenses):d.mkdir(parents=True)
 info=plistlib.loads((src/'Info.plist').read_bytes())
 (contents/'Info.plist').write_bytes(plistlib.dumps(info))
 for name in ('app.js','gestures.js','index.html','style.css','selection.js','organizer.js','organizer.css','workspace.js','workspace.css','actions.js','domains.js','review.js','review.css','inbox.js','inbox.css','mail-reader.js','files.css','files.js',
-             'stillness.png','tea.png','icon.png'):copy(src/'ui'/name,res/'ui'/name)
+             'zen.js','zen.css','bonsai.png','stillness.png','tea.png','icon.png'):copy(src/'ui'/name,res/'ui'/name)
 for name in ('engine.py','mail_html.py'):copy(src/'src'/name,res/name)
 # Optional personal build setting. Never used for authentication.
 suggestion=os.getenv('BUDDHA_MAIL_SENDER') or os.getenv('LUMEN_SENDER')

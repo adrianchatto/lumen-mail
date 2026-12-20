@@ -34,6 +34,7 @@ final class IMAP {
     var names=[Mailbox:String]()
     private(set) var folders=[String]()
     private var available=true
+    private(set) var hasZenFolder=false
     init(_ wire:MailWire){self.wire=wire}
     func quote(_ s:String)->String {"\""+s.replacingOccurrences(of:"\\",with:"\\\\").replacingOccurrences(of:"\"",with:"\\\"")+"\""}
     func command(_ value:String,literal:Data?=nil,allowFailure:Bool=false) async throws -> Response {
@@ -127,6 +128,8 @@ final class IMAP {
                 if path.caseInsensitiveCompare(box.server) == .orderedSame{names[box]=path}
             }
         }
+        hasZenFolder=selectable.contains(Self.zenFolder)
+        selectable.removeAll { $0 == Self.zenFolder }
         names.merge(special) { _, flagged in flagged }
         let used=Set(names.values)
         folders=Array(Set(selectable.filter{!used.contains($0) && $0.uppercased() != "INBOX"})).sorted {
@@ -190,6 +193,9 @@ final class IMAP {
         let (headers,_)=MIME.split(Data(data.prefix(49_152)))
         message.deliveryAddress=MIME.addresses(headers["x-original-to"] ?? "").first
             ?? MIME.addresses(headers["delivered-to"] ?? "").first
+        message.desk = flags.lowercased().match(#"\$buddhadesk(?=[ )])"#) != nil
+        let refs = (headers["in-reply-to"] ?? "") + " " + (headers["references"] ?? "")
+        message.replyIDs = refs.split(whereSeparator: \.isWhitespace).suffix(30).map(String.init)
         message.serverFolder=serverFolder
         message.sourceServerPath=serverFolder ?? names[folder] ?? folder.server
         if message.isInbox { message.snoozeKeyword = SharedSnooze.states(in: flags).last?.keyword }
@@ -538,7 +544,7 @@ struct MailClient {
         try await session.authenticate(login, discover: discover)
         return try await job(session)
     }
-    func send(_ draft:Draft,aliases:[String]=[]) async throws -> Bool {
+    func send(_ draft:Draft,aliases:[String]=[],submitted: (String)->Void = { _ in }) async throws -> Bool {
         let requested=draft.from?.trimmed ?? ""
         let allowed=[login.user]+aliases
         guard let sender=allowed.first(where:{$0.caseInsensitiveCompare(requested.isEmpty ? login.user:requested) == .orderedSame}) else {
@@ -548,7 +554,53 @@ struct MailClient {
         let wire=StreamWire(smtp:true)
         defer{wire.close()}
         try await SMTP(wire).submit(outgoing,login:login)
+        submitted(outgoing.id)
         do{try await imap{try await $0.fileSent(outgoing)};return true}
         catch{return false}
+    }
+}
+
+extension IMAP {
+    static let zenFolder = "Buddha Mail Settings"
+    static func zenRecord(_ value: ZenOptions) -> Data {
+        let text = "From: Buddha Mail <settings@buddhamail.invalid>\r\nSubject: Mail preferences\r\nX-Buddha-Preferences: " + value.wire + "\r\n\r\nApp settings for your devices. No email content is stored here.\r\n"
+        return Data(text.utf8)
+    }
+    func zenPreferences(_ outgoing: ZenOptions? = nil) async throws -> ZenOptions? {
+        let folder = quote(Self.zenFolder)
+        if let value=outgoing {
+            guard ZenOptions(wire:value.wire) != nil else { throw MailProblem("Invalid Zen preferences.") }
+            if !hasZenFolder {
+                _ = try await command("CREATE " + folder,allowFailure:true)
+            }
+            let bytes=Self.zenRecord(value)
+            _ = try await command("APPEND \(folder) (\\Draft \\Seen) {\(bytes.count)}",literal:bytes)
+            return value
+        }
+        guard hasZenFolder else { return nil }
+        let selected = try await command("EXAMINE " + folder)
+        guard !selected.lines.contains(where: { $0.uppercased() == "* 0 EXISTS" }) else { return nil }
+        let latest = try await command("FETCH * (FLAGS BODY.PEEK[]<0.512>)")
+        guard let (flags,data)=latest.parts.last,flags.lowercased().contains("\\draft"),!flags.lowercased().contains("\\deleted"),
+              let raw=MIME.split(data).0["x-buddha-preferences"],let value=ZenOptions(wire:raw.trimmed),
+              Self.zenRecord(value)==data else { return nil }
+        return value
+    }
+    func desk(_ message: Message, on: Bool) async throws {
+        guard message.isInbox, message.uid>0, message.validity>0 else { throw MailProblem("Refresh Inbox first.") }
+        let path=try sourcePath(message)
+        _ = try await select(.inbox,write:true,expected:message.validity,expectedPath:path)
+        func check() async throws -> Bool {
+            let response=try await command("UID FETCH \(message.uid) (UID FLAGS)")
+            guard let row=response.lines.first(where: { $0.match(#"\bUID (\d+)"#,1).flatMap(Int.init)==message.uid }),
+                  !row.lowercased().contains("\\deleted"),row.match(#"\bFLAGS[ ]*\("#) != nil else {
+                throw MailProblem("This message has moved. Refresh Inbox.")
+            }
+            return row.lowercased().match(#"\$buddhadesk(?=[ )])"#) != nil
+        }
+        if try await check() != on {
+            _ = try await command("UID STORE \(message.uid) "+(on ? "+" : "-")+"FLAGS.SILENT ($BuddhaDesk)")
+            guard try await check() == on else { throw MailProblem("iCloud did not confirm the hand-off. Please try again.") }
+        }
     }
 }

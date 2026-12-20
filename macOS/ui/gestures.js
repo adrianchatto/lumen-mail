@@ -13,7 +13,7 @@ function settings(){
  const options=(side)=>Object.entries(swipeOptions).map(([v,a])=>'<option value="'+v+'" '+(v===preference(side)?'selected':'')+'>'+a[0]+'</option>').join('');
  const line=side=>'<label class="setting"><span class="swipeSample" id="sample-'+side+'"></span><strong>Swipe '+side+'</strong><select id="swipe-'+side+'">'+options(side)+'</select></label>';
  modal('<div class="flex"><strong class="settingsTitle">Settings</strong><div class="space"></div>'+button('close','x','Close settings')+'</div>'+
- '<h3>Swipe actions</h3><p>Swipe across a message with two fingers or drag it with the mouse. Release after the action lights up. Drag the sender’s initials to move mail to a folder.</p>'+
+ zen.settingsPanel()+'<h3>Swipe actions</h3><p>Swipe across a message with two fingers or drag it with the mouse. Release after the action lights up. Drag the sender’s initials to move mail to a folder.</p>'+
  line('left')+line('right')+'<p class="hint">Delete moves mail to Trash. Swipe actions never permanently erase mail.</p>'+
  '<h3>Appearance and behavior</h3><label class="setting"><strong>Theme</strong><select id="theme-choice"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>'+ '<label class="setting"><strong>Mark as read when archiving</strong><input id="mark-read-archive" type="checkbox"></label>'+senderReview.settings()+(window.senderSettings?.()||'')+ '<div class="flex">'+action('resetSwipes','Reset swipes','textBtn')+'<div class="space"></div>'+action('applySettings','Done','primary')+'</div>');
  for(let side of ['left','right']){
@@ -32,8 +32,9 @@ async function applySettings(){
  let old=state.swipes,aliases=state.aliases,prior=state.defaultFrom;
  state.swipes={left:$('swipe-left').value,right:$('swipe-right').value};
  const oldTheme=state.theme,oldMark=state.markReadOnArchive;state.theme=$('theme-choice').value;state.markReadOnArchive=$('mark-read-archive').checked;window.applyTheme?.(state.theme);
- try{await window.saveSenders?.();await save()}catch(e){state.aliases=aliases;state.defaultFrom=prior;if(old)state.swipes=old;else delete state.swipes;state.theme=oldTheme;state.markReadOnArchive=oldMark;window.applyTheme?.(state.theme);throw e}
- $('overlay').hidden=true;if(editing)chooseSender(draftData());toast('Settings saved.')
+ const beforeZen=state.zen,wasPending=state.zenPending,beforeWork=structuredClone(state.zenWork);
+ try{await window.saveSenders?.();zen.apply();await save()}catch(e){state.zen=beforeZen;state.zenPending=wasPending;state.zenWork=beforeWork;state.aliases=aliases;state.defaultFrom=prior;if(old)state.swipes=old;else delete state.swipes;state.theme=oldTheme;state.markReadOnArchive=oldMark;window.applyTheme?.(state.theme);throw e}
+ $('overlay').hidden=true;if(editing)chooseSender(draftData());render();zen.upload();toast('Settings saved.')
 }
 function swipeAction(m,dir){
  if(!m||m.box==='Local')return 'off';

@@ -1,0 +1,49 @@
+.zenSettings{margin:20px 0 12px;padding:14px;border-radius:14px;border:1px solid var(--line)}
+.zenSettings legend{font-size:15px;font-weight:640;padding:0 6px}
+.zenSettings .setting{justify-content:space-between;border-top:none}
+.zenSettings .setting input,.zenModes input,#zenCompose input{width:16px!important;height:16px!important;accent-color:var(--blue);margin:0}
+.zenModes,.zenModes label,.zenTools,#zenCompose label,#zenBar,.zenItem{display:flex;align-items:center;gap:9px}
+.zenModes label{font-weight:600;flex:1;padding:9px;border-radius:10px;background:var(--soft);cursor:pointer}
+.zenModes label:has(:checked){color:var(--blue);background:var(--selected)}
+.zenSettings summary,.zenNav,#zenToggle[aria-pressed=true]{color:var(--blue);font-weight:620}
+.zenSettings details{margin:0;border:0;padding:0}.zenSettings p{font-size:13px;line-height:1.5;margin:12px 0}
+.zenItem{border-bottom:1px solid var(--line);padding:5px 0}
+.zenItem button{padding:8px 6px;color:var(--blue)}
+.zenItem button:first-child{display:grid;text-align:left;justify-content:stretch;flex:1;min-width:0;color:var(--ink);gap:4px}
+.zenItem strong,.zenItem small{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.zenArt{width:100%;height:138px;object-fit:cover;object-position:50% 48%;border-radius:13px;margin:15px 0}
+.zenTools{flex-wrap:wrap;margin:10px 0 16px;gap:6px}
+.zenTools .stroke,.zenTools .primary,#zenBar .stroke{min-height:32px;height:auto;padding:6px 10px;font-size:13px}
+.zenNote{background:var(--selected);padding:12px;line-height:1.5;border-radius:9px;margin:10px 0;overflow-wrap:anywhere}
+#zenCompose label{font-size:13px;color:var(--text);padding:12px 0}
+.zenCounts [data-do="nav-Inbox"] small,.zenCounts #count,.zenCounts .group small{display:none}
+#zenBar{grid-column:3;grid-row:1;z-index:3;height:60px;background:var(--side);padding:0 16px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+body:not(.zenFocus) #zenBar:not([hidden])+#reader{grid-column:3;grid-row:1;margin-top:60px}
+#zenBar img{width:62px;height:44px;object-fit:cover;border-radius:9px}
+body.zenFocus{display:flex;flex-direction:column}
+body.zenFocus>aside,body.zenFocus>main{display:none}
+body.zenFocus #reader{margin:0;flex:1}body.zenFocus #zenBar{flex-shrink:0;padding-left:max(88px,6vw)}
+body.zenFocus .letter{max-width:730px;margin:auto}
+body.zenFocus .bar{justify-content:center}
+body.zenFocus .bar .rest{margin-left:18px}
+.dialog:has(.zenArt) .flex .primary,.dialog .flex [data-do=zenSaveStep],.dialog .flex [data-do=zenStart]{width:auto;flex:1}
+#zenStep{width:100%;margin:4px 0 20px}
+#zenVIP{width:100%;margin-top:7px}
+.dialog:has(.zenSettings)>.flex:last-child{position:sticky;bottom:-1px;background:var(--bg);padding:10px 0}
+#zenToggle{flex-shrink:0}
+body:has(#organizer:not([hidden])) #zenBar{display:none}
+.dialog.zenDay{width:min(476px,92vw);max-height:calc(100vh - 54px);overflow-y:auto}
+.zenDay .settingsTitle{font:600 25px/1.15 Georgia,serif;color:var(--ink);letter-spacing:-.6px}
+.zenDay h3{font-size:17px;font-weight:650;margin-top:23px}
+.zenDay .zenLaunch button,.zenDay .zenLinks button,.dialog .flex [data-do="zenSaveStep"],.dialog .flex [data-do="zenSaveStep"]+button{flex:1 1 0;width:auto;min-height:38px;height:auto;margin:0;padding:10px 8px;white-space:nowrap}
+.zenLinks{margin-top:22px}
+.zenDay .zenArt{display:block;object-position:50% 39%;height:164px}
+.zenDay .zenItem button:first-child{grid-template-columns:minmax(0,1fr)}
+.zenDay .zenItem strong{font-weight:550}
+.zenDay .zenItem small:empty{display:none}
+.zenSettings input[type="radio"],.zenSettings input[type="checkbox"]{flex-shrink:0;appearance:auto;padding:0}
+.dialog .zenSettings details summary{padding:6px 0;cursor:pointer}
+.zenSettings .setting span{flex:1}
+.zenSettings #zenVIP{font-size:13px}
+.zenDay .zenLaunch button:only-child{flex:auto}
+#zenBar:not([hidden]){height:60px;flex-shrink:0}

@@ -156,6 +156,7 @@ function emptyList(zero){
  if(box==='Review')return empty('check','Nothing to review','Mail from new domains will appear here.');
  if(box==='Declined')return empty('declined','No declined mail','You can change a domain decision under Manage.');
  if(zero)return '<div class="zero-list">'+icon('check',16)+'Inbox clear</div>';
+ if(box==='Inbox'&&state.rows.some(zen.held))return empty('clock','Quiet delivery')+action('zenRelease','Show new mail now','more');
  if(box==='Inbox'&&busy)return empty('clock','Finishing changes…');
  if(box==='Inbox'&&connected&&state.pages.Inbox?.more)return empty('inbox','More mail available','Load older messages to continue.');
  if(box==='Inbox'&&connected&&inboxTotal===null)return empty('refresh',offline?'Refresh needed':'Checking your inbox…');

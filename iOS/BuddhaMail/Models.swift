@@ -70,6 +70,7 @@ struct Enclosure:Identifiable, Codable {
 struct Draft:Identifiable,Codable {
     var id=UUID()
     var to="",cc="",bcc="",subject="",body="",original="",inReplyTo=""
+    var trackReply: Bool?
     var from:String?
     var inheritedSubject: String?
     var includeOriginal=true
@@ -129,6 +130,8 @@ struct Message:Identifiable, Codable {
     var serverFolder:String? = nil
     var sourceServerPath: String? = nil
     var snoozeKeyword: String? = nil
+    var desk: Bool? = nil
+    var replyIDs: [String]? = nil
     var isInbox: Bool { folder == .inbox && serverFolder == nil }
     var read=false, partial=false, bulk=false, flagged=false
     var files:[Enclosure]=[]
@@ -196,6 +199,7 @@ struct SharedSnooze {
 }
 
 struct Preferences:Codable {
+    var zen = ZenWork()
     var left:Swipe = .archive
     var right:Swipe = .trash
     var smart=true
@@ -212,7 +216,7 @@ struct Preferences:Codable {
     var domainReview=DomainReview()
 
     enum CodingKeys:String, CodingKey {
-        case left,right,smart,pins,snoozes,categories,drafts
+        case left,right,smart,pins,snoozes,categories,drafts,zen
         case archiveMarksRead, aliases, defaultFrom, appearance
         // Existing macOS-shaped names are accepted during migration.
         case markReadOnArchive, theme, domainReview
@@ -222,6 +226,7 @@ struct Preferences:Codable {
 
     init(from decoder:Decoder) throws {
         let c=try decoder.container(keyedBy:CodingKeys.self)
+        zen=(try? c.decode(ZenWork.self,forKey:.zen)) ?? ZenWork()
         left=try c.decodeIfPresent(Swipe.self,forKey:.left) ?? .archive
         right=try c.decodeIfPresent(Swipe.self,forKey:.right) ?? .trash
         smart=try c.decodeIfPresent(Bool.self,forKey:.smart) ?? true
@@ -247,6 +252,7 @@ struct Preferences:Codable {
 
     func encode(to encoder:Encoder) throws {
         var c=encoder.container(keyedBy:CodingKeys.self)
+        try c.encode(zen,forKey:.zen)
         try c.encode(left,forKey:.left); try c.encode(right,forKey:.right)
         try c.encode(smart,forKey:.smart); try c.encode(pins,forKey:.pins)
         try c.encode(snoozes,forKey:.snoozes); try c.encode(categories,forKey:.categories)
@@ -405,4 +411,79 @@ extension String {
     }
     var trimmed:String {trimmingCharacters(in:.whitespacesAndNewlines)}
     var plainLine:String {components(separatedBy:.newlines).joined(separator:" ").trimmed}
+}
+
+enum ZenFeature: String, CaseIterable, Identifiable {
+    // Keep this order identical to the desktop settings wire format.
+    case focus = "One message at a time", today = "Today’s three priorities"
+    case wait = "Follow up on sent mail", remember = "Don’t let me forget", desk = "Back at my desk"
+    case timer = "Five-minute sessions", quiet = "Quiet delivery", drafts = "Unfinished drafts"
+    case art = "Progress illustrations", counts = "Hide inbox counts", smart = "Next steps and smart snooze"
+    var id: String { rawValue }
+}
+struct ZenOptions: Codable, Equatable {
+    var enabled = false
+    var disabled = Set<String>()
+    var days = 3, minutes = 30
+    var revision: Int64 = 0
+    func has(_ feature: ZenFeature) -> Bool { enabled && !disabled.contains(feature.rawValue) }
+    init() {}
+    var wire: String {
+        let bits = (enabled ? "1" : "0") + ZenFeature.allCases.map { disabled.contains($0.rawValue) ? "0" : "1" }.joined()
+        return "1-\(revision)-\(bits)-\(days)-\(minutes)"
+    }
+    init?(wire: String) {
+        guard wire.match(#"^1-[0-9]{13}-[01]{12}-(1|2|3|5|7)-(15|30|60)$"#) == wire else { return nil }
+        let fields = wire.split(separator: "-")
+        guard fields.count == 5, let stamp = Int64(fields[1]), let delay = Int(fields[3]), let interval = Int(fields[4]),
+              stamp < Int64(Date().timeIntervalSince1970*1000)+86_400_000 else { return nil }
+        revision=stamp; days=delay; minutes=interval; enabled=fields[2].first == "1"
+        for (feature,bit) in zip(ZenFeature.allCases,fields[2].dropFirst()) where bit == "0" { disabled.insert(feature.rawValue) }
+    }
+}
+struct ZenEntry: Codable, Identifiable {
+    let id: String
+    let subject: String
+    var mid = ""
+    var note = ""
+    var priority: Date?
+    var due: Date?
+}
+struct ZenWork: Codable {
+    var options = ZenOptions()
+    var pending = false
+    var todos: [ZenEntry] = []
+    var waiting: [ZenEntry] = []
+    var snoozes = [String:Int]()
+    var deferred = [String:Date]()
+    var vip = ""
+    var vipAddresses: Set<String> {
+        Set(vip.lowercased().split(whereSeparator: { $0 == "," || $0 == ";" || $0.isWhitespace }).map(String.init))
+    }
+    func held(_ m: Message, pinned: Bool) -> Bool {
+        options.has(.quiet) && !pinned && m.desk != true && !vipAddresses.contains(m.address.lowercased())
+        && (deferred[m.id] ?? .distantPast) > Date()
+    }
+    mutating func receive(_ value: ZenOptions) {
+        guard !pending, value.revision > options.revision else { return }
+        options=value
+        if !options.has(.quiet) { deferred.removeAll() }
+    }
+    mutating func reconcile(_ rows: [Message], seen: Set<String>, quiet: Bool, pinned: Set<String>) {
+        let answers = Set(rows.flatMap { $0.replyIDs ?? [] })
+        waiting.removeAll { answers.contains($0.id) }
+        guard options.has(.quiet),quiet else { deferred.removeAll(); return }
+        let now=Date(), interval=Double(options.minutes*60)
+        let next=Date(timeIntervalSince1970:(floor(now.timeIntervalSince1970/interval)+1)*interval)
+        deferred=deferred.filter { $0.value > now }
+        for row in rows where row.isInbox && !seen.contains(row.id) && !pinned.contains(row.id)
+            && row.desk != true && !vipAddresses.contains(row.address.lowercased()) { deferred[row.id]=next }
+    }
+}
+extension Message {
+    var possibleStep: String {
+        let lines=body.prefix(4000).split(separator:"\n").prefix { !$0.hasPrefix(">") && !$0.hasSuffix("wrote:") }
+        let line=lines.first { String($0).match(#"(?i)\b(please|can you|could you|would you|deadline|due|by (mon|tue|wed|thu|fri))\b"#) != nil }
+        return String((line ?? "").prefix(180)).trimmed
+    }
 }

@@ -139,6 +139,7 @@ final class ScriptedWire:MailWire {
         do{_=try await store.send(saved)}catch{refused=true}
         store.disconnect()
         try check(refused && store.user.isEmpty && store.mail.isEmpty,"Preview cannot send or retain credentials")
+        try await verifyZen()
         try await verifyFiles()
         try verifyAttachmentReminder(first)
         try await verifyDefaultInbox()
@@ -323,6 +324,54 @@ final class ScriptedWire:MailWire {
         try check(retrieved.inheritedSubject == "Re: Report attached", "Draft restoration retains the inherited subject")
     }
 
+    @MainActor static func verifyZen() async throws {
+        let store=InboxStore()
+        store.preview()
+        let message=store.mail[0]
+        try check(!store.prefs.zen.options.enabled,"Classic is the default")
+        store.updateZen { $0.enabled=true }
+        let config=store.prefs.zen.options
+        try check(config.wire.hasSuffix("-111111111111-3-30") && ZenOptions(wire:config.wire)==config,"All Zen features and desktop wire format")
+        try check(ZenOptions(wire:config.wire+" other")==nil,"Malformed settings cannot activate a mode")
+        let record=IMAP.zenRecord(config)
+        let wire=ScriptedWire([#"* LIST () "/" "Buddha Mail Settings""#,"A1 OK","* 1 EXISTS","A2 OK","* 1 FETCH (FLAGS (\\Draft \\Seen) BODY[]<0> {\(record.count)}",")","A3 OK"],data:record)
+        wire.tls=true
+        let server=IMAP(wire)
+        try await server.discoverFolders()
+        let remote=try await server.zenPreferences()
+        try check(remote==config && server.folders.isEmpty,"Zen settings sync through their own mailbox")
+        try check(store.priorities.count==3,"Today shows only three priorities")
+        store.keepStep(message,priority:true,note:"Check the meeting time")
+        store.mail[0].read=true
+        try check(store.todo(message)?.note=="Check the meeting time","Reading does not complete a task")
+        await store.handOff(message)
+        try check(store.message(message.id)?.desk==true,"Hand off without forwarding or removing mail")
+        let command=ScriptedWire(["* OK [UIDVALIDITY 1] current","A1 OK","* 1 FETCH (UID 1 FLAGS (\\Seen))","A2 OK","A3 OK","* 1 FETCH (UID 1 FLAGS (\\Seen $BuddhaDesk))","A4 OK"])
+        command.tls=true
+        var ready=message;ready.sourceServerPath="INBOX"
+        try await IMAP(command).desk(ready,on:true)
+        try check(command.writes.contains(where: { $0.contains("+FLAGS.SILENT ($BuddhaDesk)") }),"Verified one-keyword hand-off")
+        store.beginZen(timed:true)
+        try check(store.zenCurrent?.id==message.id && store.zenSession?.end != nil,"Five-minute session starts with a priority")
+        store.advanceZen()
+        try check(store.zenCurrent?.id != message.id,"Skip advances the focus session")
+        store.endZen("Pause")
+        var work=store.prefs.zen
+        work.waiting=[ZenEntry(id:"<sent@test>",subject:"Reply due")]
+        var answer=message;answer.replyIDs=["<sent@test>"]
+        work.reconcile([answer],seen:[],quiet:true,pinned:[])
+        try check(work.waiting.isEmpty && work.held(answer,pinned:false),"Thread reply clears follow-up and quiet arrival waits")
+        work.vip=answer.address
+        try check(!work.held(answer,pinned:false),"VIP senders bypass quiet delivery")
+        store.updateZen { $0.enabled=false }
+        let restored=try JSONDecoder().decode(Preferences.self,from:JSONEncoder().encode(store.prefs))
+        try check(restored.zen.todos.count==1 && !restored.zen.options.enabled,"Switching to Classic keeps tasks across restarts")
+        store.move([message],to:.archive,completeStep:true)
+        store.undo()
+        try check(store.todo(message) != nil,"Undo keeps a task until the archive is confirmed")
+        store.completeStep(message.id)
+        try check(store.prefs.zen.todos.isEmpty,"Explicit completion clears a task")
+    }
     @MainActor static func verifyFiles() async throws {
         let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)

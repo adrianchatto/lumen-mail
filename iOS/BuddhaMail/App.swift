@@ -15,13 +15,14 @@ struct RootView:View {
     @Environment(\.scenePhase) private var phase
     @State private var settings=false
     var body:some View {
-        let nextWake = store.nextSnoozeWake
+        let nextWake = [store.nextSnoozeWake,store.nextZenWake].compactMap { $0 }.min()
         Group {
             if store.signedIn {
-                NavigationStack(path:$store.path){
+                if let session=store.zenSession,store.zen(.focus) { ZenSessionView(session:session) }
+                else { NavigationStack(path:$store.path){
                     InboxView(showSettings:$settings)
                         .navigationDestination(for:String.self){id in ReaderView(id:id)}
-                }
+                } }
             }else{ConnectView()}
         }
         .preferredColorScheme(store.prefs.appearance == .light ? .light : store.prefs.appearance == .dark ? .dark : nil)
@@ -53,6 +54,12 @@ struct RootView:View {
                 await store.refreshWhileActive()
                 if store.demo {store.objectWillChange.send()}
             }
+        }
+        .task(id:store.zenSession?.end) {
+            guard let end=store.zenSession?.end else { return }
+            do { try await Task.sleep(for:.seconds(max(0,end.timeIntervalSinceNow))) } catch { return }
+            guard store.zenSession?.end==end else { return }
+            store.endZen("Five minutes complete. Continue whenever you like.")
         }
         .sheet(isPresented:$settings){ SettingsView() }
         .editor(item:$store.composer)
@@ -213,6 +220,7 @@ struct MessageRow:View {
                 HStack(spacing:6){
                     Text(m.label.isEmpty ? "Unknown sender":m.label).fontWeight(m.read ? .medium:.bold).lineLimit(1)
                     Spacer(minLength:0)
+                    if store.zen(.desk) && m.desk == true { Image(systemName:"desktopcomputer").accessibilityLabel("Back at my desk") }
                     if store.pinned(m){Image(systemName:"pin.fill").foregroundStyle(Color.accentColor).font(.caption)}
                     if !m.files.isEmpty{Image(systemName:"paperclip").font(.caption)}
                     if let wake=store.snoozeWake(m),wake>Date() {
@@ -239,6 +247,7 @@ struct InboxView:View {
     @State private var showReview = false
     @State private var showReminders = false
     @State private var showFiles = false
+    @State private var showDay = false
     private var selectedRows: [Message] { store.visible.filter { selected.contains($0.id) } }
     private var grouped:Bool {store.folder == .inbox && store.customFolder == nil && store.prefs.smart && store.query.isEmpty && !selecting}
     var body:some View {
@@ -251,6 +260,7 @@ struct InboxView:View {
                 }.font(.subheadline.weight(.medium)).padding(.horizontal).padding(.vertical,8).background(Color.accentColor.opacity(0.09))
             }
             if store.folder == .inbox && store.customFolder == nil && store.query.isEmpty && !selecting {
+                if store.prefs.zen.options.enabled { ZenInboxStrip(showDay:$showDay) }
                 HStack(spacing: 16) {
                     Picker("Inbox view",selection:$store.prefs.smart){
                         Text("Smart").tag(true)
@@ -287,6 +297,9 @@ struct InboxView:View {
         .task(id: store.query) { await store.searchServer() }
         .onChange(of: store.folderTitle) { _, _ in finishSelection() }
         .onChange(of: store.query) { _, _ in finishSelection() }
+        .sheet(isPresented:$showDay,onDismiss:{store.zenSummary=nil}) { ZenDayView() }
+        .onAppear { if store.zenSummary != nil && store.composer == nil { showDay=true } }
+        .onChange(of:store.zenSummary) { _,text in if text != nil && store.composer == nil { showDay=true } }
         .sheet(isPresented: $showFiles) { MailFilesView() }
         .sheet(isPresented: $showReview) { NavigationStack { DomainReviewView() } }
         .sheet(isPresented: $showReminders) {
@@ -326,6 +339,16 @@ struct InboxView:View {
                 if store.folder != .drafts && !selecting {
                     Button{store.unread.toggle()} label:{Label(store.unread ? "Show all":"Unread only",systemImage:store.unread ? "line.3.horizontal.decrease.circle.fill":"line.3.horizontal.decrease.circle")}
                 }
+                Button {
+                    store.updateZen { $0.enabled.toggle() }
+                    if store.prefs.zen.options.enabled { showDay=true }
+                    Task { await store.uploadZen() }
+                } label: {
+                    ZenLotus().stroke(style:StrokeStyle(lineWidth:1.7,lineCap:.round,lineJoin:.round))
+                        .frame(width:23,height:23).foregroundStyle(store.prefs.zen.options.enabled ? Color.accentColor : Color.secondary)
+                        .accessibilityLabel(store.prefs.zen.options.enabled ? "Switch to Classic":"Turn on Zen Mode")
+                }
+                .disabled(store.busy)
                 Button{showSettings=true}label:{Label("Settings",systemImage:"slider.horizontal.3")}.disabled(store.busy)
                 Button{store.composer=Draft()}label:{Label("Compose",systemImage:"square.and.pencil")}.disabled(store.busy)
             }
@@ -362,7 +385,7 @@ struct InboxView:View {
                             }label:{
                                 HStack{
                                     Label(g.rawValue,systemImage:g.icon).foregroundStyle(g.color)
-                                    Text("\(rows.count)").foregroundStyle(.secondary)
+                                    if !store.zen(.counts) { Text("\(rows.count)").foregroundStyle(.secondary) }
                                     Spacer()
                                     Image(systemName:collapsed.contains(g) ? "chevron.right":"chevron.down").font(.caption)
                                 }.font(.subheadline.bold()).textCase(nil)
@@ -373,6 +396,8 @@ struct InboxView:View {
             }else{ForEach(visible){row($0)}}
             if visible.isEmpty && store.showInboxZero, let scene = store.zeroScene {
                 InboxZeroView(scene: scene).listRowSeparator(.hidden)
+            } else if visible.isEmpty && store.folder == .inbox && store.customFolder == nil && store.query.isEmpty && store.mail.contains(where:store.isHeld) {
+                ContentUnavailableView("Quiet delivery",systemImage:"clock",description:Text("New mail will appear in the next batch."))
             } else if visible.isEmpty && !store.busy && !store.searching {
                 if store.hiddenReadCount > 0 {
                     ContentUnavailableView("No unread messages", systemImage: "envelope.open",
@@ -480,7 +505,12 @@ struct InboxView:View {
         } else {
             NavigationLink(value:m.id){MessageRow(m:m)}
                 .swipeActions(edge:.trailing,allowsFullSwipe:true){swipe(store.prefs.left,m)}
-                .swipeActions(edge:.leading,allowsFullSwipe:true){swipe(store.prefs.right,m)}
+                .swipeActions(edge:.leading,allowsFullSwipe:!store.zen(.desk)){
+                    if store.zen(.desk) && m.isInbox {
+                        Button { Task { await store.handOff(m) } } label: { Label(m.desk == true ? "Clear hand-off":"At desk",systemImage:"desktopcomputer") }.tint(.teal)
+                    }
+                    swipe(store.prefs.right,m)
+                }
                 .contextMenu {
                     Button("Select message", systemImage: "checkmark.circle") {
                         selecting = true; selected = [m.id]
@@ -510,6 +540,7 @@ struct SettingsView:View {
     var body:some View {
         NavigationStack {
             Form {
+                ZenSettings()
                 Section("iCloud Mail"){
                     Label(store.user,systemImage:"icloud")
                     if !store.demo {
@@ -588,6 +619,6 @@ struct SettingsView:View {
             .confirmationDialog("Remove the saved sign-in from this device?",isPresented:$confirm,titleVisibility:.visible){
                 Button("Disconnect",role:.destructive){dismiss();store.disconnect()}
             }
-        }.onDisappear{store.save()}
+        }.onDisappear{store.save();Task { await store.uploadZen() }}
     }
 }

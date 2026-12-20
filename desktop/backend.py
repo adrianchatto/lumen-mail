@@ -118,7 +118,7 @@ class Backend:
             raise BackendError("Invalid request.")
         action = p["action"]
         allowed = {"boot", "save", "connect", "disconnect", "pending", "organizer",
-                   "link", "attach", "send", "page", "batch", "read", "star",
+                   "zenPreferences", "link", "attach", "send", "page", "batch", "read", "star",
                    "open", "file", "move", "accountLink", "tryUsername", "pinnedFiles", "domainSync"}
         if action not in allowed:
             raise BackendError("Unknown request.")
