@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import MarkdownIt from 'markdown-it';
-import { desktop, iphone, files } from './platforms.mjs';
+import { desktop, iphone, iphoneBuild, files } from './platforms.mjs';
 
 const read = name => readFileSync(new URL(name, import.meta.url), 'utf8');
 const md = new MarkdownIt({ html: false, linkify: false }).disable(['image']);
@@ -87,9 +87,11 @@ export function render(source, template = read('template.html')) {
     }).join('\n'),
     everyday: heading(everyday.intro,2,'less')+columns(everyday.items,['review','files','lotus'],3),
     downloads: heading(take('downloads'),2,'get'),
-    guides: Object.entries(files).map(([platform,file]) =>
-      '<template id="guide-'+platform+'" data-file="'+file+'" data-version="'+(platform==='iPhone'?iphone:desktop)+'">'+
-      md.render(take(platform.toLowerCase()))+'</template>').join('\n'),
+    guides: Object.entries(files).map(([platform,file]) => {
+      const version = platform === 'iPhone' ? `${iphone} (build ${iphoneBuild})` : desktop;
+      return '<template id="guide-'+platform+'" data-file="'+file+'" data-version="'+version+'">'+
+        md.render(take(platform.toLowerCase()))+'</template>';
+    }).join('\n'),
     faq: heading(faq.intro,2,'questions')+faq.items.map(({title,body}) =>
       '<details><summary>'+md.renderInline(title)+'</summary>'+md.render(body)+'</details>').join('\n'),
     footer: plain('footer')

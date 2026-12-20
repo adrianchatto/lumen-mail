@@ -106,7 +106,7 @@ Snoozed the same email twice? **Try a smaller step** helps you break it down. On
 
 #### Back at my desk
 
-Swipe right on an iPhone message and tap **At desk**. Refresh Buddha Mail on your computer and open **My day** to pick it up. The email stays in your inbox.
+Touch and hold an Inbox message on iPhone, then tap **At desk**. Refresh Buddha Mail on your computer and open **My day** to pick it up. The email stays in your inbox.
 
 #### Unfinished drafts
 
@@ -121,7 +121,7 @@ Your Zen Mode switches and timing sync through iCloud Mail. Switch back to **Cla
 
 ### Choose who gets in
 
-Review new senders together. Allow a domain once and your decision follows you across devices. You can revisit declined mail later.
+Allow, decline or review a sender’s domain again. Your decision syncs across updated devices signed in to the same iCloud Mail account. Open the sender review list to revisit held or declined mail.
 
 ### Keep files close
 
@@ -129,7 +129,7 @@ Open PDFs and images right in the message. Pin a copy for quick access, or brows
 
 ### Enjoy Inbox Zero
 
-Archive a batch in one go, with four seconds to undo it. When your inbox is clear, one of two illustrated scenes gives you a moment to pause.
+On iPhone, swipe right on an Inbox message to archive it by default. You can also archive a batch in one go, with four seconds to undo it. A cleared inbox reveals one of two illustrated scenes.
 
 <!-- downloads -->
 ## Get Buddha Mail
@@ -141,7 +141,7 @@ Choose your device for downloads and setup instructions. Classic is the default.
 
 For Apple silicon and Intel Macs running macOS 13 or later. The mail runtime is included.
 
-1. Quit the previous version. Check the download against the checksums and open the DMG in Finder.
+1. Quit the previous version. Check `Buddha-Mail-{{desktop}}.dmg` against the supplied checksum and open it in Finder.
 2. Drag Buddha Mail to Applications. Eject the disk image and open the installed app.
 3. This build is locally signed without Apple notarisation. If blocked, review [Apple’s guidance](https://support.apple.com/en-us/102445) and verify the source before approving it. Keep your existing Keychain entries.
 
@@ -183,7 +183,7 @@ For Ubuntu 24.04 or Debian 12 with a graphical desktop and an unlocked keyring.
 <!-- iphone -->
 ### Build for iPhone
 
-The download is an Xcode project. You’ll need a Mac with Xcode, an Apple Account and an iPhone running iOS 17 or later.
+The ZIP contains the Xcode source project. You’ll need an Apple Account, an iPhone running iOS 17 or later and a Mac with a version of Xcode that supports your phone’s iOS release.
 
 1. On your Mac, check the ZIP against the checksums and unzip it. Open **BuddhaMail.xcodeproj** in Xcode.
 2. Pick the BuddhaMail target. Under **Signing & Capabilities**, select your Apple development team. Keep the same bundle ID and team when updating.
@@ -206,7 +206,7 @@ No. On compatible Macs and iPhones, **Find next step** can use Apple’s on-devi
 
 ### What syncs between my phone and computer?
 
-Messages, sender decisions, snoozes, desktop hand-offs and Zen preferences use your iCloud Mail account. Two folders called **Buddha Mail Decisions** and **Buddha Mail Settings** can appear in other mail apps. Leave them in place for syncing.
+Messages, sender decisions, snoozes, desktop hand-offs and Zen preferences sync between updated apps using the same iCloud Mail account. Existing explicit sender decisions sync from the device where you made them on its first successful sync. Changes made offline sync when you reconnect. Two folders called **Buddha Mail Decisions** and **Buddha Mail Settings** can appear in other mail apps. Leave them in place for syncing.
 
 Drafts, pins, VIP addresses, saved next steps and follow-up reminders stay on the device where you create them. Your credentials are protected by Apple Keychain, Windows DPAPI or the Linux desktop keyring.
 
@@ -224,7 +224,13 @@ Yes. If your subject or message mentions an attachment and you haven’t added a
 
 ### Where did a message from a new sender go?
 
-Open the review count in your iPhone inbox to read held messages and decide which domains to allow. You can do this even at Inbox Zero. If you already allowed the sender on another device, open both updated apps online and check whether **Unread only** is hiding a message you’ve read.
+Tap **Sender review** in your iPhone inbox to see how many messages are waiting and open them, even at Inbox Zero. Tap **Allow** or **Decline** in a held email to decide for its domain. You can reopen declined mail and choose **Review again**.
+
+The inbox updates automatically while the app is open and online. If you already allowed the domain on another device, open that updated app online so it can sync. The email keeps its read status and your filters stay active. Choose **Show all** if **Unread only** is hiding it.
+
+### Can I search for archived mail?
+
+Yes. If your search has no visible matches in downloaded mail, Buddha Mail automatically checks iCloud Archive while you’re online. To include older archived messages when there are already matches, choose **Search iCloud Archive**. Open an Archive result to read it in place.
 
 ### What happens when I reach Inbox Zero?
 
