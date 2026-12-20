@@ -47,14 +47,14 @@ async function commitMail(job){
   zen.moved(rows.filter(m=>success.has(key(m))),target,job.completeTask);
   for(const id of success){delete state.snooze[id];delete state.pins[id]}
   state.rows=state.rows.filter(m=>!success.has(key(m)));
-  if(searchHits)searchHits=searchHits.filter(m=>!success.has(key(m)));
+  removeSearchRows(success);
   if(success.size&&(target==='Inbox'||rows.some(m=>m.box==='Inbox'&&success.has(key(m))))){
    inboxTotal=null;
    if(realBox()==='Inbox'&&!state.rows.some(activeInbox))queuedBox='Inbox';
   }
   if(realBox()===target&&success.size)queuedBox=target;
  }else{
-  for(const m of [...state.rows,...(searchHits||[])])if(success.has(key(m)))m.read=on;
+  for(const m of [...state.rows,...searchRows()])if(success.has(key(m)))m.read=on;
  }
  if(errors.length){
   offline=true;

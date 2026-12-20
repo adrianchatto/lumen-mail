@@ -1,5 +1,11 @@
-BUDDHA MAIL FOR IPHONE    •    1.3.1 (build 9)
+BUDDHA MAIL FOR IPHONE    •    2.0.2 (build 13)
 Inbox zero. Inner peace.
+
+Archiving in this version
+
+Swipe an Inbox message all the way to the right in Classic or Zen. Keep going with the next message immediately. Each swipe has four seconds of Undo. Scroll sideways through the Undo cards to bring back a particular message. Swipe left to reveal Trash or At desk, then tap to confirm the action. You can change custom swipes in Settings.
+
+The app saves pending moves separately for each account on this iPhone. If you lose your connection, open Buddha Mail again while online. If iCloud cannot confirm a move, check Inbox and Archive and use Options to check again or show messages still in Inbox. Leave the app installed while changes are pending.
 
 Install or update from your Mac
 
@@ -28,7 +34,9 @@ With a free Personal Team, provisioning expires after seven days. Connect the ph
 What syncs
 
 • Buddha Mail uses Apple’s IMAP and SMTP servers directly. Archive, Trash and read status change your iCloud mailbox. Reading alone leaves mail unread.
-• Pull down to refresh. The open mailbox and sender decisions also refresh every minute while the app is active. Search finds recent matches across server folders, including attachment names. There are no background push notifications.
+• Pull down to refresh. The open mailbox refreshes every minute while the app is active. Sender decisions have their own connection and check about every 15 seconds. There are no background push notifications.
+• Search checks saved mail first. When nothing visible matches, pause typing and Buddha Mail checks iCloud Archive for the same words in the headers and message text. Tap an Archive result to read it. Up to 35 recent matches are retrieved.
+• When you already have a match, tap Search iCloud Archive to check older mail too. Tap Search all iCloud folders for a wider search including attachment names. If Unread only hides a read result, tap Show all. A connection failure offers Retry.
 • Your app-specific password stays in your iPhone Keychain. Snoozes sync through iCloud Mail. Drafts, pins, swipe settings and sender groups stay on this iPhone.
 • The reader displays HTML and inline images. Remote images stay blocked until you choose to load them for the open message. Compose sends plain text and accepts files up to 14 MB total. Open unusually large incoming messages at iCloud.com.
 
@@ -37,7 +45,7 @@ Sender review
 • Tap Sender review in the Inbox to open the messages waiting for a decision, including mail that is already read. The review count stays visible at Inbox Zero. You can also choose Mailboxes → Sender Review.
 • In a held message, tap Allow or Decline for the sender’s exact domain. In an allowed or declined message, tap the domain to change the choice or choose Review again. Declining keeps mail available under Declined. It does not delete mail or block delivery.
 • Choose Show all to reveal read messages when Unread only is enabled. Sync preserves the active filter, search, read flags and snoozes.
-• Use the same primary iCloud Mail login on each updated device. Existing explicit approvals and declines sync on the first successful refresh. Leave both apps open online for a minute or pull to refresh. Offline changes retry automatically. The newest explicit choice wins. If two older apps disagree without timestamps, Decline wins until you choose again.
+• Use the same primary iCloud Mail login on each updated device. Existing explicit approvals and declines sync on the first successful refresh. A local choice syncs immediately. Keep both apps open online to see updates from another device. Temporary failures retry quietly after two seconds, then five, then fifteen. Use Retry if the problem persists. Offline changes retry automatically. The newest explicit choice wins. If two older apps disagree without timestamps, Decline wins until you choose again.
 • Buddha Mail saves small draft records directly in a folder named Buddha Mail Decisions in your iCloud Mail account. They contain the sender domain, choice, time, account hash and record identifiers. They are never sent. Other mail apps may show this folder. Leave it in place for sync. Automatic sender history stays on each device.
 
 Files and attachments
@@ -78,7 +86,7 @@ Zen Mode
 
 In Settings, choose Zen Mode under Mail experience, or tap the lotus in the inbox toolbar. Classic is the default. Customise Zen Mode lets you switch individual tools off. Switching back to Classic keeps your saved work.
 
-Open My day to choose a focus session, resume a draft or review your follow-ups. Today puts a message ahead of suggestions. To do saves a reminder that remains after you read the message. Done & archive completes the reminder after a successful move. Swipe right on an inbox message and choose At desk to bring it to the attention of the desktop app without forwarding it.
+Open My day to choose a focus session, resume a draft or review your follow-ups. Today puts a message ahead of suggestions. To do saves a reminder that remains after you read the message. Done & archive completes the reminder after a successful move. Swipe left on an inbox message and tap At desk to bring it to the attention of the desktop app without forwarding it.
 
 Zen switches and timing sync via the Buddha Mail Settings folder in iCloud Mail. Leave that folder in place. VIPs, follow-ups, saved steps and drafts stay on this device. Follow-ups appear in My day and never send email. Reply detection checks the thread headers of downloaded inbox messages. Pull down to release a quiet batch.
 

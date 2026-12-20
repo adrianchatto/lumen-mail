@@ -174,7 +174,7 @@ const zen = (() => {
  function start(timed){
   closeDialog();stop(false);showMail();selection.clear();collapsed.clear();
   if(editing)finish();
-  box='Inbox';filter='All';$('search').value='';searchHits=null;
+  box='Inbox';filter='All';$('search').value='';resetSearch();
   const rows=available();
   if(!rows.length){render();toast('There’s nothing in this batch.');return}
   const ids=[...new Set([...today().filter(t=>t.m&&on('today')).map(t=>t.id),...rows.map(uid)])];

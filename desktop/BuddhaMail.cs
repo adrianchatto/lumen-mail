@@ -13,7 +13,7 @@ using System.Reflection;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyTitle("Buddha Mail")]
-[assembly: AssemblyVersion("1.5.2.0")]
+[assembly: AssemblyVersion("1.5.6.0")]
 [assembly: AssemblyProduct("Buddha Mail")]
 [assembly: AssemblyDescription("Inbox zero. Inner peace.")]
 
@@ -24,8 +24,8 @@ sealed class BuddhaMail : Form {
     readonly SemaphoreSlim queue = new SemaphoreSlim(1, 1);
     readonly string root = AppDomain.CurrentDomain.BaseDirectory;
     readonly Uri home;
-    Process worker;
-    int writes;
+    Process worker, senderWorker;
+    int writes, authChanges;
     bool pending;
 
     [STAThread]
@@ -63,6 +63,7 @@ sealed class BuddhaMail : Form {
             }
         };
         FormClosed += (s,e) => {
+            StopSenderWorker();
             if (worker != null) {
                 try { worker.StandardInput.Close(); } catch {}
                 worker.Dispose();
@@ -94,14 +95,7 @@ sealed class BuddhaMail : Form {
             view.NewWindowRequested += (s,e) => e.Handled = true;
             view.DownloadStarting += (s,e) => e.Cancel = true;
             view.WebMessageReceived += Receive;
-            var start = new ProcessStartInfo {
-                FileName = Path.Combine(root,"runtime","python.exe"),
-                Arguments = "-I -B -u -X utf8 windows_bridge.py" + (check ? " --check-setup" : ""),
-                WorkingDirectory = Path.Combine(root,"runtime"),
-                RedirectStandardInput = true, RedirectStandardOutput = true,
-                StandardOutputEncoding = new UTF8Encoding(false), UseShellExecute = false, CreateNoWindow = true
-            };
-            worker = Process.Start(start);
+            worker = StartWorker("windows_bridge.py" + (check ? " --check-setup" : ""));
             if (check) {
                 Environment.ExitCode=10;
                 view.NavigationCompleted += (s,e) => {
@@ -113,6 +107,58 @@ sealed class BuddhaMail : Form {
             if (!check) MessageBox.Show(this,"Buddha Mail could not start. Check Microsoft Edge WebView2 Runtime and the app installation.\n\n"+ex.Message,Text);
             Environment.ExitCode=1; Close();
         }
+    }
+
+    Process StartWorker(string command) {
+        var start = new ProcessStartInfo {
+            FileName = Path.Combine(root,"runtime","python.exe"),
+            Arguments = "-I -B -u -X utf8 " + command,
+            WorkingDirectory = Path.Combine(root,"runtime"),
+            RedirectStandardInput = true, RedirectStandardOutput = true,
+            StandardOutputEncoding = new UTF8Encoding(false), UseShellExecute = false, CreateNoWindow = true
+        };
+        return Process.Start(start);
+    }
+
+    void StopSenderWorker() {
+        var process = senderWorker;
+        senderWorker = null;
+        if (process != null) {
+            try { if (!process.HasExited) process.Kill(); }
+            catch (InvalidOperationException) {}
+            catch (System.ComponentModel.Win32Exception) {}
+        }
+    }
+
+    async Task ReceiveSender(int id, Dictionary<string,object> request) {
+        var failure = new { id, result = new { senderSyncFailure = "network" } };
+        string response = json.Serialize(failure);
+        if (!check && authChanges == 0 && senderWorker == null) {
+            Process process = null;
+            try {
+                process = StartWorker("backend.py --sender-sync");
+                senderWorker = process;
+                byte[] input = Encoding.UTF8.GetBytes(json.Serialize(request) + "\n");
+                await process.StandardInput.BaseStream.WriteAsync(input,0,input.Length);
+                await process.StandardInput.BaseStream.FlushAsync();
+                process.StandardInput.Close();
+                var replyLine = await process.StandardOutput.ReadLineAsync();
+                if (senderWorker == process && replyLine != null) {
+                    var packet = json.Deserialize<Dictionary<string,object>>(replyLine);
+                    if (packet.ContainsKey("result")) {
+                        packet["id"] = id;
+                        response = json.Serialize(packet);
+                    }
+                }
+            } catch {
+                // Report sender transport failures separately from regular mail.
+            } finally {
+                if (senderWorker == process) StopSenderWorker();
+                if (process != null) process.Dispose();
+            }
+        }
+        if (!IsDisposed && IsHome(browser.CoreWebView2.Source))
+            browser.CoreWebView2.PostWebMessageAsJson(response);
     }
 
     bool IsHome(string path) {
@@ -140,8 +186,17 @@ sealed class BuddhaMail : Form {
             return;
         }
         if (check) Environment.ExitCode=14;
+        if (op=="domainSync") {
+            await ReceiveSender(id,request);
+            return;
+        }
+        bool authChange = op=="connect" || op=="disconnect" || op=="tryUsername";
+        if (authChange) {
+            authChanges++;
+            StopSenderWorker();
+        }
         if (op=="pending") pending = (bool)request["active"];
-        bool changes = op=="domainSync" || op=="file" || op=="pinnedFiles" || op=="tryUsername" || op=="save" || op=="send" || op=="batch" || op=="connect" || op=="disconnect" || op=="move" || op=="read" || op=="star";
+        bool changes = op=="file" || op=="pinnedFiles" || op=="tryUsername" || op=="save" || op=="send" || op=="batch" || op=="connect" || op=="disconnect" || op=="move" || op=="read" || op=="star";
         if (changes) writes++;
         await queue.WaitAsync();
         try {
@@ -181,6 +236,7 @@ sealed class BuddhaMail : Form {
                 new { id=id, error="Mail worker unavailable. Reopen Buddha Mail and check the mailbox before retrying." }));
         } finally {
             if (changes) writes--;
+            if (authChange) authChanges--;
             queue.Release();
         }
     }

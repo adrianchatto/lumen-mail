@@ -255,34 +255,36 @@ struct ZenReaderTools: View {
         VStack(alignment:.leading,spacing:8) {
             ScrollView(.horizontal,showsIndicators:false) {
                 HStack {
-                    if store.zenSession != nil && store.zen(.focus) {
-                        Button("Done & archive",systemImage:"archivebox") {
-                            store.move([message],to:.archive,completeStep:true)
-                        }.disabled(store.undoTitle != nil)
+                    if message.isInbox && store.zenSession != nil && store.zen(.focus) {
+                        Button("Done & archive", systemImage: "archivebox") {
+                            store.move([message], to: .archive, completeStep: true)
+                        }
                     }
                     if store.zen(.today) {
                         Button(item?.priority == nil ? "Today":"Remove priority",systemImage:"star") { store.keepStep(message,priority:true) }
+                            .disabled(store.busy)
                     }
                     if store.zen(.remember) {
                         Button(item == nil ? "To do":"Mark done",systemImage:"checkmark.circle") {
                             if item==nil { store.keepStep(message) } else { store.completeStep(message.id) }
                             if store.zenSession != nil && store.zen(.focus) { store.advanceZen() }
-                        }
+                        }.disabled(store.busy)
                     }
                     if store.zenSession != nil {
                         Button("Later",systemImage:"clock") { Task { await store.apply(.later,to:message) } }
+                            .disabled(store.busy)
                     }
                     if store.zen(.desk) {
                         Button(message.desk == true ? "Clear hand-off":"Back at my desk",systemImage:"desktopcomputer") {
                             Task { await store.handOff(message) }
-                        }
+                        }.disabled(store.busy || store.offline)
                     }
                     if store.zen(.smart) {
                         Button(store.prefs.zen.snoozes[message.id,default:0]>=2 ? "Try a smaller step":"Find next step",systemImage:"sparkles") {
                             step=message.possibleStep; ai=false; showStep=true
-                        }
+                        }.disabled(store.busy)
                     }
-                }.buttonStyle(.bordered).font(.subheadline).disabled(store.busy)
+                }.buttonStyle(.bordered).font(.subheadline)
             }
             if let item,!item.note.isEmpty { Text(verbatim:item.note).font(.subheadline.weight(.medium)) }
         }

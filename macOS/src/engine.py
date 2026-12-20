@@ -186,9 +186,9 @@ def display_boxes(folders):
         if wire not in seen:
             result.append(name);seen.add(wire)
     return result
-def login(user,pw,username_mode='full'):
+def login(user,pw,username_mode='full',timeout=24):
     try:
-        im=imaplib.IMAP4_SSL('imap.mail.me.com',993,ssl_context=CTX,timeout=24)
+        im=imaplib.IMAP4_SSL('imap.mail.me.com',993,ssl_context=CTX,timeout=timeout)
     except (imaplib.IMAP4.error,OSError) as error:
         raise imap_problem(error,'connect') from None
     try:
@@ -335,17 +335,39 @@ def read_batch(im,folder,uids,valid):
         uid=int(re.search(rb'\bUID (\d+)',info)[1]);size=int(re.search(rb'RFC822.SIZE (\d+)',info)[1])
         result.append(parse(raw,info,folder,uid,valid,len(raw)<size,format_body=False))
     return result
+def search_page_ids(im,box,query,before):
+    args=['UNDELETED']
+    if before:args=['UID','1:'+str(max(1,int(before)-1))]+args
+    if not query:
+        return guard(im.uid('SEARCH',None,*args))[0].split()
+    if len(query)>200 or any(ord(c)<32 or ord(c)==127 for c in query):
+        raise Problem('Search iCloud with up to 200 characters on one line.')
+    if not query.isascii():
+        # imaplib sends this single UTF-8 literal after the server's continuation.
+        # Never place unquoted user input in an IMAP command.
+        im.literal=query.encode('utf-8')
+        try:
+            data=guard(im.uid('SEARCH',None,'CHARSET','UTF-8',*args,'TEXT'))
+        finally:
+            im.literal=None
+    elif box=='Archive':
+        # Include message text, even for older mail that has never been downloaded.
+        data=guard(im.uid('SEARCH',None,*args,'TEXT',quote(query)))
+    else:
+        q=quote(query)
+        data=guard(im.uid('SEARCH',None,*args,'OR','OR','FROM',q,'TO',q,'SUBJECT',q))
+    if not data or not all(isinstance(line,bytes) for line in data):
+        raise Problem('iCloud did not return search results. Try again.')
+    ids=b' '.join(data).split()
+    if any(not uid.isdigit() or len(uid)>10 or not 0<int(uid)<=4294967295 for uid in ids):
+        raise Problem('iCloud returned an invalid result. Try again.')
+    return sorted(set(ids),key=int)
+
 def page(im,folders,p):
     box=p['box'];count,valid=select(im,folders,box,expected=p.get('valid'))
     if not count:return dict(rows=[],more=False,boxes=display_boxes(folders),total=0,matched=0,valid=valid)
     query=p.get('query','').strip()
-    if query:
-        if not query.isascii() or any(ord(c)<32 for c in query):raise Problem('Use the local search for non-ASCII text.')
-        q=quote(query[:200])
-        args=['UNDELETED','OR','OR','FROM',q,'TO',q,'SUBJECT',q]
-    else:args=['UNDELETED']
-    if p.get('before'):args=['UID','1:'+str(max(1,int(p['before'])-1))]+args
-    uids=guard(im.uid('SEARCH',None,*args))[0].split()
+    uids=search_page_ids(im,box,query,p.get('before'))
     n=min(120,max(1,int(p.get('limit',50))))
     wanted=[int(u) for u in uids[-n:]]
     rows=[]
@@ -568,12 +590,23 @@ def parse_decision(user,raw):
 def _decision_version(record):
     return record['ms'],record['id'],record['decision']
 
-def _remote_decisions(im,user):
+class SenderSyncProblem(Problem):
+    """Expose fixed stage labels only. Never forward account data or server replies."""
+    def __init__(self, stage):
+        self.stage = stage
+        super().__init__('Sender choices could not be synchronized.')
+
+def _remote_decisions(im,user,blocked,expected=None):
     found = {}
-    search = guard(im.uid('SEARCH',None,'UNDELETED','DRAFT','SMALLER','2048'))
-    if not search or not isinstance(search[0],bytes):
-        raise Problem('Unable to check saved sender decisions.')
-    ids = search[0].split()
+    # iCloud can return an empty result for SMALLER even with valid records.
+    # Inventory the dedicated folder, then bound the bytes and require Draft,
+    # the account scope and canonical content on each individual FETCH.
+    search = guard(im.uid('SEARCH',None,'ALL'))
+    if not search or not all(isinstance(part,bytes) for part in search):
+        raise SenderSyncProblem('read')
+    ids = list(dict.fromkeys(b' '.join(search).split()))
+    if expected and expected[0] and expected[0].isdigit() and len(ids) < int(expected[0]):
+        raise SenderSyncProblem('read')
     if any(not re.fullmatch(rb'[1-9]\d{0,9}',uid) for uid in ids):
         raise Problem('Unable to check saved sender decisions.')
     for offset in range(0,len(ids),100):
@@ -584,6 +617,7 @@ def _remote_decisions(im,user):
             if not isinstance(item,tuple):
                 continue
             meta,raw = item
+            literal = re.search(rb'\{(\d+)\}$',meta)
             if i+1 < len(fetched) and isinstance(fetched[i+1],bytes):
                 meta += b' ' + fetched[i+1]
             uid = re.search(rb'\bUID\s+(\d+)\b',meta,re.I)
@@ -592,17 +626,28 @@ def _remote_decisions(im,user):
                 continue
             unseen.remove(uid[1])
             flags = flags[1].lower().split()
-            if b'\\draft' not in flags or b'\\deleted' in flags:
+            if b'\\deleted' in flags:
                 continue
+            # iCloud may add one extra CRLF when it stores an IMAP draft.
+            # Normalize exactly that representation, only inside this mailbox.
+            # A truncated read is never proof of a complete record.
+            if (b'\\draft' in flags and literal and int(literal[1]) == len(raw) < 2048
+                    and raw.endswith(b'\r\n\r\n')):
+                raw = raw[:-2]
             record = parse_decision(user,raw)
-            if not record:
+            if not record or b'\\draft' not in flags:
+                # A rewritten copy is not authoritative, nor proof of absence.
+                # Refuse to reappend the same deterministic Message-ID endlessly.
+                marker = re.search(rb'(?im)^Message-ID:\s*(<[^>\r\n]+>)',raw)
+                if marker:
+                    blocked.add(marker[1])
                 continue
             host = record['host']
             if host not in found or _decision_version(record) > _decision_version(found[host]):
                 found[host] = record
         # Never upload stale state on a partial read. Retry a fresh snapshot.
         if unseen:
-            raise Problem('Could not read all saved sender decisions. Try refreshing again.')
+            raise SenderSyncProblem('read')
     return found
 
 def sync_domains(im,user,records):
@@ -615,34 +660,80 @@ def sync_domains(im,user,records):
         if host not in local or _decision_version(record) > _decision_version(local[host]):
             local[host] = record
     folder = quote(DECISION_BOX)
-    # Never create a folder merely by signing in. Two new clients may race
-    # CREATE, so try EXAMINE again even when the server reports ALREADYEXISTS.
-    status, data = im.select(folder,readonly=True)
-    if status != 'OK':
-        if status != 'NO':
-            guard((status,data))
-        listed = guard(im.list('""',folder))
-        if any(listed):
-            raise Problem('Your sender decisions folder is unavailable.')
-        if not local:
-            return {'records':[]}
-        created = im.create(folder)
-        if created[0] not in ('OK','NO'):
-            guard(created)
-        guard(im.select(folder,readonly=True))
-    found = _remote_decisions(im,user)
-    for host,record in sorted(local.items()):
-        if host in found and _decision_version(found[host]) >= _decision_version(record):
-            continue
-        guard(im.append(folder,r'(\Draft \Seen)',None,decision_wire(user,record)))
-        found[host] = record
-    return {'records':[found[host] for host in sorted(found)]}
+    stage = 'open'
+    def snapshot():
+        # A fresh EXAMINE both fixes the selection and gives us an authoritative
+        # zero count. Some iCloud servers omit SEARCH results on empty folders.
+        for attempt in range(2):
+            try:
+                opened = guard(im.select(folder,readonly=True))
+                if opened and opened[0] == b'0':
+                    return {},set()
+                blocked = set()
+                return _remote_decisions(im,user,blocked,opened),blocked
+            except SenderSyncProblem as error:
+                if error.stage != 'read' or attempt:
+                    raise
+        raise SenderSyncProblem('read')
+    try:
+        status, data = im.select(folder,readonly=True)
+        if status != 'OK':
+            if status != 'NO':
+                guard((status,data))
+            listed = guard(im.list('""',folder))
+            if not any(listed):
+                if not local:
+                    return {'records':[]}
+                created = im.create(folder)
+                if created[0] not in ('OK','NO'):
+                    guard(created)
+            # Another device might just have created it. Never mistake
+            # an inaccessible folder for an empty one.
+            data = guard(im.select(folder,readonly=True))
+        stage = 'read'
+        blocked = set()
+        if data and data[0] == b'0':
+            found = {}
+        else:
+            try:
+                found = _remote_decisions(im,user,blocked,data)
+            except SenderSyncProblem as error:
+                if error.stage != 'read':
+                    raise
+                found,blocked = snapshot()
+        changes = [record for host,record in sorted(local.items())
+                   if host not in found or _decision_version(record) > _decision_version(found[host])]
+        if changes:
+            if any(re.search(rb"Message-ID: (<[^>]+>)",decision_wire(user,record))[1] in blocked for record in changes):
+                raise SenderSyncProblem('verify')
+            stage = 'write'
+            # APPEND is scoped to the dedicated decision folder only. No Inbox
+            # flags are touched and no message is submitted to SMTP.
+            guard(im.select(folder,readonly=False))
+            for record in changes:
+                guard(im.append(folder,r'(\Draft \Seen)',None,decision_wire(user,record)))
+            stage = 'verify'
+            found,_ = snapshot()
+            for record in changes:
+                remote = found.get(record['host'])
+                if not remote or _decision_version(remote) < _decision_version(record):
+                    raise SenderSyncProblem('verify')
+        return {'records':list(found.values())}
+    except ConnectionProblem as error:
+        if error.code != 'imap-protocol-error':
+            raise
+        raise SenderSyncProblem(stage) from None
+    except imaplib.IMAP4.abort:
+        raise
+    except imaplib.IMAP4.error:
+        raise SenderSyncProblem(stage) from None
+
 
 def request(p):
     action=p['action']
     if action=='snapshot':return [from_snapshot(m,p['box']) for m in p['messages']]
     user=p['user'];pw=p['password']
-    im=login(user,pw,p.get('imapUsernameMode','full'))
+    im=login(user,pw,p.get('imapUsernameMode','full'),timeout=8) if action=='domainSync' else login(user,pw,p.get('imapUsernameMode','full'))
     try:
         if action=='domainSync':return sync_domains(im,user,p.get('records'))
         folders=boxes(im)
@@ -667,6 +758,8 @@ def request(p):
 
 def response(p):
     try:return {'result':request(p)}
+    except SenderSyncProblem as error:
+        return {'result':{'senderSyncFailure':error.stage}}
     except ConnectionProblem as error:
         return {'error':str(error),'code':error.code,'phase':error.phase}
     except Problem as error:

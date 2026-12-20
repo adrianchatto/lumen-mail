@@ -8,7 +8,7 @@ import tarfile
 import tempfile
 import zipfile
 
-from build import ASSETS, HERE, MAC, PREFIX, shared
+from build import ASSETS, HERE, MAC, PREFIX, VERSION, shared
 
 
 def verify(out, read):
@@ -73,6 +73,7 @@ def windows(out):
         for file in (setup, bundle.read('Buddha Mail.exe')):
             assert file.startswith(b'MZ')
             assert 'Buddha Mail'.encode('utf-16le') in file
+            assert (VERSION + '.0').encode('utf-16le') in file
             assert (HERE / 'icon.png').read_bytes() in file
         for name in ('runtime/python.exe', 'WebView2Loader.dll', 'Microsoft.Web.WebView2.Core.dll',
                      'Microsoft.Web.WebView2.WinForms.dll'):

@@ -72,13 +72,13 @@ final class ScriptedWire:MailWire {
         let store=InboxStore(moveDelay: 0.03)
         store.preview()
         let first=store.visible[0]
-        try check(store.visible.count==5 && store.prefs.left == .archive && store.prefs.right == .trash,"Preview inbox and swipe defaults")
+        try check(store.visible.count==5 && store.prefs.left == .trash && store.prefs.right == .archive,"Preview inbox and swipe defaults")
         await store.apply(.pin,to:first);try check(store.pinned(first),"Pin")
         await store.apply(.later,to:first);try check(store.visible.count==4,"Snooze")
         await store.apply(.later,to:first)
         await store.apply(.archive, to: first)
-        try check(store.visible.contains { $0.id == first.id }, "Move waits for Undo")
-        store.undo()
+        try check(!store.visible.contains { $0.id == first.id } && store.archiveUndos.count == 1, "Archive immediately hides the row and offers Undo")
+        if let id = store.archiveUndos.first?.id { store.undoArchive(id) }
         try await Task.sleep(for: .milliseconds(80))
         try check(store.visible.contains { $0.id == first.id }, "Undo leaves source untouched")
         store.path = [first.id]
@@ -114,6 +114,7 @@ final class ScriptedWire:MailWire {
         b.body = "server-only attachment hit"
         let combined = InboxStore.mergeSearch(local: [a], remote: [b], term: "keyword")
         try check(Set(combined.map(\.id)) == [a.id, b.id], "Keep local matches beside successful partial server results")
+        try await verifyArchiveSearch(first)
         try check(ReviewAddress.domain(of: "A@BÜCHER.de.") == "xn--bcher-kva.de"
                   && ReviewAddress.domain(of: "a@example.com:443") == nil, "Exact domain normalization")
         var review = DomainReview()
@@ -140,12 +141,14 @@ final class ScriptedWire:MailWire {
         store.disconnect()
         try check(refused && store.user.isEmpty && store.mail.isEmpty,"Preview cannot send or retain credentials")
         try await verifyZen()
+        try await verifyArchiveEngine()
         try verifyQuietReview()
         try verifyDocumentPreviews()
         try await verifyFiles()
         try verifyAttachmentReminder(first)
         try await verifyDefaultInbox()
         try verifySenderSync()
+        try verifySenderScheduling()
         let preview = InboxStore(moveDelay: 0.03)
         preview.preview()
         await preview.apply(.archive, to: preview.visible)
@@ -167,6 +170,121 @@ final class ScriptedWire:MailWire {
         try await Task.sleep(for: .milliseconds(100))
         try check(preview.showInboxZero && preview.zeroScene == .stillness, "A new clear alternates the scene")
         preview.disconnect()
+    }
+
+    @MainActor private static func verifyArchiveSearch(_ sample: Message) async throws {
+        var archived = sample
+        archived.folder = .archive
+        archived.sourceServerPath = "My Archive"
+        archived.uid = 90
+        archived.partial = true
+        archived.read = true
+        var sent = sample
+        sent.folder = .sent
+        sent.uid = 72
+        var calls = [String]()
+        var unavailable = false
+        var partial = false
+        var delayedTerm: String?
+        var pending: CheckedContinuation<Void, Never>?
+        let store = InboxStore(searchDelay: .zero) { term, scope in
+            calls.append("\(scope.title): \(term)")
+            if delayedTerm == term { await withCheckedContinuation { pending = $0 } }
+            if unavailable { throw InboxSyncError.connection }
+            var result = scope == .archive ? archived : sent
+            result.subject = term
+            return ([result], partial)
+        }
+        store.preview()
+        let localTerm = sample.subject
+        store.query = localTerm
+        try check(store.visible.first?.id == sample.id && !store.searching && calls.isEmpty,
+                  "A downloaded search hit prevents automatic server search")
+        await store.searchServer(.archive)
+        try check(calls == ["iCloud Archive: " + localTerm]
+                    && Set(store.visible.map(\.id)) == [sample.id, archived.id],
+                  "An explicit Archive search adds Archive results beside local matches")
+        try check(store.message(archived.id)?.sourceServerPath == "My Archive" && store.isArchiveSearchResult(archived),
+                  "An Archive search result can open by its own mailbox identity")
+        await store.searchServer(.allFolders)
+        try check(calls.last == "all iCloud folders: " + localTerm && store.visible.contains { $0.id == sent.id },
+                  "Search all iCloud folders remains available explicitly")
+
+        store.unread = true
+        store.query = "a term superseded before search starts"
+        store.query = "archive-only result"
+        try check(store.searchingScope == .archive && store.searchResults.isEmpty,
+                  "Changing terms clears stale results and starts the Archive fallback")
+        try await waitForSearch { !store.searching }
+        try check(calls.suffix(1) == ["iCloud Archive: archive-only result"] && calls.count == 3,
+                  "Only the latest term reaches Archive")
+        try check(store.visible.isEmpty && store.unread && store.searchHidesReadMatches,
+                  "The read Archive result respects Unread only")
+        store.unread = false
+        try check(store.visible.map(\.id) == [archived.id], "Show all reveals the read Archive result")
+
+        partial = true
+        await store.searchServer(.allFolders)
+        let partialShown: Bool
+        if case .partial(.allFolders) = store.searchOutcome { partialShown = true }
+        else { partialShown = false }
+        try check(partialShown && Set(store.visible.map(\.id)) == [archived.id, sent.id],
+                  "A partial search keeps earlier results and can be retried")
+        partial = false
+        unavailable = true
+        store.recordFailure(.connection)
+        await store.searchServer(.archive)
+        let failureShown: Bool
+        if case .unavailable(.archive) = store.searchOutcome { failureShown = true }
+        else { failureShown = false }
+        try check(failureShown && store.visible.contains { $0.id == archived.id },
+                  "An offline search failure preserves available matches")
+        unavailable = false
+        await store.searchServer(.archive)
+        try check(store.visible.map(\.id) == [archived.id] && store.canLoadMessage(archived),
+                  "Retry after reconnect returns a readable result even if Inbox refresh is still offline")
+
+        store.query = localTerm
+        delayedTerm = localTerm
+        let stale = Task { await store.searchServer(.archive) }
+        try await waitForSearch { pending != nil }
+        await store.choose(.sent)
+        pending?.resume()
+        pending = nil
+        await stale.value
+        try check(store.query.isEmpty && store.searchResults.isEmpty && !store.searching,
+                  "An old search response cannot reappear after changing mailboxes")
+
+        store.query = localTerm
+        let previousTerm = Task { await store.searchServer(.archive) }
+        try await waitForSearch { pending != nil }
+        store.query = "updated Archive search"
+        try await waitForSearch { !store.searching }
+        pending?.resume()
+        pending = nil
+        await previousTerm.value
+        try check(store.searchResults.first?.subject == store.query,
+                  "A slow response for the previous term cannot replace the latest result")
+
+        store.query = localTerm
+        let previousAccount = Task { await store.searchServer(.archive) }
+        try await waitForSearch { pending != nil }
+        store.disconnect()
+        store.preview()
+        pending?.resume()
+        pending = nil
+        await previousAccount.value
+        try check(store.searchResults.isEmpty && store.searchOutcome == nil,
+                  "Signing out prevents an old search from publishing into the next session")
+        store.disconnect()
+    }
+
+    @MainActor private static func waitForSearch(_ condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !condition(), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        guard condition() else { throw BrokenTest(label: "Archive search did not reach the expected state") }
     }
 
     @MainActor static func verifySenderSync() throws {
@@ -412,7 +530,7 @@ final class ScriptedWire:MailWire {
         let restored=try JSONDecoder().decode(Preferences.self,from:JSONEncoder().encode(store.prefs))
         try check(restored.zen.todos.count==1 && !restored.zen.options.enabled,"Switching to Classic keeps tasks across restarts")
         store.move([message],to:.archive,completeStep:true)
-        store.undo()
+        if let id = store.archiveUndos.first?.id { store.undoArchive(id) }
         try check(store.todo(message) != nil,"Undo keeps a task until the archive is confirmed")
         store.completeStep(message.id)
         try check(store.prefs.zen.todos.isEmpty,"Explicit completion clears a task")

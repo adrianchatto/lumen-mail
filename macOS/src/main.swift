@@ -232,8 +232,12 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     var pendingMail=false
     var loadingImages=false
     private let mailQueue=DispatchQueue(label:"com.local.lumenmail.imap",qos:.userInitiated)
-    // Accessed only on mailQueue. A rejected or throttled session must not
-    // authenticate again when already queued reads reach the worker.
+    private let searchQueue=DispatchQueue(label:"com.local.buddhamail.search",qos:.userInitiated)
+    private var latestSearch=UUID()
+    private let decisionQueue=DispatchQueue(label:"com.local.buddhamail.sender-sync",qos:.utility)
+    // All queues consult the same sign-in gate on the main thread.
+    // Never let an older request clear a later rejection, or change the new account.
+    private var gateRevision=0
     private var imapGate=IMAPLoginGate()
     var aliases=[String]()
     let organizer=AppleServices()
@@ -403,25 +407,45 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
         let token=session
         var req=p;req["user"]=user;req["password"]=pass
         let data=req
-        mailQueue.async {
+        let decisions = p["action"] as? String == "domainSync"
+        let search = p["action"] as? String == "page" && !(p["query"] as? String ?? "").isEmpty
+        // A slow read-only search must not delay a move, refresh or send. Coalesce
+        // queued searches before opening the next connection to this account.
+        if search { latestSearch=UUID() }
+        let searchID=latestSearch
+        let queue = decisions ? decisionQueue : (search ? searchQueue : mailQueue)
+        queue.async {
             let result=Result {
-                guard DispatchQueue.main.sync(execute:{token==self.session}) else {throw Failure("Account disconnected.")}
-                let saved=IMAPUsername.saved(in:.standard,key:imapUsernameKey)
-                try self.imapGate.authorize(alternate ?? saved,session:token,explicit:alternate != nil)
-                if alternate == saved {throw Failure("That username format is already selected.")}
-                let mode=alternate ?? saved
+                let (mode,revision) = try DispatchQueue.main.sync { () throws -> (IMAPUsername,Int) in
+                    guard token==self.session else {throw Failure("Account disconnected.")}
+                    if search && searchID != self.latestSearch { throw Failure("Search changed.") }
+                    let saved=IMAPUsername.saved(in:.standard,key:imapUsernameKey)
+                    try self.imapGate.authorize(alternate ?? saved,session:token,explicit:alternate != nil)
+                    if alternate == saved {throw Failure("That username format is already selected.")}
+                    return (alternate ?? saved,self.gateRevision)
+                }
                 var request=data;request["imapUsernameMode"]=mode.rawValue
                 do {
                     let value=try worker(request)
-                    self.imapGate.didSucceed()
+                    DispatchQueue.main.sync {
+                        guard self.session == token else { return }
+                        if revision == self.gateRevision || alternate != nil { self.imapGate.didSucceed() }
+                        if !search && p["action"] as? String == "page" {
+                            if alternate != nil { self.gateRevision += 1 }
+                            mode.save(in:.standard,key:imapUsernameKey)
+                        }
+                    }
                     if p["action"] as? String=="page",var page=value as? Dict {
-                        mode.save(in:.standard,key:imapUsernameKey)
                         page["usernameMode"]=mode.rawValue
                         return page as Any
                     }
                     return value
                 } catch let failure as MailFailure {
-                    self.imapGate.record(failure,mode:mode)
+                    DispatchQueue.main.sync {
+                        guard token == self.session, failure.pausesMailbox, revision == self.gateRevision else { return }
+                        self.gateRevision += 1
+                        self.imapGate.record(failure,mode:mode)
+                    }
                     throw failure
                 }
             }
@@ -430,11 +454,24 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
                 guard token==self.session else {reply(nil,"Account disconnected.");return}
                 do {
                     let value=try result.get()
+                    if decisions, CommandLine.arguments.contains("--sender-sync-status"), let result=value as? Dict {
+                        let count=(result["records"] as? [Dict])?.count
+                        let failure=result["senderSyncFailure"] as? String ?? "server"
+                        let stage=["read","write","open","verify"].contains(failure) ? failure : "server"
+                        print(count.map{ "BUDDHA_SENDER_SYNC ok records=\($0)" } ?? "BUDDHA_SENDER_SYNC failed stage=\(stage)")
+                        fflush(stdout)
+                    }
                     if p["action"] as? String=="file",let info=value as? Dict,let base=info["data"] as? String,let blob=Data(base64Encoded:base) {
                         let file=FileCopy(info["name"] as? String ?? "Attachment",blob)
                         try self.presentFile(file,mode:p["mode"] as? String ?? "save",reply:reply)
                     } else {reply(value,nil)}
-                } catch {replyFailure(error,reply)}
+                } catch {
+                    if decisions && CommandLine.arguments.contains("--sender-sync-status") {
+                        print("BUDDHA_SENDER_SYNC failed stage=connection")
+                        fflush(stdout)
+                    }
+                    replyFailure(error,reply)
+                }
             }
         }
     }

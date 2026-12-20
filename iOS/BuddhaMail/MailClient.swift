@@ -238,8 +238,7 @@ final class IMAP {
         try await searchResults(query,folder:folder,serverFolder:serverFolder).rows
     }
     func searchResults(_ query:String,folder:Mailbox?=nil,serverFolder:String?=nil) async throws -> (rows:[Message],partial:Bool) {
-        let term=String(query.plainLine.prefix(200))
-        guard !term.isEmpty,term.rangeOfCharacter(from:.controlCharacters)==nil else{return ([],false)}
+        guard let term = try searchTerm(query) else { return ([], false) }
         var locations=[(Mailbox,String?)]()
         if let folder {
             locations=[(folder.source,serverFolder)]
@@ -266,19 +265,56 @@ final class IMAP {
         }
         return (Array(rows.sorted{$0.date>$1.date}.prefix(150)),partial)
     }
+
+    func searchArchive(_ query: String) async throws -> (rows: [Message], partial: Bool) {
+        guard let term = try searchTerm(query) else { return ([], false) }
+        let validity = try await select(.archive)
+        let ids = try verifiedSearchIDs(await searchText(term))
+        let wanted = Array(ids.suffix(35))
+        let rows = try await readRows(wanted, folder: .archive, serverFolder: nil, validity: validity)
+        return (rows, rows.count != wanted.count || Set(rows.map(\.uid)).count != wanted.count)
+    }
+
+    private func verifiedSearchIDs(_ response: Response) throws -> [Int] {
+        let searches = response.lines.map { $0.split(whereSeparator: \.isWhitespace) }.filter {
+            $0.first == "*" && $0.dropFirst().first?.uppercased() == "SEARCH"
+        }
+        guard response.ok, searches.count == 1, let tokens = searches.first?.dropFirst(2) else {
+            throw InboxSyncError.search
+        }
+        var ids = Set<Int>()
+        for token in tokens {
+            guard token.utf8.allSatisfy({ (48...57).contains($0) }), let uid = UInt32(token), uid > 0,
+                  ids.insert(Int(uid)).inserted else { throw InboxSyncError.search }
+        }
+        return ids.sorted()
+    }
+
+    private func searchTerm(_ query: String) throws -> String? {
+        let term = query.plainLine
+        guard !term.isEmpty else { return nil }
+        guard term.utf8.count <= 8192, term.rangeOfCharacter(from: .controlCharacters) == nil else {
+            throw InboxSyncError.search
+        }
+        return term
+    }
+
+    private func searchText(_ term: String) async throws -> Response {
+        if term.utf8.count <= 200, term.utf8.allSatisfy({ $0 < 128 }) {
+            return try await command("UID SEARCH UNDELETED TEXT " + quote(term), allowFailure: true)
+        }
+        let bytes = Data(term.utf8)
+        return try await command("UID SEARCH CHARSET UTF-8 UNDELETED TEXT {\(bytes.count)}", literal: bytes, allowFailure: true)
+    }
+
     private func searchFolder(_ term:String,box:Mailbox,custom:String?) async throws -> (rows:[Message],partial:Bool) {
         let validity=try await select(box,serverFolder:custom)
-        let all=searchIDs(try await command("UID SEARCH UNDELETED"))
+        let all = try verifiedSearchIDs(await command("UID SEARCH UNDELETED"))
         if all.isEmpty{return ([],false)}
-        let response:Response
-        if term.utf8.allSatisfy({$0<128}) {
-            response=try await command("UID SEARCH UNDELETED TEXT "+quote(term),allowFailure:true)
-        } else {
-            let bytes=Data(term.utf8)
-            response=try await command("UID SEARCH CHARSET UTF-8 UNDELETED TEXT {\(bytes.count)}",literal:bytes,allowFailure:true)
-        }
-        var partial = !response.ok
-        var matches=Set(searchIDs(response)).intersection(all)
+        let response = try await searchText(term)
+        let textMatches = try? verifiedSearchIDs(response)
+        var partial = textMatches == nil
+        var matches = Set(textMatches ?? []).intersection(all)
         let candidates=all.reversed().filter{!matches.contains($0)}
         // BODYSTRUCTURE carries MIME filenames without transferring attachment contents.
         for offset in stride(from:0,to:candidates.count,by:200) {
@@ -450,6 +486,272 @@ final class IMAP {
     }
 }
 
+extension IMAP {
+    struct ArchiveItem: Codable, Equatable {
+        let uid: Int
+        let uidValidity: Int
+        let sourceServerPath: String
+        let messageID: String?
+        let markRead: Bool
+    }
+
+    enum ArchiveResult: Equatable {
+        case archived
+        case safeToRetry
+        case reviewRequired
+        case rejected(String)
+    }
+
+    func beginArchiveBatch() async throws -> ArchiveBatch {
+        try Task.checkCancellation()
+        return ArchiveBatch(self)
+    }
+
+    // Use on a dedicated connection, with one outstanding operation at a time.
+    final class ArchiveBatch {
+        private struct Selection {
+            let path: String
+            let validity: Int
+            let write: Bool
+            let readOnly: Bool
+            var counter: Int
+        }
+
+        private enum Source {
+            case absent, present(seen: Bool), ambiguous
+        }
+
+        private enum ArchiveMatch {
+            case absent, present(seen: Bool), ambiguous
+        }
+
+        private let imap: IMAP
+        private let inboxServerPath: String
+        let archiveServerPath: String?
+        private let supportsMove: Bool
+        private let supportsUIDPlus: Bool
+        private var selection: Selection?
+
+        fileprivate init(_ imap: IMAP) {
+            self.imap = imap
+            inboxServerPath = imap.names[.inbox] ?? "INBOX"
+            archiveServerPath = imap.names[.archive]
+            supportsMove = imap.capabilities.contains("MOVE")
+            supportsUIDPlus = imap.capabilities.contains("UIDPLUS")
+        }
+
+        func move(_ item: ArchiveItem) async throws -> ArchiveResult {
+            guard validSource(item) else { return .reviewRequired }
+            guard let archiveServerPath, archiveServerPath != inboxServerPath else {
+                return .rejected("Archive is unavailable on iCloud Mail.")
+            }
+            guard supportsMove || supportsUIDPlus else {
+                return .rejected("iCloud Mail did not offer a way to move a single message safely.")
+            }
+            guard let selected = try await select(inboxServerPath, write: true),
+                  selected.validity == item.uidValidity else { return .reviewRequired }
+            guard !selected.readOnly else { return .rejected("iCloud Mail opened Inbox read-only.") }
+            guard case let .present(seen) = try await source(item.uid) else { return .reviewRequired }
+
+            let setSeen = item.markRead && !seen
+            if setSeen {
+                do {
+                    let response = try await command("UID STORE \(item.uid) +FLAGS.SILENT (\\Seen)")
+                    guard response.ok else { return .rejected("iCloud Mail declined to mark the message as read.") }
+                } catch {
+                    throw UncertainMailMutation("iCloud Mail did not confirm the read status. Check both folders before retrying.")
+                }
+            }
+
+            let verb = supportsMove ? "MOVE" : "COPY"
+            let transfer: Response
+            do {
+                transfer = try await command("UID \(verb) \(item.uid) " + imap.quote(archiveServerPath))
+            } catch {
+                throw UncertainMailMutation("iCloud Mail did not confirm the move. Check both folders before retrying.")
+            }
+            let reportedCopy = ([transfer.status] + transfer.lines).contains {
+                $0.range(of: "[COPYUID ", options: .caseInsensitive) != nil
+            }
+            guard transfer.ok else {
+                // MOVE may have copied a message even if the command failed.
+                if supportsMove || reportedCopy {
+                    throw UncertainMailMutation("iCloud Mail declined the move. Check both folders before retrying.")
+                }
+                if setSeen {
+                    let restored = try? await command("UID STORE \(item.uid) -FLAGS.SILENT (\\Seen)")
+                    guard restored?.ok == true else {
+                        throw UncertainMailMutation("iCloud Mail declined the copy and did not confirm the read status.")
+                    }
+                }
+                return .rejected("iCloud Mail declined to copy the message to Archive.")
+            }
+
+            let copyCodes = ([transfer.status] + transfer.lines).compactMap {
+                $0.match(#"(?i)\[COPYUID ([^]]+)\]"#, 1)
+            }
+            let copied = copyCodes.count == 1 && Self.confirmsCopy(copyCodes[0], of: item.uid)
+            if supportsMove {
+                if copied { return .archived }
+                // A successful UID command can also mean that its UID no longer exists.
+                do {
+                    if try await verify(item, expectedArchivePath: archiveServerPath) == .archived {
+                        return .archived
+                    }
+                } catch {
+                    throw UncertainMailMutation("iCloud Mail did not confirm the archived message.")
+                }
+                return .reviewRequired
+            }
+
+            // A confirmed single-UID copy is required before deleting the original.
+            guard copied else { return .reviewRequired }
+            do {
+                let store = try await command("UID STORE \(item.uid) +FLAGS.SILENT (\\Deleted)")
+                guard store.ok else { throw MailProblem("iCloud Mail did not confirm removal from Inbox.") }
+                let expunge = try await command("UID EXPUNGE \(item.uid)")
+                if !expunge.ok {
+                    // Keep the original visible when deletion can be undone on the same selection.
+                    _ = try? await command("UID STORE \(item.uid) -FLAGS.SILENT (\\Deleted)")
+                    throw MailProblem("iCloud Mail did not confirm removal from Inbox.")
+                }
+            } catch {
+                throw UncertainMailMutation("iCloud Mail confirmed the copy. Check both folders before retrying removal.")
+            }
+            return .archived
+        }
+
+        func verify(_ item: ArchiveItem, expectedArchivePath: String? = nil) async throws -> ArchiveResult {
+            guard validSource(item), let archiveServerPath, archiveServerPath != inboxServerPath,
+                  expectedArchivePath == nil || archiveServerPath == expectedArchivePath,
+                  let messageID = item.messageID.flatMap(Self.messageID) else { return .reviewRequired }
+            guard let selected = try await select(inboxServerPath, write: false),
+                  selected.validity == item.uidValidity else { return .reviewRequired }
+            let original = try await source(item.uid)
+            if case .ambiguous = original { return .reviewRequired }
+            guard try await select(archiveServerPath, write: false) != nil else { return .reviewRequired }
+            switch (original, try await archived(messageID)) {
+            case (.absent, .present(let seen)) where !item.markRead || seen:
+                return .archived
+            case (.present, .absent):
+                return .safeToRetry
+            default:
+                return .reviewRequired
+            }
+        }
+
+        private func validSource(_ item: ArchiveItem) -> Bool {
+            item.uid > 0 && item.uid <= Int(UInt32.max) && item.uidValidity > 0 &&
+                item.uidValidity <= Int(UInt32.max) && item.sourceServerPath == inboxServerPath
+        }
+
+        private func select(_ path: String, write: Bool) async throws -> Selection? {
+            if let selection, selection.counter == imap.counter, selection.path == path,
+               selection.write || !write { return selection }
+            self.selection = nil
+            let response = try await imap.command((write ? "SELECT " : "EXAMINE ") + imap.quote(path), allowFailure: true)
+            let validities = Self.validities(response)
+            guard response.ok, validities.count == 1, let validity = validities.first, validity > 0,
+                  validity <= Int(UInt32.max) else { return nil }
+            let readOnly = ([response.status] + response.lines).contains {
+                $0.range(of: "[READ-ONLY]", options: .caseInsensitive) != nil
+            }
+            let selection = Selection(path: path, validity: validity, write: write, readOnly: readOnly, counter: imap.counter)
+            self.selection = selection
+            return selection
+        }
+
+        private func command(_ value: String) async throws -> Response {
+            guard var selected = selection, selected.counter == imap.counter else {
+                throw MailProblem("The selected iCloud Mail folder changed.")
+            }
+            selection = nil
+            let response = try await imap.command(value, allowFailure: true)
+            let validities = Self.validities(response)
+            guard validities.isEmpty || validities == [selected.validity] else {
+                throw MailProblem("The selected iCloud Mail folder changed.")
+            }
+            selected.counter = imap.counter
+            selection = selected
+            return response
+        }
+
+        private static func confirmsCopy(_ code: String, of uid: Int) -> Bool {
+            let tokens = code.split(whereSeparator: \.isWhitespace)
+            let numbers = tokens.compactMap { UInt32($0) }
+            return tokens.count == 3 && numbers.count == 3 && !numbers.contains(0) && Int(numbers[1]) == uid
+        }
+
+        private static func validities(_ response: Response) -> Set<Int> {
+            Set(([response.status] + response.lines).compactMap {
+                $0.match(#"(?i)\[UIDVALIDITY\s+(\d+)\]"#, 1).flatMap(Int.init)
+            })
+        }
+
+        private func source(_ uid: Int) async throws -> Source {
+            let response = try await command("UID FETCH \(uid) (UID FLAGS)")
+            guard response.ok, response.parts.isEmpty else { return .ambiguous }
+            let fetches = response.lines.filter { $0.match(#"(?i)^\* [0-9]+ FETCH "#) != nil }
+            let returned = fetches.compactMap { row in Self.fetchUID(row).map { ($0, row) } }
+            guard returned.count == fetches.count else { return .ambiguous }
+            let rows = returned.filter { $0.0 == uid }.map(\.1)
+            guard let row = rows.first else { return .absent }
+            guard rows.count == 1, let flags = Self.flags(row), !flags.contains("\\DELETED") else {
+                return .ambiguous
+            }
+            return .present(seen: flags.contains("\\SEEN"))
+        }
+
+        private func archived(_ messageID: String) async throws -> ArchiveMatch {
+            let response = try await command("UID SEARCH HEADER Message-ID " + imap.quote(messageID))
+            let searches = response.lines.filter { $0.uppercased() == "* SEARCH" || $0.uppercased().hasPrefix("* SEARCH ") }
+            guard response.ok, searches.count == 1, let search = searches.first else { return .ambiguous }
+            let tokens = search.split(whereSeparator: \.isWhitespace).dropFirst(2)
+            let ids = Set(tokens.compactMap { Int($0) }.filter { $0 > 0 && $0 <= Int(UInt32.max) })
+            guard ids.count == tokens.count, ids.count <= 32 else { return .ambiguous }
+            guard !ids.isEmpty else { return .absent }
+            let wanted = ids.sorted().map(String.init).joined(separator: ",")
+            let headers = try await command("UID FETCH \(wanted) (UID FLAGS BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]<0.2048>)")
+            guard headers.ok else { return .ambiguous }
+
+            var inspected = Set<Int>()
+            var found: Set<String>?
+            let terminator = Data("\r\n\r\n".utf8)
+            let emptyHeader = Data("\r\n".utf8)
+            for (row, payload) in headers.parts {
+                guard let uid = Self.fetchUID(row), ids.contains(uid) else { continue }
+                guard row.range(of: "BODY[HEADER.FIELDS (MESSAGE-ID)]<0>", options: .caseInsensitive) != nil,
+                      inspected.insert(uid).inserted, let flags = Self.flags(row),
+                      payload == emptyHeader || payload.suffix(4) == terminator else { return .ambiguous }
+                guard let raw = MIME.split(payload).0["message-id"],
+                      let candidate = Self.messageID(raw) else { return .ambiguous }
+                guard candidate == messageID else { continue }
+                guard found == nil, !flags.contains("\\DELETED") else { return .ambiguous }
+                found = flags
+            }
+            guard inspected == ids else { return .ambiguous }
+            return found.map { .present(seen: $0.contains("\\SEEN")) } ?? .absent
+        }
+
+        private static func fetchUID(_ row: String) -> Int? {
+            row.match(#"(?i)^\* [0-9]+ FETCH \(.*\bUID\s+(\d+)\b"#, 1).flatMap(Int.init)
+        }
+
+        private static func flags(_ row: String) -> Set<String>? {
+            row.match(#"(?i)\bFLAGS\s*\(([^)]*)\)"#, 1).map {
+                Set($0.uppercased().split(whereSeparator: \.isWhitespace).map(String.init))
+            }
+        }
+
+        private static func messageID(_ value: String) -> String? {
+            let trimmed = value.trimmed
+            guard trimmed.utf8.count <= 512, trimmed.utf8.allSatisfy({ (33...126).contains($0) }),
+                  trimmed.match(#"^<[^<>]+@[^<>]+>$"#) != nil else { return nil }
+            return trimmed
+        }
+    }
+}
+
 struct Outgoing {
     let id:String
     let data:Data
@@ -537,12 +839,29 @@ extension SMTP {
 
 struct MailClient {
     let login:Login
-    func imap<T>(discover: Bool = true, _ job: (IMAP) async throws -> T) async throws -> T {
+    // A decision poll never shares a selected mailbox, timeout or failure with the Inbox.
+    // Bound individual stalled reads without shortening large attachment transfers.
+    func senderSession<T>(_ job: (IMAP) async throws -> T) async throws -> T {
+        let wire = StreamWire(smtp:false, timeout:8)
+        defer { wire.close() }
+        return try await withTaskCancellationHandler(operation: {
+            try Task.checkCancellation()
+            let sender = IMAP(wire)
+            try await sender.authenticate(login, discover:false)
+            try Task.checkCancellation()
+            return try await job(sender)
+        }, onCancel: { wire.close() })
+    }
+    func imap<T>(discover: Bool = true, cancelConnection: Bool = false, _ job: (IMAP) async throws -> T) async throws -> T {
         let wire=StreamWire(smtp:false)
         defer{wire.close()}
-        let session=IMAP(wire)
-        try await session.authenticate(login, discover: discover)
-        return try await job(session)
+        return try await withTaskCancellationHandler(operation: {
+            let session = IMAP(wire)
+            try await session.authenticate(login, discover: discover)
+            return try await job(session)
+        }, onCancel: {
+            if cancelConnection { wire.close() }
+        })
     }
     func send(_ draft:Draft,aliases:[String]=[],submitted: (String)->Void = { _ in }) async throws -> Bool {
         let requested=draft.from?.trimmed ?? ""

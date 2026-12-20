@@ -5,20 +5,22 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Windows.Forms;
 [assembly: AssemblyTitle("Buddha Mail Setup")]
-[assembly: AssemblyVersion("1.5.2.0")]
+[assembly: AssemblyVersion(Setup.Version + ".0")]
 [assembly: AssemblyProduct("Buddha Mail")]
 [assembly: AssemblyDescription("Inbox zero. Inner peace.")]
 
 static class Setup {
+    internal const string Version = "1.5.6";
+
     [STAThread]
     static int Main(string[] args) {
         bool check = Array.IndexOf(args,"--check-setup") >= 0;
         string parent=check ? Path.GetTempPath() : Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Buddha Mail");
-        string folder=Path.Combine(parent,check ? "BuddhaMailCheck-"+Guid.NewGuid().ToString("N") : "1.5.2");
+        string folder=Path.Combine(parent,check ? "BuddhaMailCheck-"+Guid.NewGuid().ToString("N") : Version);
         string exe=Path.Combine(folder,"Buddha Mail.exe");
         try {
-            if (!check && MessageBox.Show("Install Buddha Mail 1.5.2 for your Windows account?\n\n"+folder+
+            if (!check && MessageBox.Show("Install Buddha Mail " + Version + " for your Windows account?\n\n"+folder+
                 "\n\nSetup adds a Start menu shortcut. Existing mail and settings are kept.",
                 "Buddha Mail",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK) return 0;
             Directory.CreateDirectory(folder);

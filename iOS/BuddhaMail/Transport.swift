@@ -27,9 +27,11 @@ final class StreamWire: MailWire {
     private var buffer = Data()
     private var eof = false
     private var tls = false
-    init(smtp: Bool) {
+    private let timeout: TimeInterval
+    init(smtp: Bool, timeout: TimeInterval = 30) {
+        self.timeout = timeout
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 30
+        config.timeoutIntervalForRequest = timeout
         config.timeoutIntervalForResource = 120
         session = URLSession(configuration:config)
         task = session.streamTask(withHostName:smtp ? "smtp.mail.me.com" : "imap.mail.me.com",port:smtp ? 587 : 993)
@@ -44,7 +46,7 @@ final class StreamWire: MailWire {
     func write(_ data: Data) async throws {
         try Task.checkCancellation()
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void,Error>) in
-            task.write(data,timeout:30) { error in
+            task.write(data,timeout:timeout) { error in
                 if let error { continuation.resume(throwing:error) }
                 else { continuation.resume() }
             }
@@ -54,7 +56,7 @@ final class StreamWire: MailWire {
         try Task.checkCancellation()
         guard !eof else { throw MailProblem("iCloud closed the connection.") }
         let (data,end): (Data,Bool) = try await withCheckedThrowingContinuation { continuation in
-            task.readData(ofMinLength:1,maxLength:65536,timeout:30) { data,end,error in
+            task.readData(ofMinLength:1,maxLength:65536,timeout:timeout) { data,end,error in
                 if let error { continuation.resume(throwing:error) }
                 else { continuation.resume(returning:(data ?? Data(),end)) }
             }

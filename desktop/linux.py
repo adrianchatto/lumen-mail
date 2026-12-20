@@ -13,7 +13,7 @@ from pathlib import Path
 import gi
 gi.require_version('Gtk', '3.0')
 gi.require_version('WebKit2', '4.1')
-from gi.repository import GLib, Gtk, WebKit2
+from gi.repository import Gio, GLib, Gtk, WebKit2
 
 HERE = Path(__file__).resolve().parent
 
@@ -211,12 +211,16 @@ class App:
         self.view = WebKit2.WebView.new_with_context(WebKit2.WebContext.new_ephemeral())
         self.window.set_icon_from_file(str(HERE / 'icon.png'))
         self.worker = ThreadPoolExecutor(max_workers=1)
+        self.sender_worker = None
+        self.auth_changes = 0
+        self.closed = False
         self.client = None
         self.check = '--check-setup' in sys.argv
         self.checked = False
         self.writes = 0
         self.window.add(self.view)
         self.window.connect('delete-event', self.close_guard)
+        self.window.connect('destroy', self.stop_workers)
         self.native = Native(self.window)
         self.pending = False
         self.context = self.view.get_context()
@@ -232,6 +236,49 @@ class App:
             self.view.run_javascript("window.flushMoves?.();toast('Finishing changes. Close again once saved.')",None,None,None)
             return True
         return False
+
+    def stop_sender(self):
+        worker, self.sender_worker = self.sender_worker, None
+        if worker is not None:
+            worker.force_exit()
+
+    def stop_workers(self, *_):
+        self.closed = True
+        self.stop_sender()
+        self.worker.shutdown(wait=False, cancel_futures=True)
+
+    def send_reply(self, reply):
+        if not self.closed and self.view.get_uri() == (HERE / 'ui' / 'index.html').as_uri():
+            data = json.dumps(reply, ensure_ascii=True)
+            self.view.run_javascript('window.lumenReply(' + data + ')', None, None, None)
+
+    def receive_sender(self, request_id, request):
+        failure = {'id': request_id, 'result': {'senderSyncFailure': 'network'}}
+        if self.check or self.auth_changes or self.sender_worker is not None:
+            self.send_reply(failure)
+            return
+        try:
+            flags = Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE
+            worker = Gio.Subprocess.new([sys.executable, '-B', '-X', 'utf8', str(HERE / 'backend.py'), '--sender-sync'], flags)
+            self.sender_worker = worker
+        except GLib.Error:
+            self.send_reply(failure)
+            return
+
+        def complete(_process, operation, *_):
+            reply = failure
+            try:
+                _, data, _ = worker.communicate_utf8_finish(operation)
+                if self.sender_worker is worker and worker.get_successful():
+                    reply = {'id': request_id, 'result': json.loads(data)['result']}
+            except (GLib.Error, KeyError, TypeError, ValueError):
+                pass
+            finally:
+                if self.sender_worker is worker:
+                    self.sender_worker = None
+            self.send_reply(reply)
+
+        worker.communicate_utf8_async(json.dumps(request, ensure_ascii=True) + '\n', None, complete)
 
     def navigation(self, _view, decision, kind):
         if kind == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION:
@@ -261,9 +308,16 @@ class App:
                 self.checked = True
                 Gtk.main_quit()
             return
+        if action == 'domainSync':
+            self.receive_sender(request_id, request)
+            return
+        auth_change = action in ('connect', 'disconnect', 'tryUsername')
+        if auth_change:
+            self.auth_changes += 1
+            self.stop_sender()
         if action == 'pending':
             self.pending = bool(request.get('active'))
-        writing = action in ('domainSync','file','pinnedFiles','tryUsername','batch','connect','disconnect','save','send','move','read','star')
+        writing = action in ('file','pinnedFiles','tryUsername','batch','connect','disconnect','save','send','move','read','star')
         if writing:
             self.writes += 1
 
@@ -276,13 +330,14 @@ class App:
                 reply = {'id': request_id, 'result': self.client.handle(request)}
             except Exception as error:
                 reply = {'id': request_id, 'error': str(error)}
-            GLib.idle_add(complete, json.dumps(reply, ensure_ascii=True))
+            GLib.idle_add(complete, reply)
 
-        def complete(data):
+        def complete(reply):
             if writing:
                 self.writes -= 1
-            script = 'window.lumenReply(' + data + ')'
-            self.view.run_javascript(script, None, None, None)
+            if auth_change:
+                self.auth_changes -= 1
+            self.send_reply(reply)
             return False
 
         self.worker.submit(work)

@@ -39,14 +39,14 @@ class Vault:
         self.file = Path(base) / 'lumen-mail' / 'profile.sealed'
         self.fernet = None
 
-    def cipher(self):
+    def cipher(self, *, create=True):
         if self.fernet is None:
             from cryptography.fernet import Fernet
             attrs = ['application', 'lumen-mail', 'profile', 'primary']
             result = subprocess.run(['/usr/bin/secret-tool', 'lookup', *attrs],
                                     capture_output=True, timeout=90)
             key = result.stdout.strip()
-            if not key and not self.file.exists():
+            if not key and create and not self.file.exists():
                 key = Fernet.generate_key()
                 subprocess.run(['/usr/bin/secret-tool', 'store', '--label=Buddha Mail', *attrs],
                                input=key, capture_output=True, timeout=90, check=True)
@@ -101,12 +101,12 @@ class Vault:
         except OSError as error:
             raise RuntimeError('Could not remove the pinned file. Check storage permissions.') from error
 
-    def load(self):
+    def load(self, *, read_only=False):
         if not self.file.exists():
             return {}
         try:
             blob = self.file.read_bytes()
-            data = dpapi(blob, False) if sys.platform == 'win32' else self.cipher().decrypt(blob)
+            data = dpapi(blob, False) if sys.platform == 'win32' else self.cipher(create=not read_only).decrypt(blob)
             return json.loads(data)
         except Exception as e:
             raise RuntimeError('Unable to unlock Buddha Mail. Unlock your desktop keyring or sign in with the original OS user.') from e

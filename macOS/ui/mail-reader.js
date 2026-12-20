@@ -1,8 +1,9 @@
 const mailReader = (() => {
  const formats = new Map(), pending = new Set(), failures = new Map();
  let active = '', plain = false, images = null, loading = false, imageError = false;
- const id = m => key(m) + '/' + (m.valid ?? '');
- const opening = m => connected && liveMailReady && !offline && m.uid && (m.partial || m.htmlAvailable !== false) && !formats.has(id(m));
+ const id = m => domainEpoch + '/' + key(m) + '/' + (m.valid ?? '');
+ const opening = m => connected && m.uid && (m.partial || m.htmlAvailable !== false) &&
+  !formats.has(id(m)) && ((liveMailReady && !offline) || searchSession()?.pages.get(m.box)?.rows?.includes(m));
 
  function select(m) {
   const next = m ? id(m) : '';
@@ -21,13 +22,15 @@ const mailReader = (() => {
   pending.add(identity);
   try {
    const {rich, ...result} = await api('open', refs(m));
+   if (id(m) !== identity) return;
    if (id(result) !== identity) throw Error('Message changed. Please refresh.');
-   for (const row of new Set([m, state.rows.find(v => id(v) === identity), searchHits?.find(v => id(v) === identity)])) {
+   const saved = state.rows.find(v => id(v) === identity);
+   for (const row of new Set([m, saved, searchRows().find(v => id(v) === identity)])) {
     if (row) Object.assign(row, result, {read: row.read, flagged: row.flagged});
    }
    formats.set(identity, rich || null);
    if (formats.size > 4) formats.delete(formats.keys().next().value);
-   save().catch(() => {});
+   if (saved) save().catch(() => {});
   } catch (error) {
    if (active !== identity) return;
    failures.set(identity, error.message);

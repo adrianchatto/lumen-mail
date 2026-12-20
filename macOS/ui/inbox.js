@@ -42,9 +42,44 @@ function closeDialog(){
   settingsPanel=null;$('overlay').hidden=true;
  }
 }
-let domainSyncing=false,domainAgain=false,domainSyncError=false,lastDomainCheck=0,domainEpoch=0;
+const domainPollDelay=15000;
+const domainRetryDelays=[2000,5000,15000,30000,60000];
+const domainFailureCodes=new Set(['auth','network','server','open','read','write','verify','throttled']);
+const terminalDomainFailure=code=>code==='auth'||code==='throttled';
+let domainSyncing=false,domainAgain=false,domainSyncError='',domainFailures=0,domainBlocked=false;
+let domainNeedsSave=false,senderInboxRefresh=false;
+let domainTimer=null,lastDomainCheck=0,lastMailboxCheck=0,domainEpoch=0;
+
+function stopDomainTimer(){
+ if(domainTimer!==null)clearTimeout(domainTimer);
+ domainTimer=null;
+}
 function resetDomainSession(){
- domainEpoch++;lastDomainCheck=0;domainAgain=false;domainSyncError=false;lastDomainChange=null;
+ stopDomainTimer();
+ domainEpoch++;lastDomainCheck=0;lastMailboxCheck=0;domainAgain=false;domainSyncError='';
+ domainFailures=0;domainBlocked=false;domainNeedsSave=false;senderInboxRefresh=false;lastDomainChange=null;
+}
+function scheduleDomainCheck(){
+ if(!connected||!state.user||document.hidden||domainBlocked||signInPaused())return;
+ const delay=domainFailures?domainRetryDelays[Math.min(domainFailures-1,domainRetryDelays.length-1)]:domainPollDelay;
+ domainTimer=setTimeout(()=>{
+  domainTimer=null;
+  if(!document.hidden)syncDomains();
+ },delay);
+}
+function resumeSenderSync(online=false){
+ if(document.hidden||(!online&&domainTimer!==null&&(Date.now()-lastDomainCheck<1000||domainFailures)))return;
+ syncDomains();
+}
+function domainFailure(result){
+ const code=result?.senderSyncFailure;
+ if(domainFailureCodes.has(code))return code;
+ switch(result?.connectionFailure){
+ case 'auth-rejected': case 'password-expired': return 'auth';
+ case 'imap-throttled': return 'throttled';
+ case 'imap-connect-failed': case 'imap-session-lost': return 'network';
+ default: return Array.isArray(result?.records)?'':'server';
+ }
 }
 function refreshDomainManager(){
  if($('overlay').hidden||!$('overlay').querySelector('.sr-manage-head'))return;
@@ -55,43 +90,73 @@ function refreshDomainManager(){
  field.value=value;field.dispatchEvent(new Event('input'));if(focused)field.focus();
  document.querySelector('.sr-domain-list').scrollTop=top;
 }
-async function syncDomains(){
- if(!connected||offline||!state.user||signInPaused())return;
- if(domainSaving||domainSyncing){domainAgain=true;return}
+async function syncDomains(immediate=false){
+ if(!loaded||!connected||!state.user||signInPaused()||(domainBlocked&&!immediate))return;
+ if(domainSaving||domainSyncing){
+  if(immediate||domainSaving)domainAgain=true;
+  return;
+ }
+ stopDomainTimer();
  const account=state.user,epoch=domainEpoch,review=domainGate.initialize(state);
  const currentSession=()=>epoch===domainEpoch&&connected&&state.user===account&&state.domainReview===review;
+ const previousError=domainSyncError;
+ let changed=false;
  domainSyncing=true;domainAgain=false;lastDomainCheck=Date.now();
  try{
   const result=await api('domainSync',{account,records:domainGate.records(state)});
   if(!currentSession())return;
   if(domainSaving){domainAgain=true;return}
-  if(!Array.isArray(result?.records))throw Error('Sender decisions are unavailable.');
-  domainSyncError=false;
-  // Merge into live state so that a newer edit made while waiting cannot
-  // be overwritten by an older reply or by an offline device reconnecting.
+  const code=domainFailure(result);
+  if(code)throw Object.assign(new Error(),{senderSyncFailure:code});
+  // Merge into live state so a newer edit cannot be overwritten by an older reply.
   const waiting=zen.reviewBatch();
-  if(domainGate.merge(state,result.records)){
+  changed=domainGate.merge(state,result.records);
+  if(changed){
    zen.releaseApproved(waiting);
    if(lastDomainChange&&review.records[lastDomainChange.host]?.id!==lastDomainChange.id)lastDomainChange=null;
-   updateGoal();render();await save();
+   updateGoal();domainNeedsSave=true;
   }
- }catch(e){
-  // A failure in the private folder must never take the regular Inbox offline.
-  if(currentSession())domainSyncError=true;
+  if(domainNeedsSave)await save();
+  if(currentSession()){
+   domainNeedsSave=false;
+   domainFailures=0;domainBlocked=false;domainSyncError='';
+  }
+ }catch(error){
+  if(currentSession()){
+   const code=domainFailureCodes.has(error?.senderSyncFailure)?error.senderSyncFailure:'network';
+   domainFailures++;
+   domainBlocked=terminalDomainFailure(code);
+   if(domainBlocked||domainFailures>=3)domainSyncError=code;
+  }
  }finally{
   domainSyncing=false;
-  if(currentSession())refreshDomainManager();
-  if(domainAgain&&!domainSaving)syncDomains();
+  if(currentSession()&&(changed||previousError!==domainSyncError)){
+   render(changed);
+   refreshDomainManager();
+   if(changed)refreshAfterSenderChange();
+  }
+  if(domainAgain&&!domainSaving&&!domainBlocked)syncDomains();
+  else if(currentSession())scheduleDomainCheck();
  }
+}
+function refreshAfterSenderChange(){
+ if(box!=='Inbox')return;
+ senderInboxRefresh=true;
+ if(syncing||busy)queuedBox='Inbox';
+ else sync('Inbox','resume',true);
+}
+function retrySenderSync(){
+ if(!connected||signInPaused()||domainSyncError==='auth'){account();return}
+ return syncDomains(true);
 }
 function resumeMailbox(force=false){
  if(!connected||!loaded||syncing||busy||activeSend||signInPaused())return;
- if(!force&&Date.now()-lastDomainCheck<30000)return;
+ if(!force&&Date.now()-lastMailboxCheck<30000)return;
  sync('Inbox','resume',true);
 }
 async function applyDomain(host,decision,manage=false,undo=false){
  if(domainSaving)return;
- const review=domainGate.initialize(state);
+ const review=domainGate.initialize(state),epoch=domainEpoch;
  const prior=review.decisions[host],record=review.records[host];
  const previous=prior||(Object.hasOwn(review.known,host)?'allowed':'pending');
  const waiting=decision==='allowed'?zen.reviewBatch():[];
@@ -105,14 +170,17 @@ async function applyDomain(host,decision,manage=false,undo=false){
   if(prior)review.decisions[host]=prior;else delete review.decisions[host];
   if(record)review.records[host]=record;else delete review.records[host];
   if(waiting.length)Object.assign(zen.work().deferred,released);
-  state.zeroArt=oldGoal;render();throw e;
+  if(epoch===domainEpoch){state.zeroArt=oldGoal;render()}
+  if(domainAgain)queueMicrotask(()=>syncDomains());
+  throw e;
  }finally{domainSaving=false}
+ if(epoch!==domainEpoch){if(domainAgain)syncDomains();return}
  lastDomainChange=undo?null:{host,previous,id:review.records[host].id};
  selection.clear();foldedDomains.delete(host);
  render();
  if(manage)refreshDomainManager();
  toast(host+(decision==='allowed'?' allowed.':decision==='declined'?' declined.':' returned to Review.'),undo?null:'undoDomain','Undo');
- syncDomains();
+ if(!domainBlocked)syncDomains(true);
 }
 function undoDomain(){
  if(lastDomainChange)return applyDomain(lastDomainChange.host,lastDomainChange.previous,true,true);
@@ -156,7 +224,6 @@ function goalArtwork(){
   '<h2>Inbox zero. <em>Inner peace.</em></h2><p>You’re all caught up.</p>'+waiting+'</div></section>';
 }
 function emptyList(zero){
- if(query())return empty('search','No matches','Try another search.');
  if(filter!=='All')return empty('filter','No messages','Try clearing your filter.');
  if(box==='Review')return empty('check','Nothing to review','Mail from new domains will appear here.');
  if(box==='Declined')return empty('declined','No declined mail','You can change a domain decision under Manage.');

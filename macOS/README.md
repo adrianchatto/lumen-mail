@@ -2,19 +2,19 @@
 
 *Inbox zero. Inner peace.*
 
-Buddha Mail 1.5.2 combines an iCloud inbox with Apple Reminders and Apple Notes. Each Mac uses its own login Keychain and encrypted mail cache.
+Buddha Mail 1.5.6 combines an iCloud inbox with Apple Reminders and Apple Notes. Each Mac uses its own login Keychain and encrypted mail cache.
 
 ## Update an existing installation
 
-Finish mailbox changes and quit any running copy of **Lumen Mail** or **Buddha Mail**. In Finder open the disk image and drag **Buddha Mail** to the folder where you keep the app. If an older **Buddha Mail** is already there, choose **Replace**. On a first upgrade from Lumen Mail, the name changes and Finder may keep both applications. Launch only **Buddha Mail** and use its new icon for your Dock shortcut. Keep your previous installer available.
+Finish mailbox changes and quit any running copy of **Lumen Mail** or **Buddha Mail**. In Finder, extract the local ZIP or open the disk image and drag **Buddha Mail** to the folder where you keep the app. If an older **Buddha Mail** is already there, choose **Replace**. On a first upgrade from Lumen Mail, the name changes and Finder may keep both applications. Launch only **Buddha Mail** and use its new icon for your Dock shortcut. Keep your previous installer available.
 
 The app reuses the existing profile and Keychain entries. This is an ad hoc build. macOS may ask for your login Keychain password to grant the replacement permission. If you cannot unlock the profile, leave the existing encrypted files and Keychain entries intact.
 
 ## Install on another Mac
 
-The Buddha Mail 1.5.2 disk image supports Apple silicon and Intel Macs running macOS 13 or later. It includes the mail runtime. The receiving Mac needs no Python installation or developer tools.
+The Buddha Mail 1.5.6 disk image supports Apple silicon and Intel Macs running macOS 13 or later. It includes the mail runtime. The receiving Mac needs no Python installation or developer tools.
 
-1. Transfer **Buddha-Mail-1.5.2.dmg** with AirDrop, iCloud Drive or a USB drive.
+1. Transfer **Buddha-Mail-1.5.6.dmg** with AirDrop, iCloud Drive or a USB drive.
 2. Open the disk image and drag **Buddha Mail** onto **Applications**. If your Mac requires administrator approval to install there, you can instead use the Applications folder inside your home folder.
 3. Eject the disk image. Launch Buddha Mail from the folder you copied it to. This personal build is locally signed and has no Apple notarisation. If macOS blocks first launch, see [Apple’s instructions](https://support.apple.com/en-us/102445) and check the app’s source before approving it.
 4. Sign in on this Mac with a new app-specific password. Give each password a name that identifies the Mac, so that you can revoke it separately.
@@ -45,7 +45,7 @@ An approved message keeps its read status. If **Unread only** hides it, click **
 
 Buddha Mail stores small decision records in a dedicated **Buddha Mail Decisions** folder in your iCloud mailbox. Other mail apps may show this folder. Leave it in place. The records contain a domain, your choice, a time, an event identifier and an account hash. They contain no message text or individual sender addresses. The app uses IMAP to save them directly in the folder. Nothing is emailed to a third party. These records share the privacy of your iCloud mailbox, so anyone with write access to that mailbox can potentially change them.
 
-Screening leaves received messages, their read flags and their folder locations unchanged. If the decision folder is unavailable, you can keep reading mail and retry from **Settings → Manage sender domains**. The app checks again during regular Inbox refreshes.
+Screening leaves received messages, their read flags and their folder locations unchanged. If the decision folder is unavailable, you can keep reading mail and retry from **Settings → Manage sender domains**. Saving a choice starts a separate sync. While the app is visible and online it checks again about every 15 seconds. Temporary connection failures retry after 2, 5, 15, 30 and then 60 seconds. A warning appears after three consecutive temporary failures. If iCloud rejects the sign-in or limits connections, follow the specific sign-in message.
 
 Screening uses the From address. It does not authenticate a sender or replace spam protection. Familiar domains learned from local mail stay on that device. A fresh profile starts from the first Inbox page and learns additional history as it loads, excluding Junk and Trash. Older correspondence may still be flagged for review.
 
@@ -95,7 +95,8 @@ New messages open across the workspace beside the sidebar. Replies and forwards 
 ## Using your inbox
 
 - **Smart** groups Inbox into Pinned, People, Notifications and Newsletters. Click the category above a subject to change the rule for that sender. **All mail** displays Inbox in date order.
-- Search checks downloaded text, names, attachments and addresses. Once connected, **Search iCloud** checks the sender, recipient and subject in the current mailbox, returning the latest 50 matches for an ASCII query.
+- Type in Search. If no visible saved message matches, the app checks iCloud Archive after you pause typing. It can match words in headers or message text and retrieves up to 50 of the most recent matches. Selecting an Archive result opens it without moving it to the Inbox.
+- If you already have local matches, choose **Search iCloud Archive** to include older messages. The iCloud button for your current folder is still available. **Clear filter** reveals filtered results. A failed server search offers a retry and leaves saved messages available.
 - Reading uses previews without automatically marking mail read. Use the envelope button to change that status. Archive and Trash move the selected message on iCloud. Opening a link requires confirmation and launches the browser. Full HTML messages open in an isolated formatted view. Use **Show plain text** to switch to the text used for previews and quotes. Embedded raster images can display automatically. **Load remote images** allows HTTPS images for the current message and may reveal that you opened it.
 - Choose **Compose**, **Reply**, **Reply all** or **Forward**. Send delivers immediately. If your subject or message mentions a missing attachment, choose **Attach a file** or **Send anyway**. The reminder skips quoted messages. You can attach up to 14 MB of files per message. Forwarding includes the message text. Add any files separately.
 - Closing the composer saves a draft on this Mac. When reopening a draft, reattach any files before sending. Your local drafts, grouping choices and pins stay on this Mac. Snoozes and sender decisions sync through iCloud Mail. A snoozed message reappears in Buddha Mail when due while the app is running, or when it next opens.
@@ -121,7 +122,7 @@ New messages open across the workspace beside the sidebar. Replies and forwards 
 
 The portable disk image includes Swift, AppKit and WebKit client code with a separate mail worker, a bundled subset of CPython 3.14.11 and OpenSSL 3.5.10. The worker uses TLS for IMAP and STARTTLS for SMTP. The app supplies credentials through a private pipe. See the third-party licences inside Contents/Resources/Notices in the app bundle.
 
-To build a new disk image from source, use a build Mac with Apple Command Line Tools and Python 3.11 or later. From the `macOS` source directory, run `./distribution/package.sh`. If `python3` refers to an older system interpreter, set `PYTHON` to your newer Python executable first. The build script downloads the official CPython package for extraction, verifies its signature and digest, and installs disk imaging tools into a temporary environment. It produces **build/Buddha-Mail-1.5.2.dmg**. Distribute the same image to all your Macs. Rebuilding can change the app signature and trigger another Keychain request.
+To build a new disk image from source, use a build Mac with Apple Command Line Tools and Python 3.11 or later. From the `macOS` source directory, run `./distribution/package.sh`. If `python3` refers to an older system interpreter, set `PYTHON` to your newer Python executable first. The build script downloads the official CPython package for extraction, verifies its signature and digest, and installs disk imaging tools into a temporary environment. It produces **build/Buddha-Mail-1.5.6.dmg**. Distribute the same image to all your Macs. Rebuilding can change the app signature and trigger another Keychain request.
 
 The following commands run local tests on an Apple silicon build machine. The domain tests use Node.js 20 or later.
 

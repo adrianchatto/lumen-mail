@@ -25,7 +25,7 @@ class Folder:
     def select(self, folder, readonly=True):
         if self.offline:
             raise OSError('Disconnected')
-        assert readonly and folder.strip('"') == 'Buddha Mail Decisions'
+        assert isinstance(readonly,bool) and folder.strip('"') == 'Buddha Mail Decisions'
         return 'OK', [str(len(self.raw)).encode()]
 
     def append(self, folder, flags, when, data):

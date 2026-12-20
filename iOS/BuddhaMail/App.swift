@@ -27,19 +27,12 @@ struct RootView:View {
         }
         .preferredColorScheme(store.prefs.appearance == .light ? .light : store.prefs.appearance == .dark ? .dark : nil)
         .safeAreaInset(edge: .bottom) {
-            if let title = store.undoTitle {
-                HStack {
-                    Text(title)
-                    Spacer()
-                    Button("Undo") { store.undo() }.buttonStyle(.borderedProminent)
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 8)
-                .background(.bar)
-                .accessibilityElement(children: .contain)
-            }
+            if store.signedIn { MailActionFeedback() }
         }
         .task{await store.start()}
+        .onChange(of: phase, initial: true) { _, phase in
+            store.setSenderSyncActive(phase == .active)
+        }
         .task(id: nextWake) {
             guard let nextWake else { return }
             do { try await Task.sleep(for: .seconds(max(0, nextWake.timeIntervalSinceNow))) }
@@ -67,6 +60,123 @@ struct RootView:View {
         .alert("Buddha Mail",isPresented:Binding(get:{store.notice != nil},set:{if !$0{store.notice=nil}})){
             Button("OK"){store.notice=nil}
         }message:{Text(store.notice ?? "")}
+    }
+}
+
+private struct MailActionFeedback: View {
+    @EnvironmentObject private var store: InboxStore
+    @State private var showUncertainArchiveOptions = false
+
+    var body: some View {
+        if store.archiveStatus != nil || !store.archiveUndos.isEmpty || store.undoTitle != nil || store.canUndoReview {
+            VStack(spacing: 0) {
+                Divider()
+                if let status = store.archiveStatus {
+                    archiveStatus(status)
+                }
+                if !store.archiveUndos.isEmpty {
+                    ArchiveUndoStrip(actions: store.archiveUndos) { store.undoArchive($0) }
+                }
+                if let title = store.undoTitle {
+                    feedbackRow(title, icon: "arrow.uturn.backward", button: "Undo", action: store.undo)
+                }
+                if store.canUndoReview {
+                    feedbackRow("Sender review updated", icon: "person.crop.circle.badge.checkmark", button: "Undo", action: store.undoSenderDecision)
+                }
+            }
+            .font(.subheadline)
+            .background(.bar)
+            .confirmationDialog("Show unresolved mail in Inbox?", isPresented: $showUncertainArchiveOptions, titleVisibility: .visible) {
+                Button("Show in Inbox") { store.dismissUncertainArchives() }
+                Button("Cancel", role: .cancel) { }
+            } message: {
+                Text("Buddha Mail will refresh the Inbox. Messages that are still there will reappear.")
+            }
+        }
+    }
+
+    private func archiveStatus(_ title: String) -> some View {
+        HStack(spacing: 12) {
+            Label(title, systemImage: store.archiveNeedsReview ? "exclamationmark.circle" : "icloud")
+            Spacer(minLength: 0)
+            if store.archiveNeedsReview {
+                Menu {
+                    Button("Check again", action: store.retryArchives)
+                    Button("Show in Inbox") { showUncertainArchiveOptions = true }
+                } label: {
+                    Text("Options").frame(minWidth: 44, minHeight: 44)
+                }
+            } else if store.archiveNeedsRetry {
+                Button(action: store.retryArchives) {
+                    Text("Retry").frame(minWidth: 44, minHeight: 44)
+                }
+            }
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
+    }
+
+    private func feedbackRow(_ title: String, icon: String, button: String, action: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            Label(title, systemImage: icon)
+            Spacer(minLength: 0)
+            Button(action: action) {
+                Text(button).frame(minWidth: 44, minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+            .fontWeight(.semibold)
+        }
+        .padding(.horizontal, 20)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+private struct ArchiveUndoStrip: View {
+    let actions: [ArchiveUndo]
+    let undoArchive: (UUID) -> Void
+
+    var body: some View {
+        ScrollViewReader { scroll in
+            ScrollView(.horizontal) {
+                HStack(spacing: 8) {
+                    ForEach(actions) { action in
+                        card(action)
+                            .containerRelativeFrame(.horizontal) { width, _ in
+                                actions.count == 1 ? width : width * 0.83
+                            }
+                            .id(action.id)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.viewAligned)
+            .contentMargins(.horizontal, 16, for: .scrollContent)
+            .onChange(of: actions.first?.id) { _, id in
+                if let id { scroll.scrollTo(id, anchor: .leading) }
+            }
+        }
+        .padding(.vertical, 6)
+        .accessibilityLabel("Recent archives")
+    }
+
+    private func card(_ action: ArchiveUndo) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "archivebox").foregroundStyle(.tint).accessibilityHidden(true)
+            Text(action.title).lineLimit(1)
+            Spacer(minLength: 0)
+            Button { undoArchive(action.id) } label: {
+                Text("Undo").frame(minWidth: 44, minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+            .fontWeight(.semibold)
+            .accessibilityLabel("Undo \(action.title)")
+            .accessibilityIdentifier("archiveUndo")
+        }
+        .padding(.horizontal, 12)
+        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -231,6 +341,10 @@ struct MessageRow:View {
                     }
                 }
                 Text(m.subject).font(.subheadline).fontWeight(m.read ? .regular:.semibold).lineLimit(1)
+                if store.isArchiveSearchResult(m) {
+                    Label("iCloud Archive", systemImage: "archivebox")
+                        .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                }
                 Text(m.summary.isEmpty ? (m.partial ? "Tap to load the message":"No message text"):m.summary)
                     .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }
@@ -240,6 +354,7 @@ struct MessageRow:View {
 
 struct InboxView:View {
     @EnvironmentObject var store:InboxStore
+    @Environment(\.layoutDirection) private var layoutDirection
     @Binding var showSettings:Bool
     @State private var collapsed=Set<Grouping>()
     @State private var selecting = false
@@ -250,6 +365,12 @@ struct InboxView:View {
     @State private var showDay = false
     private var selectedRows: [Message] { store.visible.filter { selected.contains($0.id) } }
     private var grouped:Bool {store.folder == .inbox && store.customFolder == nil && store.prefs.smart && store.query.isEmpty && !selecting}
+    private var isInboxMailbox: Bool { store.folder == .inbox && store.customFolder == nil }
+    private var archivingInbox: Bool {
+        isInboxMailbox && store.query.isEmpty && (store.archiveStatus != nil || !store.archiveUndos.isEmpty)
+    }
+    private var rightSwipeEdge: HorizontalEdge { layoutDirection == .rightToLeft ? .trailing : .leading }
+    private var leftSwipeEdge: HorizontalEdge { layoutDirection == .rightToLeft ? .leading : .trailing }
     var body:some View {
         VStack(spacing:0) {
             if store.demo {
@@ -288,17 +409,13 @@ struct InboxView:View {
                     Button("Retry") { Task { await store.refresh() } }.disabled(store.busy)
                 }.font(.footnote).padding(.horizontal).padding(.vertical, 8)
             }
-            if store.busy || store.searching {ProgressView().progressViewStyle(.linear)}
-            if let notice = store.searchNotice, !store.query.isEmpty {
-                Text(notice).font(.footnote).foregroundStyle(.secondary).padding(6)
-            }
+            if store.busy { ProgressView().progressViewStyle(.linear) }
             if selecting { selectionBar }
             if store.folder == .drafts {draftList}
             else {messages}
         }
         .navigationTitle(store.folderTitle)
         .searchable(text: $store.query, prompt: store.demo ? "Search sample mail" : "Search iCloud Mail")
-        .task(id: store.query) { await store.searchServer() }
         .onChange(of: store.folderTitle) { _, _ in finishSelection() }
         .onChange(of: store.query) { _, _ in finishSelection() }
         .sheet(isPresented:$showDay,onDismiss:{store.zenSummary=nil}) { ZenDayView() }
@@ -377,6 +494,7 @@ struct InboxView:View {
             if store.folder == .inbox && store.customFolder == nil && store.query.isEmpty && !selecting {
                 reviewSummary
             }
+            if store.canSearchServer && !selecting { serverSearchControls }
             if grouped {
                 ForEach(Grouping.allCases){g in
                     let rows=visible.filter{store.group($0)==g}
@@ -398,12 +516,12 @@ struct InboxView:View {
                     }
                 }
             }else{ForEach(visible){row($0)}}
-            if visible.isEmpty && store.showInboxZero, let scene = store.zeroScene {
+            if visible.isEmpty && !archivingInbox && store.showInboxZero, let scene = store.zeroScene {
                 InboxZeroView(scene: scene).listRowSeparator(.hidden)
             } else if visible.isEmpty && store.folder == .inbox && store.customFolder == nil && store.query.isEmpty && store.hiddenReadCount == 0 && store.mail.contains(where:store.isHeld) {
                 ContentUnavailableView("Quiet delivery",systemImage:"clock",description:Text("New mail will appear in the next batch."))
             } else if visible.isEmpty && !store.busy && !store.searching {
-                if store.hiddenReadCount > 0 {
+                if store.hiddenReadCount > 0 || store.searchHidesReadMatches {
                     ContentUnavailableView("No unread messages", systemImage: "envelope.open",
                                            description: Text("Choose Show all to see mail you’ve already read.")).listRowSeparator(.hidden)
                 } else if store.offline && store.query.isEmpty {
@@ -412,17 +530,63 @@ struct InboxView:View {
                 } else if store.more && store.query.isEmpty && !store.unread {
                     ContentUnavailableView("No recent messages", systemImage: "tray",
                                            description: Text("Load older messages to check the rest of the inbox.")).listRowSeparator(.hidden)
-                } else {
+                } else if !archivingInbox {
                     ContentUnavailableView(store.query.isEmpty ? "No messages" : "No matches",
                                            systemImage: store.query.isEmpty ? "tray" : "magnifyingglass",
-                                           description: Text("Pull down to refresh or try another folder.")).listRowSeparator(.hidden)
+                                           description: Text(emptyMessagesDescription)).listRowSeparator(.hidden)
                 }
             }
             if store.more && store.query.isEmpty {
                 Button("Load older messages"){Task{await store.refresh(older:true)}}.disabled(store.busy)
             }
-        }.listStyle(.plain).refreshable{await store.refresh()}
+        }.listStyle(.plain).refreshable {
+            store.requestSenderSync()
+            await store.refresh()
+        }
     }
+
+    private var emptyMessagesDescription: String {
+        if store.query.trimmed.isEmpty { return "Pull down to refresh or try another folder." }
+        switch store.searchOutcome {
+        case .complete(.archive): return "No matches in downloaded mail or iCloud Archive."
+        case .complete(.allFolders): return "No matches in downloaded mail or the searched iCloud folders."
+        default: return "Try a different search term."
+        }
+    }
+
+    @ViewBuilder private var serverSearchControls: some View {
+        if let scope = store.searchingScope {
+            ProgressView("Searching \(scope.title)…").font(.subheadline)
+        } else {
+            if case .partial(let scope) = store.searchOutcome {
+                searchRetry(scope, message: "iCloud returned only some results.")
+            } else if case .unavailable(let scope) = store.searchOutcome {
+                searchRetry(scope, message: "Couldn’t search \(scope.title).")
+            }
+            if store.searchOutcome?.scope != .archive {
+                Button("Search iCloud Archive", systemImage: "archivebox") {
+                    Task { await store.searchServer(.archive) }
+                }
+            }
+            if store.searchOutcome?.scope != .allFolders {
+                Button("Search all iCloud folders", systemImage: "magnifyingglass") {
+                    Task { await store.searchServer(.allFolders) }
+                }
+                .accessibilityHint("Includes attachment names and can take longer.")
+            }
+        }
+    }
+
+    private func searchRetry(_ scope: MailSearchScope, message: String) -> some View {
+        HStack {
+            Text(message).foregroundStyle(.secondary)
+            Spacer(minLength: 8)
+            Button("Retry") { Task { await store.searchServer(scope) } }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Retry searching \(scope.title)")
+        }.font(.subheadline)
+    }
+
     @ViewBuilder private var reviewSummary: some View {
         let held = store.pendingReviewCount
         if held > 0 {
@@ -432,7 +596,7 @@ struct InboxView:View {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Sender review").font(.subheadline.weight(.semibold))
                         Text(held == 1 ? "1 message waiting" : "\(held) messages waiting")
-                            .font(.footnote).foregroundStyle(.secondary)
+                            .font(.footnote).foregroundStyle(Color.primary)
                     }
                     Spacer()
                     Image(systemName: "chevron.right").font(.footnote.weight(.semibold))
@@ -453,13 +617,8 @@ struct InboxView:View {
                 Button("Show all") { store.unread = false }.buttonStyle(.borderless)
             }.font(.footnote).listRowSeparator(.hidden)
         }
-        if store.reviewSyncFailed {
-            HStack {
-                Label("Sender choices haven’t synced yet.", systemImage: "icloud.slash").foregroundStyle(.secondary)
-                Spacer()
-                Button("Retry") { Task { await store.syncSenderDecisions() } }
-                    .buttonStyle(.borderless).disabled(store.syncingReview)
-            }.font(.footnote).listRowSeparator(.hidden)
+        if let warning = store.reviewSyncWarning {
+            SenderSyncWarningRow(reason: warning).listRowSeparator(.hidden)
         }
     }
     private var selectionBar: some View {
@@ -469,18 +628,24 @@ struct InboxView:View {
             }
             Spacer()
             Menu("\(selectedRows.count) selected") {
-                Button("Archive", systemImage: "archivebox") { bulk(.archive) }
-                Button("Move to Trash", systemImage: "trash", role: .destructive) { bulk(.trash) }
-                Button("Mark read", systemImage: "envelope.open") { bulk(.read, read: true) }
-                Button("Mark unread", systemImage: "envelope") { bulk(.read, read: false) }
-                Button("Toggle pins", systemImage: "pin") { bulk(.pin) }
+                Button("Archive", systemImage: "archivebox") {
+                    let rows = selectedRows
+                    finishSelection()
+                    store.move(rows, to: .archive)
+                }
+                Group {
+                    Button("Move to Trash", systemImage: "trash", role: .destructive) { bulk(.trash) }
+                    Button("Mark read", systemImage: "envelope.open") { bulk(.read, read: true) }
+                    Button("Mark unread", systemImage: "envelope") { bulk(.read, read: false) }
+                    Button("Toggle pins", systemImage: "pin") { bulk(.pin) }
+                }.disabled(store.busy)
                 Menu("Move to Folder", systemImage: "folder") {
                     MoveTargets { box, name in
                         store.move(selectedRows, to: box, custom: name)
                         finishSelection()
                     }
-                }
-            }.disabled(selectedRows.isEmpty || store.busy)
+                }.disabled(store.busy)
+            }.disabled(selectedRows.isEmpty)
             Spacer()
             Button("Done") { finishSelection() }
         }.padding(.horizontal).padding(.vertical, 8).background(.bar)
@@ -508,28 +673,48 @@ struct InboxView:View {
                 .accessibilityAddTraits(selected.contains(m.id) ? .isSelected : [])
         } else {
             NavigationLink(value:m.id){MessageRow(m:m)}
-                .swipeActions(edge:.trailing,allowsFullSwipe:true){swipe(store.prefs.left,m)}
-                .swipeActions(edge:.leading,allowsFullSwipe:!store.zen(.desk)){
-                    if store.zen(.desk) && m.isInbox {
-                        Button { Task { await store.handOff(m) } } label: { Label(m.desk == true ? "Clear hand-off":"At desk",systemImage:"desktopcomputer") }.tint(.teal)
-                    }
+                .swipeActions(edge:rightSwipeEdge, allowsFullSwipe:isInboxMailbox && store.prefs.right == .archive && m.isInbox) {
                     swipe(store.prefs.right,m)
                 }
+                .swipeActions(edge:leftSwipeEdge,allowsFullSwipe:false) {
+                    if store.zen(.desk) && m.isInbox && store.prefs.left != .off { atDesk(m).tint(.blue) }
+                    swipe(store.prefs.left,m)
+                }
+                .accessibilityActions {
+                    if m.isInbox { Button("Archive") { store.move([m], to: .archive) } }
+                }
                 .contextMenu {
+                    if m.isInbox { Button("Archive", systemImage: "archivebox") { store.move([m], to: .archive) } }
                     Button("Select message", systemImage: "checkmark.circle") {
                         selecting = true; selected = [m.id]
                     }
                     Menu("Move to Folder", systemImage: "folder") {
                         MoveTargets { box, name in store.move([m], to: box, custom: name) }
                     }
+                    if store.zen(.desk) && m.isInbox { atDesk(m) }
+                    if m.folder != .trash {
+                        Button("Move to Trash", systemImage: "trash", role: .destructive) {
+                            Task { await store.apply(.trash, to: m) }
+                        }.disabled(store.busy)
+                    }
                 }
         }
     }
+
+    private func atDesk(_ message: Message) -> some View {
+        Button(message.desk == true ? "Clear hand-off" : "At desk", systemImage: "desktopcomputer") {
+            Task { await store.handOff(message) }
+        }.disabled(store.busy || store.offline)
+    }
+
     @ViewBuilder func swipe(_ action:Swipe,_ m:Message)->some View {
-        if action != .off && !(action == .archive && m.folder != .inbox) && !(action == .trash && m.folder == .trash) && !(action == .later && !m.isInbox) {
-            let label=action == .pin ? (store.pinned(m) ? "Unpin":"Pin") : action == .read ? (m.read ? "Unread":"Read") : action == .later ? (store.snoozed(m) ? "Unsnooze":"1 hour") : action.rawValue
-            Button{Task{await store.apply(action,to:m)}}label:{Label(label,systemImage:action.icon)}
-                .tint(action == .trash ? .red : action == .archive ? .teal : action == .later ? .orange : .accentColor).disabled(store.busy)
+        if action == .archive && m.isInbox {
+            Button("Archive", systemImage: "archivebox") { store.move([m], to: .archive) }
+                .tint(.teal)
+        } else if action != .off && action != .archive && !(action == .trash && m.folder == .trash) && !(action == .later && !m.isInbox) {
+            let label=action == .pin ? (store.pinned(m) ? "Unpin":"Pin") : action == .read ? (m.read ? "Unread":"Read") : action == .later ? (store.snoozed(m) ? "Unsnooze":"1 hour") : action == .trash ? "Trash" : action.rawValue
+            Button(label, systemImage: action.icon) { Task { await store.apply(action,to:m) } }
+                .tint(action == .trash ? .red : action == .later ? .orange : .accentColor).disabled(store.busy)
         }
     }
 }
@@ -553,10 +738,24 @@ struct SettingsView:View {
                     Text(store.demo ? "Preview mail is fictional. Leaving preview clears its drafts.":"Refresh with a pull in any mailbox. Buddha Mail checks the open mailbox and sender decisions every minute while active.").font(.footnote).foregroundStyle(.secondary)
                 }
                 Section{
-                    Picker("Swipe left",selection:$store.prefs.left){ForEach(Swipe.allCases){Text($0.rawValue).tag($0)}}
-                    Picker("Swipe right",selection:$store.prefs.right){ForEach(Swipe.allCases){Text($0.rawValue).tag($0)}}
-                    Button("Restore defaults"){store.prefs.left = .archive;store.prefs.right = .trash}
-                }header:{Text("Swipe actions")}footer:{Text("Delete moves messages to Trash. Swipe to snooze for one hour. Snoozes sync through iCloud Mail. Pins and drafts stay on this iPhone.")}
+                    if store.prefs.showSwipeMigrationNotice {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Swipe right now archives mail from the Inbox. To put Trash back on the right, choose it below. Trash requires a tap.")
+                                .font(.footnote).foregroundStyle(.secondary)
+                            Button("Got it") { store.prefs.showSwipeMigrationNotice = false; store.save() }
+                        }
+                    }
+                    Picker("Swipe left",selection:$store.prefs.left){ForEach(Swipe.allCases){Text($0 == .trash ? "Trash" : $0.rawValue).tag($0)}}
+                    Picker("Swipe right",selection:$store.prefs.right){ForEach(Swipe.allCases){Text($0 == .trash ? "Trash" : $0.rawValue).tag($0)}}
+                    Button("Restore defaults") {
+                        store.prefs.left = .trash
+                        store.prefs.right = .archive
+                        store.prefs.showSwipeMigrationNotice = false
+                        store.save()
+                    }
+                } header: { Text("Swipe actions") } footer: {
+                    Text("A full right swipe archives from the Inbox when Archive is selected. Other swipe actions require a tap. Snoozes sync through iCloud Mail. Pins and drafts stay on this iPhone.")
+                }
                 Section("Appearance") {
                     Picker("Theme", selection: $store.prefs.appearance) {
                         Text("System").tag(Appearance.system)

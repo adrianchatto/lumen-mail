@@ -1,0 +1,75 @@
+--- MailClient.swift
++++ MailClient.swift
+@@ -848,7 +848,7 @@
+         }, onCancel: { wire.close() })
+     }
+     func imap<T>(discover: Bool = true, cancelConnection: Bool = false, _ job: (IMAP) async throws -> T) async throws -> T {
+-        let wire=StreamWire(smtp:false)
++        let wire=ArchiveTestEnvironment.makeWire(login.user)
+         defer{wire.close()}
+         return try await withTaskCancellationHandler(operation: {
+             let session = IMAP(wire)
+--- ParityStorage.swift
++++ ParityStorage.swift
+@@ -11,5 +11,5 @@
+     private static func file(for account:String) throws -> URL {
+-        let root=try FileManager.default.url(for:.cachesDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
++        let root=ArchiveTestEnvironment.root
+             .appendingPathComponent("Lumen",isDirectory:true)
+         try FileManager.default.createDirectory(at:root,withIntermediateDirectories:true,attributes:nil)
+         let digest=SHA256.hash(data:Data(account.utf8)).map{String(format:"%02x",$0)}.joined()
+--- Store.swift
++++ Store.swift
+@@ -34,7 +34,7 @@
+         }
+     }
+     static func url(for user:String) throws -> URL {
+-        let root=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
++        let root=ArchiveTestEnvironment.root
+         let name=SHA256.hash(data:Data(user.utf8)).map{String(format:"%02x",$0)}.joined()
+         return root.appendingPathComponent(name+".json")
+     }
+@@ -1235,7 +1235,7 @@
+         closeArchives()
+         guard signedIn else { return }
+         do {
+-            archiveJournal = try ArchiveJournal(file: demo ? nil : ArchiveJournal.url(account:user))
++            archiveJournal = try ArchiveJournal(file: demo ? nil : ArchiveJournal.url(account:user, root: ArchiveTestEnvironment.root))
+             // A crash may have occurred after a confirmed server move but before cache cleanup.
+             let completed = archiveJournal?.entries.values.filter { $0.phase == .confirmed } ?? []
+             if !completed.isEmpty {
+@@ -1501,3 +1501,17 @@
+         }
+     }
+ }
++
++extension InboxStore {
++    func bootSyntheticArchiveAccount(_ identity: String, row: Message) {
++        precondition(identity.hasPrefix("archive-fixture-") && identity.hasSuffix("@icloud.com"))
++        login = Login(user: identity, password: "aaaa-bbbb-cccc-dddd")
++        user = identity
++        prefs.archiveMarksRead = true
++        mail = [row]
++        openArchives()
++    }
++
++    var archiveTestEntries: [ArchiveEntry] { Array(archiveJournal?.entries.values ?? [:].values) }
++    func stopSyntheticArchiveAccount() { closeArchives() }
++}
+--- Transport.swift
++++ Transport.swift
+@@ -29,13 +29,7 @@
+     private var tls = false
+     private let timeout: TimeInterval
+     init(smtp: Bool, timeout: TimeInterval = 30) {
+-        self.timeout = timeout
+-        let config = URLSessionConfiguration.ephemeral
+-        config.timeoutIntervalForRequest = timeout
+-        config.timeoutIntervalForResource = 120
+-        session = URLSession(configuration:config)
+-        task = session.streamTask(withHostName:smtp ? "smtp.mail.me.com" : "imap.mail.me.com",port:smtp ? 587 : 993)
+-        task.resume()
++        fatalError("Network is disabled in archive integration checks")
+     }
+     func secure() throws {
+         guard !tls, buffer.isEmpty else { throw MailProblem("Unexpected data during TLS negotiation.") }

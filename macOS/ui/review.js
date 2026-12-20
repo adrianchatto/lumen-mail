@@ -20,6 +20,22 @@ window.senderReview = (() => {
    '</div></section>';
  }
 
+ function syncWarning(className='') {
+  if(!domainSyncError)return '';
+  const copy={
+   auth:'Update iCloud sign-in to sync sender choices.',
+   throttled:'iCloud is limiting sender sync. Try again later.',
+   network:'Sender choices haven’t synced. Check your connection.',
+   open:'Couldn’t open sender storage in iCloud.',
+   read:'Couldn’t read sender choices from iCloud.',
+   write:'Couldn’t save sender choices to iCloud.',
+   verify:'Couldn’t verify sender choices in iCloud.',
+   server:'Sender choices haven’t synced with iCloud.'
+  };
+  return '<div class="'+className+'" role="status"><span>'+esc(copy[domainSyncError])+'</span> '+
+   action('retryDomainSync',domainSyncError==='auth'?'Update sign-in':'Retry')+'</div>';
+ }
+
  function manage() {
   const rows = domainGate.domains(state, 'allowed').map(domain => [domain, 'allowed'])
    .concat(domainGate.domains(state, 'declined').map(domain => [domain, 'declined']))
@@ -28,7 +44,7 @@ window.senderReview = (() => {
    (status === 'allowed' ? 'Allowed' : 'Declined') + '</small></div>' + (status === 'allowed' ? button('declined', domain, true, 'Decline') : button('allowed', domain, true, 'Allow again')) + button('pending',domain,true,'Review again') + '</div>').join('');
   modal('<div class="sr-manage-head"><div><div class="sr-eyebrow">SENDER DOMAINS</div><h3>Domain decisions</h3></div><button class="icon" data-do="close" aria-label="Close">×</button></div>' +
    '<p class="sr-manage-intro">Your choices sync through iCloud Mail across devices using this account. Messages stay in their original folders.</p>' +
-   (domainSyncError||offline||!connected?'<div class="sr-sync" role="status"><span>Saved on this device. Sync will retry when connected.</span>'+action('retryDomainSync','Retry')+'</div>':'') +
+   syncWarning('sr-sync') +
    '<input class="sr-filter" type="search" placeholder="Filter domains" aria-label="Filter domains" data-sender-filter>' +
    '<div class="sr-domain-list">' + (rows.length ? list + '<div class="sr-no-match" hidden>No matching decisions.</div>' : '<div class="sr-empty">No saved domain decisions yet.</div>') + '</div>');
   const input = document.querySelector('[data-sender-filter]');
@@ -58,5 +74,5 @@ window.senderReview = (() => {
    (decision==='declined'?'':button('declined',domain,false,'Decline domain'))+
    (decision==='pending'?'':button('pending',domain,false,'Review again'));
  }
- return { banner, manage, settings, actions };
+ return { banner, manage, settings, actions, syncWarning };
 })();

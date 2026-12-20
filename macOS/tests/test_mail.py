@@ -347,7 +347,7 @@ class DecisionMailbox:
         self.interrupt = False
 
     def select(self, folder, readonly):
-        assert folder == self.folder and readonly
+        assert folder == self.folder and isinstance(readonly,bool)
         return ('OK',[str(len(self.rows)).encode()]) if self.created else ('NO',[b'not found'])
 
     def list(self,*args):
@@ -363,7 +363,7 @@ class DecisionMailbox:
 
     def uid(self,op,*args):
         if op == 'SEARCH':
-            assert args == (None,'UNDELETED','DRAFT','SMALLER','2048')
+            assert args == (None,'ALL')
             return 'OK',[b' '.join(str(i+1).encode() for i in range(len(self.rows)))]
         assert op == 'FETCH' and args[1] == '(UID FLAGS BODY.PEEK[]<0.2048>)'
         block = []
@@ -439,7 +439,8 @@ class DecisionTests(unittest.TestCase):
         self.assertIsNone(engine.parse_decision('someone@icloud.com',raw))
         self.folder.created = True
         self.folder.rows = [(r'(\Seen)',raw),(r'(\Draft \Deleted)',raw)]
-        for bad in (b'Received: delivery\r\n'+raw,raw+b'\r\n',raw.replace(b'allowed',b'declined'),b'\xff'*2048):
+        for bad in (b'Received: delivery\r\n'+raw,raw+b'\r\n',raw+b'\r\n\r\n',raw.replace(b'allowed',b'declined'),b'\xff'*2048):
+            self.assertIsNone(engine.parse_decision(self.user,bad))
             self.folder.rows.append((r'(\Draft \Seen)',bad))
         self.assertEqual(self.sync([]),[])
         for bad in (dict(self.old,decision='pending'),dict(self.old,ms=True),

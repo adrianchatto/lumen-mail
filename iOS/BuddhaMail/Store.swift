@@ -51,6 +51,40 @@ enum PhoneStorage {
 
 enum DomainDecision: String { case pending, allowed, declined }
 
+struct SenderSyncSchedule {
+    private(set) var failures = 0
+    private(set) var loginRejected = false
+    private(set) var retryAfter: ContinuousClock.Instant?
+    var shouldWarn: Bool { failures >= 3 }
+
+    mutating func finish(success: Bool) {
+        failures = success ? 0 : min(failures + 1, 5)
+    }
+
+    mutating func rejectLogin() { loginRejected = true }
+
+    mutating func throttle(now: ContinuousClock.Instant = .now) {
+        retryAfter = now.advanced(by: .seconds(300))
+    }
+
+    mutating func resumeIfReady(now: ContinuousClock.Instant = .now) -> Bool {
+        guard !loginRejected else { return false }
+        if let retryAfter, now < retryAfter { return false }
+        retryAfter = nil
+        return true
+    }
+
+    var nextDelay: Duration {
+        switch failures {
+        case 1: .seconds(2)
+        case 2: .seconds(5)
+        case 4: .seconds(30)
+        case 5: .seconds(60)
+        default: .seconds(15)
+        }
+    }
+}
+
 enum InboxZeroScene: String {
     case stillness, tea
 
@@ -66,7 +100,32 @@ enum InboxZeroScene: String {
     }
 }
 
+enum MailSearchScope: Equatable {
+    case archive, allFolders
+
+    var title: String {
+        switch self {
+        case .archive: "iCloud Archive"
+        case .allFolders: "all iCloud folders"
+        }
+    }
+}
+
+enum MailSearchOutcome {
+    case complete(MailSearchScope)
+    case partial(MailSearchScope)
+    case unavailable(MailSearchScope)
+
+    var scope: MailSearchScope {
+        switch self {
+        case .complete(let scope), .partial(let scope), .unavailable(let scope): scope
+        }
+    }
+}
+
 @MainActor final class InboxStore:ObservableObject {
+    typealias ServerSearch = @MainActor (String, MailSearchScope) async throws -> (rows: [Message], partial: Bool)
+
     @Published private(set) var fileShelf = FileShelf()
     @Published var prefs=Preferences()
     @Published var zenSession: ZenSession?
@@ -77,8 +136,33 @@ enum InboxZeroScene: String {
     @Published var demo=false
     @Published var user=""
     @Published var folder:Mailbox = .inbox
-    @Published var mail=[Message]()
-    @Published var query=""
+    @Published var mail=[Message]() { didSet { orderedMail = nil } }
+    private var orderedMail: [Message]?
+    // Messages are copied on write. Filter operations and Undo reuse one stable order.
+    private var ordered: [Message] {
+        if let orderedMail { return orderedMail }
+        let sorted = mail.sorted { $0.date > $1.date }
+        orderedMail = sorted
+        return sorted
+    }
+    private var archiveJournal: ArchiveJournal?
+    private var archiveTimer: Task<Void,Never>?
+    private var archiveWorker: Task<Void,Never>?
+    private var archiveRefresh: Task<Void,Never>?
+    private var archivePaused = false
+    private var archiveLoadFailed = false
+    private var legacyMoving = Set<String>()
+    @Published private(set) var archiveUndos = [ArchiveUndo]()
+    @Published private(set) var archiveStatus: String?
+    @Published private(set) var archiveNeedsRetry = false
+    @Published private(set) var archiveNeedsReview = false
+    @Published var query = "" {
+        didSet {
+            guard query.trimmed != oldValue.trimmed else { return }
+            resetSearch()
+            startAutomaticArchiveSearch()
+        }
+    }
     @Published var unread=false
     @Published var busy=false
     @Published var notice:String?
@@ -89,19 +173,27 @@ enum InboxZeroScene: String {
     @Published private(set) var customFolder: String?
     @Published private(set) var offline = false
     @Published private(set) var syncFailure: InboxSyncError?
-    @Published private(set) var searchResults: [Message]?
-    @Published private(set) var searching = false
-    @Published private(set) var searchNotice: String?
+    @Published private(set) var searchResults = [Message]()
+    @Published private(set) var searchingScope: MailSearchScope?
+    @Published private(set) var searchOutcome: MailSearchOutcome?
     @Published private(set) var zeroScene: InboxZeroScene?
-    @Published private(set) var reviewSyncFailed = false
+    @Published private(set) var reviewSyncWarning: String?
     @Published private(set) var syncingReview = false
-    private var syncReviewAgain = false
+    var canRetrySenderSync: Bool { !senderSyncSchedule.loginRejected && senderSyncSchedule.retryAfter == nil }
+    private var senderSyncActive = false
+    private var senderSyncRequested = false
+    private var senderSyncTask: Task<Void, Never>?
+    private var senderSyncTimer: Task<Void, Never>?
+    private var senderSyncSchedule = SenderSyncSchedule()
     private var decisionCache: SenderDecisionSnapshot?
     private var inboxComplete = false
     @Published private(set) var undoTitle: String?
     private var pendingMove: Task<Void, Never>?
-    private var undoReview: (() -> Void)?
+    @Published private var undoReview: (() -> Bool)?
     private var searchRequest = UUID()
+    private var searchTask: Task<Void, Never>?
+    private let searchDelay: Duration
+    private let serverSearch: ServerSearch?
     private var previous:Int?
     private var validity:Int?
     private var pagePath: String?
@@ -111,7 +203,11 @@ enum InboxZeroScene: String {
     private var nextUID=200
     private var lastZeroScene: InboxZeroScene?
     private let moveDelay: Double
-    init(moveDelay: Double = 4) { self.moveDelay = moveDelay }
+    init(moveDelay: Double = 4, searchDelay: Duration = .milliseconds(450), serverSearch: ServerSearch? = nil) {
+        self.moveDelay = moveDelay
+        self.searchDelay = searchDelay
+        self.serverSearch = serverSearch
+    }
     var signedIn:Bool {demo || login != nil}
     var folderTitle: String { customFolder.map(IMAP.folderName) ?? folder.rawValue }
     var senderAddresses: [String] {
@@ -123,7 +219,7 @@ enum InboxZeroScene: String {
     }
     var showInboxZero: Bool {
         signedIn && zeroScene != nil && inboxComplete && folder == .inbox && customFolder == nil
-            && query.isEmpty && !unread && !offline && !searching && !more && pendingMove == nil && visible.isEmpty
+            && query.isEmpty && !unread && !offline && !searching && !more && pendingMove == nil && archiveStatus == nil && archiveUndos.isEmpty && visible.isEmpty
     }
     private func updateZeroScene() {
         // Review and snoozed mail are outside the working inbox. Never infer
@@ -140,63 +236,143 @@ enum InboxZeroScene: String {
         zeroScene = scene.next
         lastZeroScene = zeroScene
     }
-    var current: [Message] { mail.filter { $0.folder == folder.source && $0.serverFolder == customFolder } }
+    var current: [Message] {
+        ordered.filter { $0.folder == folder.source && $0.serverFolder == customFolder && !archiveHidden($0) }
+    }
     func message(_ id: String) -> Message? {
-        searchResults?.first { $0.id == id } ?? mail.first { $0.id == id }
+        let cached = mail.first { $0.id == id }
+        let found = searchResults.first { $0.id == id }.map { Self.withCachedBody($0, cached: cached) } ?? cached
+        guard let found, !archiveHidden(found) else { return nil }
+        return found
     }
     var visible: [Message] {
         let term = query.trimmed
-        let candidates = term.isEmpty ? current : Self.mergeSearch(local: mail, remote: searchResults ?? [], term: term)
-        return candidates.filter { message in
+        let candidates = term.isEmpty ? current : Self.mergeSearch(local: mail, remote: searchResults, term: term)
+        let result = candidates.filter { message in
+            if !term.isEmpty && archiveHidden(message) { return false }
             if term.isEmpty && folder == .pins && !pinned(message) { return false }
             if term.isEmpty && folder == .snoozed && !snoozed(message) { return false }
             if folder == .inbox && term.isEmpty && (snoozed(message) || reviewStatus(message) != .allowed || isHeld(message)) { return false }
             return !unread || !message.read
-        }.sorted { $0.date > $1.date }
-    }
-    static func mergeSearch(local: [Message], remote: [Message], term: String) -> [Message] {
-        var matched = [String: Message]()
-        for message in local {
-            let text = [message.sender, message.address, message.to, message.subject, message.body] + message.files.map(\.name)
-            if text.contains(where: { $0.localizedCaseInsensitiveContains(term) }) {
-                matched[message.id] = message
-            }
         }
+        return term.isEmpty ? result : result.sorted { $0.date > $1.date }
+    }
+    private static func matchesSearch(_ message: Message, term: String) -> Bool {
+        let text = [message.sender, message.address, message.to, message.subject, message.body] + message.files.map(\.name)
+        return text.contains { $0.localizedCaseInsensitiveContains(term) }
+    }
+
+    static func mergeSearch(local: [Message], remote: [Message], term: String) -> [Message] {
         let localByID = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var matched = localByID.filter { matchesSearch($0.value, term: term) }
         for message in remote {
-            if message.partial, var cached = localByID[message.id], !cached.partial,
-               cached.sourceServerPath == message.sourceServerPath {
-                cached.read = message.read
-                cached.flagged = message.flagged
-                cached.snoozeKeyword = message.snoozeKeyword
-                cached.desk=message.desk; cached.replyIDs=message.replyIDs
-                matched[message.id] = cached
-            } else { matched[message.id] = message }
+            matched[message.id] = withCachedBody(message, cached: localByID[message.id])
         }
         return Array(matched.values)
     }
-    func searchServer() async {
+
+    private static func withCachedBody(_ message: Message, cached: Message?) -> Message {
+        guard message.partial, var cached, !cached.partial,
+              cached.sourceServerPath == message.sourceServerPath else { return message }
+        cached.read = message.read
+        cached.flagged = message.flagged
+        cached.snoozeKeyword = message.snoozeKeyword
+        cached.desk = message.desk
+        cached.replyIDs = message.replyIDs
+        return cached
+    }
+
+    var searching: Bool { searchingScope != nil }
+    var canSearchServer: Bool {
+        !query.trimmed.isEmpty && folder != .drafts && (login != nil || (demo && serverSearch != nil))
+    }
+    var searchHidesReadMatches: Bool {
+        unread && !query.trimmed.isEmpty &&
+            Self.mergeSearch(local: mail, remote: searchResults, term: query.trimmed)
+                .contains { $0.read && !archiveHidden($0) }
+    }
+    func isArchiveSearchResult(_ message: Message) -> Bool {
+        canSearchServer && message.folder == .archive && message.serverFolder == nil
+    }
+    func canLoadMessage(_ message: Message) -> Bool {
+        !offline || searchResults.contains { $0.id == message.id && $0.sourceServerPath == message.sourceServerPath }
+    }
+
+    private func hasVisibleLocalMatch(_ term: String) -> Bool {
+        mail.contains { (!unread || !$0.read) && Self.matchesSearch($0, term: term) && !archiveHidden($0) }
+    }
+
+    private func startAutomaticArchiveSearch() {
+        let term = query.trimmed
+        guard canSearchServer, !hasVisibleLocalMatch(term) else { return }
+        beginServerSearch(.archive, automatic: true)
+    }
+
+    func searchServer(_ scope: MailSearchScope) async {
+        await beginServerSearch(scope, automatic: false)?.value
+    }
+
+    @discardableResult private func beginServerSearch(_ scope: MailSearchScope, automatic: Bool) -> Task<Void, Never>? {
+        guard canSearchServer else { return nil }
+        let operation: ServerSearch
+        if let serverSearch { operation = serverSearch }
+        else if let login {
+            operation = { term, scope in
+                try await MailClient(login: login).imap(cancelConnection: true) { imap in
+                    switch scope {
+                    case .archive: try await imap.searchArchive(term)
+                    case .allFolders: try await imap.searchResults(term)
+                    }
+                }
+            }
+        } else { return nil }
         let term = query.trimmed
         let request = UUID()
+        let accountSession = session
+        searchTask?.cancel()
         searchRequest = request
-        searchResults = nil
-        searchNotice = nil
-        searching = false
-        guard !term.isEmpty, folder != .drafts, let login else { return }
-        searching = true
-        defer { if searchRequest == request { searching = false } }
-        do {
-            try await Task.sleep(for: .milliseconds(450))
-            let result = try await MailClient(login: login).imap { try await $0.searchResults(term) }
-            guard request == searchRequest, query.trimmed == term, !Task.isCancelled else { return }
-            searchResults = Self.mergeSearch(local: mail, remote: result.rows, term: term)
-            searchNotice = result.partial
-                ? "Some server searches failed. Showing available server matches and downloaded mail."
-                : nil
-        } catch {
-            guard request == searchRequest, !Task.isCancelled else { return }
-            searchNotice = "Server search unavailable. Showing downloaded messages."
+        searchingScope = scope
+        searchOutcome = nil
+        let task = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.searchRequest == request {
+                    self.searchingScope = nil
+                    self.searchTask = nil
+                }
+            }
+            do {
+                if automatic {
+                    try await Task.sleep(for: self.searchDelay)
+                    if self.hasVisibleLocalMatch(term) { return }
+                }
+                try Task.checkCancellation()
+                let result = try await operation(term, scope)
+                guard self.searchRequest == request, self.session == accountSession, !Task.isCancelled else { return }
+                let previous = Dictionary(uniqueKeysWithValues: self.searchResults.map { ($0.id, $0) })
+                // Keep successful results from an earlier scope if this search was incomplete.
+                var combined = result.partial ? previous : [:]
+                for message in result.rows {
+                    combined[message.id] = Self.withCachedBody(message, cached: previous[message.id])
+                }
+                self.searchResults = Array(combined.values)
+                self.searchOutcome = result.partial ? .partial(scope) : .complete(scope)
+            } catch {
+                guard self.searchRequest == request, self.session == accountSession, !Task.isCancelled else { return }
+                self.searchOutcome = .unavailable(scope)
+            }
         }
+        searchTask = task
+        return task
+    }
+
+    private func resetSearch() {
+        searchTask?.cancel()
+        searchTask = nil
+        searchRequest = UUID()
+        searchResults = []
+        searchOutcome = nil
+        searchingScope = nil
     }
     func pinned(_ m:Message)->Bool {prefs.pins[m.id] ?? m.flagged}
     func snoozeWake(_ message: Message) -> Date? {
@@ -223,6 +399,8 @@ enum InboxZeroScene: String {
                 login=value;user=value.user
                 fileShelf = FileShelf(account: value.user)
                 loadCache()
+                openArchives()
+                requestSenderSync()
                 await refresh()
             }
         }catch{notice=error.localizedDescription}
@@ -236,20 +414,25 @@ enum InboxZeroScene: String {
                 let page = try await imap.page(.inbox)
                 let preferences = try PhoneStorage.preferences(value.user)
                 try PhoneStorage.setLogin(value)
+                closeArchives()
                 session = UUID()
                 resetReviewSync()
+                if login?.user.caseInsensitiveCompare(value.user) == .orderedSame { resetSearch() }
+                else { resetFolderFilters() }
                 login = value
                 user = value.user
                 fileShelf = FileShelf(account: value.user)
                 prefs = preferences
                 folder = .inbox
                 loadCache()
+                openArchives()
                 accept(page, box: .inbox, older: false, name: nil)
+                startAutomaticArchiveSearch()
+                requestSenderSync(queueIfRunning: true)
                 if (try? await imap.discoverFolders()) != nil {
                     customFolders = imap.folders
                     await syncZen(imap)
                 }
-                await syncSenderDecisions(using: imap)
             }
             return true
         } catch {
@@ -274,6 +457,7 @@ enum InboxZeroScene: String {
         mail[0].files = [Enclosure(name: "Studio agenda.txt", bytes: Data("Studio review\n\n1. Layouts and type\n2. Print samples\n3. Next steps".utf8))]
         ingestReview(Page(rows: mail, before: nil, validity: 1), box: .inbox, name: nil, older: false)
         inboxComplete = true
+        openArchives()
     }
     func disconnect(){
         guard !busy else{return}
@@ -285,17 +469,21 @@ enum InboxZeroScene: String {
         }catch{notice=error.localizedDescription}
     }
     private func resetReviewSync() {
+        senderSyncTimer?.cancel()
+        senderSyncTimer = nil
+        senderSyncTask?.cancel()
+        senderSyncRequested = false
+        senderSyncSchedule = SenderSyncSchedule()
         decisionCache = nil
-        reviewingDomain = nil
-        syncingReview = false
-        syncReviewAgain = false
-        reviewSyncFailed = false
+        clearSenderUndo()
+        reviewSyncWarning = nil
     }
     private func resetNavigation() {
+        closeArchives()
+        legacyMoving.removeAll()
         resetReviewSync()
         pendingMove?.cancel()
         pendingMove = nil
-        undoReview = nil
         undoTitle = nil
         zenSession=nil; zenSummary=nil; zenSyncWarning=false; zenLoaded=false
         customFolder = nil
@@ -307,10 +495,7 @@ enum InboxZeroScene: String {
         resetFolderFilters()
     }
     private func resetFolderFilters() {
-        searchRequest = UUID()
-        searchResults = nil
-        searchNotice = nil
-        searching = false
+        resetSearch()
         query = ""
         path = []
         unread = false
@@ -340,14 +525,15 @@ enum InboxZeroScene: String {
         let retained = Set(page.rows.map(\.id))
         let firstUID = page.rows.map(\.uid).min()
         let serverPath = page.rows.first?.sourceServerPath
-        mail.removeAll { message in
+        var retainedMail = mail
+        retainedMail.removeAll { message in
             guard message.folder == box, message.serverFolder == name else { return false }
             if message.validity != page.validity || retained.contains(message.id) { return true }
             if let serverPath, message.sourceServerPath != serverPath { return true }
             return !older && (page.before == nil || (firstUID.map { message.uid >= $0 } ?? true))
         }
         let oldByID = Dictionary(uniqueKeysWithValues: cached.map { ($0.id, $0) })
-        mail += page.rows.map { row in
+        retainedMail += page.rows.map { row in
             guard row.partial, var existing = oldByID[row.id], !existing.partial,
                   row.sourceServerPath == existing.sourceServerPath else { return row }
             existing.read = row.read
@@ -356,19 +542,25 @@ enum InboxZeroScene: String {
             existing.desk=row.desk; existing.replyIDs=row.replyIDs
             return existing
         }
+        mail = retainedMail
         previous = page.before
         validity = page.validity
         pagePath = serverPath ?? pagePath
         more = previous != nil
         if name == nil && box == .inbox {
             inboxComplete = page.before == nil
+            if !older { checkArchiveEpoch(page.validity) }
             updateZeroScene()
         }
         persistCache()
+        if archivePaused && !archiveLoadFailed { archivePaused = false }
+        scheduleArchives()
     }
     func refresh(older: Bool = false, quiet: Bool = false) async {
         guard let login, !busy, folder != .drafts, path.isEmpty, composer == nil else { return }
         let box = folder.source, name = customFolder, token = session
+        // Only a fetch started after acknowledgement may retire a receipt.
+        let acknowledged = Set(archiveJournal?.entries.values.filter { $0.phase == .confirmed }.map(\.id) ?? [])
         let limit = older ? previous : nil, expected = older ? validity : nil
         let expectedPath = older ? pagePath : nil
         busy = true
@@ -380,7 +572,10 @@ enum InboxZeroScene: String {
                                                serverFolder: name, expectedPath: expectedPath)
                 guard token == session, !Task.isCancelled else { return }
                 accept(page, box: box, older: older, name: name, quiet: quiet)
-                if mainInbox { await migrateSnoozes(in: page.rows, using: imap) }
+                if mainInbox {
+                    if !older { retireReceipts(acknowledged, page: page) }
+                    await migrateSnoozes(in: page.rows.filter { !archiveHidden($0) }, using: imap)
+                }
                 reportSync("success")
                 if mainInbox {
                     if !older, (try? await imap.discoverFolders()) != nil {
@@ -388,7 +583,6 @@ enum InboxZeroScene: String {
                         await syncZen(imap)
                     }
                 } else { customFolders = imap.folders }
-                if !older { await syncSenderDecisions(using: imap) }
             }
         } catch {
             guard token == session, !Task.isCancelled, !(error is CancellationError) else { return }
@@ -418,28 +612,33 @@ enum InboxZeroScene: String {
         #endif
     }
     func full(_ message: Message) async {
-        guard message.partial, let login, !offline else { return }
+        guard message.partial, let login, canLoadMessage(message) else { return }
         let token = session
         do {
-            let result = try await MailClient(login: login).imap { try await $0.open(message) }
-            guard token == session, let current = self.message(message.id) else { return }
+            let result = try await MailClient(login: login).imap(cancelConnection: true) { try await $0.open(message) }
+            guard token == session, !Task.isCancelled, let current = self.message(message.id),
+                  current.sourceServerPath == message.sourceServerPath else { return }
             var full = result
             full.read = current.read
             update(full)
             persistCache()
         } catch {
-            if !Task.isCancelled { notice = error.localizedDescription }
+            if token == session, !Task.isCancelled { notice = error.localizedDescription }
         }
     }
     private func update(_ message: Message) {
         if let index = mail.firstIndex(where: { $0.id == message.id && $0.sourceServerPath == message.sourceServerPath }) { mail[index] = message }
-        if let index = searchResults?.firstIndex(where: { $0.id == message.id && $0.sourceServerPath == message.sourceServerPath }) { searchResults?[index] = message }
+        if let index = searchResults.firstIndex(where: { $0.id == message.id && $0.sourceServerPath == message.sourceServerPath }) { searchResults[index] = message }
     }
     func apply(_ action: Swipe, to message: Message, restore: Bool = false, hours: Int = 1) async {
         await apply(action, to: [message], restore: restore, hours: hours)
     }
     func apply(_ action: Swipe, to rows: [Message], restore: Bool = false, hours: Int = 1, markRead: Bool? = nil) async {
-        guard !busy, action != .off, !rows.isEmpty else { return }
+        if action == .archive && !restore && rows.allSatisfy(\.isInbox) {
+            enqueueArchive(rows, completeStep: false)
+            return
+        }
+        guard !busy, action != .off, !rows.isEmpty, !rows.contains(where: archiveHidden) else { return }
         if action == .pin {
             for message in rows { prefs.pins[message.id] = !pinned(message) }
             save()
@@ -499,7 +698,11 @@ enum InboxZeroScene: String {
     }
 
     func move(_ rows: [Message], to target: Mailbox, custom name: String? = nil, completeStep: Bool=false) {
-        guard !busy else { return }
+        if target == .archive && name == nil && rows.allSatisfy(\.isInbox) {
+            enqueueArchive(rows, completeStep: completeStep)
+            return
+        }
+        guard !busy, !rows.contains(where: archiveHidden) else { return }
         guard pendingMove == nil else {
             notice = "Finish or undo the current move first."
             return
@@ -510,8 +713,8 @@ enum InboxZeroScene: String {
         }
         let eligible = rows.filter { $0.folder != target || $0.serverFolder != name }
         guard !eligible.isEmpty else { return }
-        undoReview = nil
         undoTitle = eligible.count == 1 ? "Move 1 message" : "Move \(eligible.count) messages"
+        legacyMoving = Set(eligible.map(\.id))
         pendingMove = Task {
             do { try await Task.sleep(for: .seconds(moveDelay)) } catch { return }
             while busy && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(150)) }
@@ -519,14 +722,16 @@ enum InboxZeroScene: String {
             pendingMove = nil
             undoTitle = nil
             await perform(eligible, target: target, name: name, read: nil,completeStep:completeStep)
+            legacyMoving.removeAll()
             await refresh()
         }
     }
     func undo() {
+        if pendingMove == nil, canUndoReview { undoSenderDecision(); return }
+        if undoTitle == nil, let newest = archiveUndos.first { undoArchive(newest.id); return }
+        if pendingMove != nil { legacyMoving.removeAll() }
         pendingMove?.cancel()
         pendingMove = nil
-        undoReview?()
-        undoReview = nil
         undoTitle = nil
     }
     private func perform(_ rows: [Message], target: Mailbox?, name: String?, read: Bool?, completeStep: Bool=false) async {
@@ -563,7 +768,7 @@ enum InboxZeroScene: String {
         for item in succeeded {
             if let target {
                 mail.removeAll { $0.id == item.id && $0.sourceServerPath == item.sourceServerPath }
-                searchResults?.removeAll { $0.id == item.id && $0.sourceServerPath == item.sourceServerPath }
+                searchResults.removeAll { $0.id == item.id && $0.sourceServerPath == item.sourceServerPath }
                 if demo {
                     var copy = item
                     copy.folder = target
@@ -601,9 +806,13 @@ enum InboxZeroScene: String {
         mail = (try? RecentMessageCache.load(account: user)) ?? []
         offline = !mail.isEmpty
     }
-    private func persistCache() {
-        guard login != nil, !demo else { return }
-        try? RecentMessageCache.save(mail, account: user)
+    @discardableResult private func persistCache() -> Bool {
+        guard login != nil && !demo else { return false }
+        do {
+            let cache = mail.filter { archiveJournal?.entries[$0.id]?.phase != .confirmed }
+            try RecentMessageCache.save(cache, account: user)
+            return true
+        } catch { return false }
     }
     private func ingestReview(_ page: Page, box: Mailbox, name: String?, older: Bool) {
         let previousReview = prefs.domainReview
@@ -623,7 +832,7 @@ enum InboxZeroScene: String {
         }) else { return nil }
         return ReviewAddress.domain(of: message.address)
     }
-    var pendingReviewCount: Int { mail.filter { reviewStatus($0) == .pending }.count }
+    var pendingReviewCount: Int { mail.filter { !archiveHidden($0) && reviewStatus($0) == .pending }.count }
     var hiddenReadCount: Int {
         guard unread, folder == .inbox, customFolder == nil, query.isEmpty else { return 0 }
         return current.filter { $0.read && !snoozed($0) && reviewStatus($0) == .allowed && !isHeld($0) }.count
@@ -638,92 +847,183 @@ enum InboxZeroScene: String {
     }
     func reviewMessages(_ domain: String) -> [Message] {
         mail.filter {
-            reviewDomain(of: $0) == domain
+            !archiveHidden($0) && reviewDomain(of: $0) == domain
         }.sorted { $0.date > $1.date }
     }
     private var reviewingDomain: String?
     var canUndoReview: Bool { undoReview != nil }
     func decide(_ domain: String, _ decision: DomainDecision) {
-        guard pendingMove == nil else { notice = "Finish or undo the current move first."; return }
         guard let host = ReviewAddress.normalizeDomain(domain) else { return }
         let previous = prefs.domainReview.decisions[host] ?? (prefs.domainReview.known.contains(host) ? "allowed" : "pending")
-        applyChoice(host, decision.rawValue)
+        guard applyChoice(host, decision.rawValue) else { return }
         reviewingDomain = host
-        undoReview = { [weak self] in
-            self?.applyChoice(host, previous)
-            self?.reviewingDomain = nil
-        }
-        undoTitle = "Sender review updated"
+        undoReview = { [weak self] in self?.applyChoice(host, previous) ?? false }
     }
 
-    // An approval releases mail already waiting for this choice. Other new arrivals
-    // retain their quiet delivery times, including later arrivals from the same domain.
-    private func releaseApprovedMail(previous: DomainReview) {
-        guard !prefs.zen.deferred.isEmpty else { return }
+    func undoSenderDecision() {
+        if undoReview?() == true { clearSenderUndo() }
+    }
+
+    private func clearSenderUndo() {
+        reviewingDomain = nil
+        undoReview = nil
+    }
+
+    private func commitSenderReview(_ review: DomainReview) throws {
+        let previous = prefs.domainReview
+        var updated = prefs
+        updated.domainReview = review
+        // Release rows already waiting on this choice while preserving unrelated quiet batches.
         let own = senderAddresses
-        for row in mail where row.isInbox && prefs.zen.deferred[row.id] != nil {
-            if previous.status(sender: row.address, ownAddresses: own) != "allowed", reviewStatus(row) == .allowed {
-                prefs.zen.deferred[row.id] = nil
+        if !updated.zen.deferred.isEmpty {
+            for row in mail where row.isInbox && updated.zen.deferred[row.id] != nil {
+                if previous.status(sender: row.address, ownAddresses: own) != "allowed",
+                   review.status(sender: row.address, ownAddresses: own) == "allowed" {
+                    updated.zen.deferred[row.id] = nil
+                }
             }
         }
+        if login != nil, !demo { try PhoneStorage.save(updated, user: user) }
+        prefs = updated
+        updateZeroScene()
     }
 
-    private func applyChoice(_ domain: String, _ value: String) {
-        let prior = prefs.domainReview
-        prefs.domainReview.decide(domain, value)
-        releaseApprovedMail(previous: prior)
-        updateZeroScene()
-        save()
-        guard login != nil, !demo else { return }
-        if syncingReview { syncReviewAgain = true }
-        else { Task { await syncSenderDecisions() } }
+    private func applyChoice(_ domain: String, _ value: String) -> Bool {
+        var review = prefs.domainReview
+        review.decide(domain, value)
+        do { try commitSenderReview(review) }
+        catch {
+            notice = "Couldn’t save the sender choice on this iPhone. Try again."
+            return false
+        }
+        requestSenderSync(queueIfRunning: true)
+        return true
     }
 
     /// Merging never changes the active mailbox, search, unread filter or message flags.
     @discardableResult
     func mergeSenderDecisions(_ records: [SenderDecision]) -> [SenderDecision] {
+        (try? persistSenderDecisions(records)) ?? []
+    }
+
+    private func persistSenderDecisions(_ records: [SenderDecision]) throws -> [SenderDecision] {
         let previous = prefs.domainReview
-        let uploads = prefs.domainReview.merge(records)
-        if previous != prefs.domainReview {
-            releaseApprovedMail(previous: previous)
-            if let host = reviewingDomain, undoReview != nil,
-               previous.sharedDecisions?[host] != prefs.domainReview.sharedDecisions?[host] {
-                // A later choice on another device supersedes the local Undo affordance.
-                reviewingDomain = nil
-                undoTitle = nil
-                undoReview = nil
+        var updated = previous
+        let uploads = updated.merge(records)
+        if previous != updated {
+            try commitSenderReview(updated)
+            if let host = reviewingDomain, previous.sharedDecisions?[host] != updated.sharedDecisions?[host] {
+                clearSenderUndo()
             }
-            updateZeroScene()
-            save()
+            if previous.decisions != updated.decisions, folder == .inbox, customFolder == nil, zenSession == nil {
+                let token = session
+                Task { [weak self] in
+                    guard let self, self.session == token, self.folder == .inbox,
+                          self.customFolder == nil, self.zenSession == nil else { return }
+                    await self.refresh(quiet: true)
+                }
+            }
         }
         return uploads
     }
 
-    /// Refreshes reuse the authenticated mailbox session. A local action or a foreground
-    /// poll while reading can also run independently. A failed pass leaves revisions on disk.
-    func syncSenderDecisions(using existing: IMAP? = nil) async {
-        guard let login, !demo, !syncingReview else { return }
+    func setSenderSyncActive(_ active: Bool) {
+        guard senderSyncActive != active else { return }
+        senderSyncActive = active
+        if active {
+            requestSenderSync(queueIfRunning: true)
+        } else {
+            senderSyncTimer?.cancel()
+            senderSyncTimer = nil
+            senderSyncRequested = false
+            senderSyncTask?.cancel()
+        }
+    }
+
+    /// Manual refresh joins an active pass. Only a newly saved choice or a new
+    /// account/foreground session needs an additional pass behind that work.
+    func syncSenderDecisions() async {
+        await requestSenderSync()?.value
+    }
+
+    @discardableResult
+    func requestSenderSync(queueIfRunning: Bool = false) -> Task<Void, Never>? {
+        guard senderSyncActive, let login, !demo else { return nil }
+        if let senderSyncTask {
+            if queueIfRunning { senderSyncRequested = true }
+            return senderSyncTask
+        }
+        guard senderSyncSchedule.resumeIfReady() else {
+            if senderSyncTimer == nil { scheduleSenderSync() }
+            return nil
+        }
+        senderSyncTimer?.cancel()
+        senderSyncTimer = nil
         let token = session
         syncingReview = true
-        defer {
-            if token == session {
-                syncingReview = false
-                if syncReviewAgain {
-                    syncReviewAgain = false
-                    Task { await syncSenderDecisions() }
+        let task = Task<Void, Never> { [weak self] in
+            guard let self else { return }
+            await self.runSenderSync(login: login, token: token)
+        }
+        // Keep the reference until the transport finishes cancellation so polls cannot overlap.
+        senderSyncTask = task
+        return task
+    }
+
+    private func runSenderSync(login: Login, token: UUID) async {
+        var failure: Error?
+        do {
+            try Task.checkCancellation()
+            try await MailClient(login: login).senderSession { imap in
+                try await exchangeDecisions(imap, account: login.user, token: token)
+            }
+        } catch { failure = error }
+        let current = token == session && senderSyncActive && !Task.isCancelled
+        if current, !(failure is CancellationError) {
+            senderSyncSchedule.finish(success: failure == nil)
+            if failure == nil {
+                reviewSyncWarning = nil
+            } else {
+                switch failure as? InboxSyncError {
+                case .signIn:
+                    senderSyncSchedule.rejectLogin()
+                    reviewSyncWarning = "Update your iCloud sign-in in Settings to resume sender sync."
+                    reportSenderSync("failed stage=signin")
+                case .throttled:
+                    senderSyncSchedule.throttle()
+                    if senderSyncSchedule.shouldWarn {
+                        reviewSyncWarning = "iCloud Mail is limiting sign-ins. Sender sync will retry in five minutes."
+                    }
+                    reportSenderSync("failed stage=throttled")
+                default:
+                    let issue = failure as? SenderSyncIssue
+                    reportSenderSync("failed stage=\(issue.map { String(describing: $0) } ?? "network")")
+                    if senderSyncSchedule.shouldWarn {
+                        reviewSyncWarning = issue?.userMessage ?? "Check your connection and try again."
+                    }
                 }
             }
         }
-        do {
-            if let existing { try await exchangeDecisions(existing, account: login.user, token: token) }
-            else {
-                try await MailClient(login: login).imap(discover: false) { imap in
-                    try await exchangeDecisions(imap, account: login.user, token: token)
-                }
-            }
-            if token == session { reviewSyncFailed = false }
-        } catch {
-            if token == session, !Task.isCancelled { reviewSyncFailed = true }
+
+        senderSyncTask = nil
+        syncingReview = false
+        let again = senderSyncRequested
+        senderSyncRequested = false
+        guard senderSyncActive, self.login != nil, !demo else { return }
+        if again && (!current || failure == nil) { requestSenderSync() }
+        else { scheduleSenderSync() }
+    }
+
+    private func scheduleSenderSync() {
+        guard !senderSyncSchedule.loginRejected else { return }
+        let delay = senderSyncSchedule.retryAfter.map { max(.zero, ContinuousClock.now.duration(to: $0)) }
+            ?? senderSyncSchedule.nextDelay
+        let token = session
+        senderSyncTimer = Task { [weak self] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard let self, self.session == token, !Task.isCancelled else { return }
+            self.senderSyncTimer = nil
+            self.requestSenderSync()
         }
     }
 
@@ -735,17 +1035,27 @@ enum InboxZeroScene: String {
         let snapshot = try await imap.readDecisionSnapshot(account: account, cached: decisionCache, canCreate: hasChoices)
         guard token == session, !Task.isCancelled else { return }
         decisionCache = snapshot
-        let uploads = mergeSenderDecisions(Array(snapshot.records.values))
-        for choice in uploads {
-            guard token == session, !Task.isCancelled else { return }
-            guard prefs.domainReview.sharedDecisions?[choice.domain] == choice else { continue }
-            try await imap.appendDecision(choice, account: account)
+        let uploads = try persistSenderDecisions(Array(snapshot.records.values))
+        try await imap.appendDecisions(uploads, account: account) { choice in
+            token == session && !Task.isCancelled && prefs.domainReview.sharedDecisions?[choice.domain] == choice
+        }
+        guard token == session, !Task.isCancelled else { return }
+        reportSenderSync("ok remote=\(snapshot.records.count) uploads=\(uploads.count)")
+    }
+
+    private func reportSenderSync(_ result: String) {
+        if ProcessInfo.processInfo.arguments.contains("--sender-sync-status") {
+            print("BUDDHA_SENDER_SYNC \(result)")
+            fflush(stdout)
         }
     }
 
     func refreshWhileActive() async {
+        if archiveLoadFailed && signedIn { openArchives() }
+        // Inbox and archive refresh keep their normal cadence. Sender sync has its own timer.
+        if !archiveLoadFailed { archivePaused = false }
+        scheduleArchives()
         if path.isEmpty && composer == nil && folder != .drafts && zenSession == nil { await refresh(quiet:true) }
-        else if !busy { await syncSenderDecisions() }
     }
     func addAlias(_ value: String) -> Bool {
         guard let address = ReviewAddress.validAddress(value) else {
@@ -834,10 +1144,11 @@ extension InboxStore {
         return (Array(prefs.zen.deferred.values)+prefs.zen.waiting.compactMap(\.due)).filter { $0 > Date() }.min()
     }
     var zenRows: [Message] {
-        mail.filter { $0.isInbox && !snoozed($0) && !isHeld($0) && reviewStatus($0) == .allowed }.sorted { $0.date > $1.date }
+        ordered.filter { $0.isInbox && !archiveHidden($0) && !snoozed($0) && !isHeld($0) && reviewStatus($0) == .allowed }
     }
     var priorities: [ZenEntry] {
         let saved=prefs.zen.todos.filter { entry in
+            if archiveJournal?.entries[entry.id] != nil { return false }
             guard let row=message(entry.id) else { return true }
             return !isHeld(row) && !snoozed(row) && reviewStatus(row) == .allowed
         }.sorted { ($0.priority ?? .distantPast) > ($1.priority ?? .distantPast) }
@@ -896,4 +1207,297 @@ extension InboxStore {
         else { zenSession=value }
     }
     func endZen(_ text: String) { zenSession=nil; zenSummary=text }
+}
+
+// MARK: - Independent, durable Inbox actions
+extension InboxStore {
+    private func archiveHidden(_ message: Message) -> Bool {
+        archiveJournal?.entries[message.id]?.matches(message) == true
+    }
+
+    private func closeArchives() {
+        archiveTimer?.cancel()
+        archiveWorker?.cancel()
+        archiveRefresh?.cancel()
+        archiveTimer = nil
+        archiveWorker = nil
+        archiveRefresh = nil
+        archiveJournal = nil
+        archivePaused = false
+        archiveLoadFailed = false
+        archiveUndos = []
+        archiveStatus = nil
+        archiveNeedsReview = false
+        archiveNeedsRetry = false
+    }
+
+    private func openArchives() {
+        closeArchives()
+        guard signedIn else { return }
+        do {
+            archiveJournal = try ArchiveJournal(file: demo ? nil : ArchiveJournal.url(account:user))
+            // A crash may have occurred after a confirmed server move but before cache cleanup.
+            let completed = archiveJournal?.entries.values.filter { $0.phase == .confirmed } ?? []
+            if !completed.isEmpty {
+                for entry in completed { applyArchiveReceipt(entry) }
+                save()
+                persistCache()
+            }
+            scheduleArchives()
+        } catch {
+            archiveLoadFailed = true
+            archiveNeedsRetry = true
+            archiveStatus = "Unlock this iPhone to resume archive sync."
+        }
+    }
+
+    private func enqueueArchive(_ rows: [Message], completeStep: Bool) {
+        guard signedIn, !rows.isEmpty else { return }
+        guard let journal = archiveJournal else {
+            notice = ArchiveStorageError.unavailable.localizedDescription
+            return
+        }
+        let group = UUID(), deadline = Date().addingTimeInterval(moveDelay)
+        var seen = Set<String>()
+        var entries = [ArchiveEntry]()
+        for row in rows where row.isInbox && seen.insert(row.id).inserted {
+            guard journal.entries[row.id] == nil, !legacyMoving.contains(row.id),
+                  let local = message(row.id), local.sourceServerPath == row.sourceServerPath,
+                  local.uid > 0, local.validity > 0 else { continue }
+            entries.append(ArchiveEntry(local, group:group, deadline:deadline, markRead:prefs.archiveMarksRead, completeStep:completeStep))
+        }
+        guard !entries.isEmpty else { return }
+        do {
+            try journal.write(entries)
+            if let selected = path.last, entries.contains(where: { $0.id == selected }) { path.removeLast() }
+            if let focus = zenSession, focus.ids.indices.contains(focus.index),
+               entries.contains(where: { $0.id == focus.ids[focus.index] }) { advanceZen() }
+            scheduleArchives()
+        } catch { notice = ArchiveStorageError.unavailable.localizedDescription }
+    }
+
+    func undoArchive(_ id: UUID) {
+        guard let journal = archiveJournal else { return }
+        do {
+            if try journal.cancel(id, now:Date()) {
+                updateZeroScene()
+                // If the Inbox was paged out during Undo, re-fetch it rather than inventing a row.
+                if !demo && folder == .inbox && path.isEmpty && !offline { requestArchiveRefresh() }
+            }
+        } catch { notice = ArchiveStorageError.unavailable.localizedDescription }
+        scheduleArchives()
+    }
+
+    func retryArchives() {
+        if archiveLoadFailed { openArchives(); return }
+        guard let journal = archiveJournal else { return }
+        do {
+            var check = journal.entries.values.filter { $0.phase == .review }
+            for i in check.indices { check[i].phase = .checking; check[i].dispatches = 0 }
+            try journal.write(check)
+            archivePaused = false
+            scheduleArchives()
+        } catch { notice = ArchiveStorageError.unavailable.localizedDescription }
+    }
+
+    func dismissUncertainArchives() {
+        guard let journal = archiveJournal else { return }
+        do {
+            let ids = journal.entries.values.filter { $0.phase == .review }.map(\.id)
+            try journal.write(removing:ids)
+            scheduleArchives()
+            requestArchiveRefresh()
+        } catch { notice = ArchiveStorageError.unavailable.localizedDescription }
+    }
+
+    private func checkArchiveEpoch(_ validity: Int) {
+        guard let journal = archiveJournal, validity > 0 else { return }
+        let stale = journal.entries.values.filter { $0.validity != validity && $0.phase != .review }
+        guard !stale.isEmpty else { return }
+        do {
+            var unresolved = stale.filter { $0.phase != .confirmed }
+            for i in unresolved.indices { unresolved[i].phase = .review }
+            try journal.write(unresolved, removing:stale.filter { $0.phase == .confirmed }.map(\.id))
+            if !unresolved.isEmpty {
+                notice = "iCloud changed the Inbox identifiers. Check Inbox and Archive before moving those messages again."
+            }
+        } catch { archivePaused = true }
+    }
+
+    private func retireReceipts(_ acknowledged: Set<String>, page: Page) {
+        guard !acknowledged.isEmpty, let journal = archiveJournal else { return }
+        let received = Set(page.rows.map(\.id))
+        let minimum = page.rows.map(\.uid).min()
+        let expired = journal.entries.values.filter { entry in
+            entry.phase == .confirmed && acknowledged.contains(entry.id) && !received.contains(entry.id) &&
+            (page.before == nil || entry.uid >= (minimum ?? Int.max) || entry.deadline < Date().addingTimeInterval(-604800))
+        }
+        guard !expired.isEmpty, persistCache() else { return }
+        try? journal.write(removing:expired.map(\.id))
+        scheduleArchives()
+    }
+
+    /// Undo timers remain independent even when another account operation is waiting on the network.
+    private func scheduleArchives() {
+        archiveTimer?.cancel()
+        archiveTimer = nil
+        guard let journal = archiveJournal else { return }
+        let now = Date()
+        let active = journal.entries.values.filter { $0.phase != .confirmed }
+        let undoable = active.filter { $0.phase == .waiting && $0.deadline > now }
+        let groups = Dictionary(grouping:undoable, by:\.group)
+        archiveUndos = groups.values.sorted { $0[0].deadline > $1[0].deadline }.map { batch in
+            let first = batch[0]
+            let subject = (mail.first(where: { first.matches($0) }) ?? searchResults.first(where: { first.matches($0) }))?.subject.trimmed
+            let title = batch.count > 1 ? "Archived \(batch.count) messages" :
+                (subject?.isEmpty == false ? "Archived · " + String((subject ?? "").prefix(65)) : "Message archived")
+            return ArchiveUndo(id:first.group,title:title,count:batch.count)
+        }
+        let ready = journal.ready(at:now)
+        let review = active.filter { $0.phase == .review }.count
+        archiveNeedsReview = review > 0
+        archiveNeedsRetry = archivePaused && !ready.isEmpty
+        if review > 0 {
+            archiveStatus = review == 1 ? "Check one move in Inbox and Archive." : "Check \(review) moves in Inbox and Archive."
+        } else if archiveNeedsRetry {
+            archiveStatus = "Waiting to sync \(ready.count) with iCloud."
+        } else if !ready.isEmpty {
+            archiveStatus = "Syncing Archive…"
+        } else { archiveStatus = nil }
+        if let deadline = undoable.map(\.deadline).min() {
+            let token = session
+            archiveTimer = Task { [weak self] in
+                do { try await Task.sleep(for:.seconds(min(4, max(0.001, deadline.timeIntervalSinceNow)))) }
+                catch { return }
+                guard let self, self.session == token else { return }
+                self.scheduleArchives()
+            }
+        }
+        guard archiveWorker == nil, !archivePaused, !ready.isEmpty else { return }
+        let token = session
+        archiveWorker = Task { [weak self] in
+            guard let self, self.session == token else { return }
+            await self.drainArchives(journal:journal, token:token)
+        }
+    }
+
+    private func drainArchives(journal: ArchiveJournal, token: UUID) async {
+        var completed = false
+        defer {
+            if token == session && archiveJournal === journal {
+                archiveWorker = nil
+                if completed {
+                    save()
+                    persistCache()
+                    if !demo { requestArchiveRefresh() }
+                }
+                scheduleArchives()
+            }
+        }
+        do {
+            if demo {
+                let due = journal.ready(at:Date())
+                try journal.write(removing:due.map(\.id))
+                for entry in due { applyArchiveReceipt(entry) }
+                completed = !due.isEmpty
+                updateZeroScene()
+                return
+            }
+            guard let login else { archivePaused = true; return }
+            try await MailClient(login:login).imap { imap in
+                let batch = try await imap.beginArchiveBatch()
+                // A single session serves the burst. Each item is rechecked after any suspension.
+                var handled = Set<String>()
+                while let action = journal.ready(at:Date()).first(where: { !handled.contains($0.id) }) {
+                    guard token == session, archiveJournal === journal, !Task.isCancelled else { return }
+                    handled.insert(action.id)
+                    let item = IMAP.ArchiveItem(uid:action.uid, uidValidity:action.validity, sourceServerPath:action.source,
+                                                messageID:action.messageID, markRead:action.markRead)
+                    var staged = action
+                    var outcome: IMAP.ArchiveResult
+                    if action.phase == .checking {
+                        outcome = try await batch.verify(item, expectedArchivePath:action.destination)
+                    } else { outcome = .safeToRetry }
+                    guard token == session, archiveJournal === journal, journal.entries[action.id] == action,
+                          !Task.isCancelled else { continue }
+                    // Verify the final result even after repeated transport failures. A further
+                    // mutation requires the user to request another check.
+                    if outcome == .safeToRetry && action.dispatches >= 2 { outcome = .reviewRequired }
+                    if outcome == .safeToRetry {
+                        // A crash during dispatch must lead to verification on restart, never a blind replay.
+                        staged.phase = .checking
+                        staged.dispatches += 1
+                        staged.destination = batch.archiveServerPath
+                        try journal.write([staged])
+                        do { outcome = try await batch.move(item) }
+                        catch let issue as UncertainMailMutation { throw issue }
+                        catch {
+                            // Preflight failed before a mutating command was attempted.
+                            if token == session, archiveJournal === journal, journal.entries[action.id] == staged {
+                                try journal.write([action])
+                            }
+                            throw error
+                        }
+                    }
+                    guard token == session, archiveJournal === journal, journal.entries[action.id] == staged,
+                          !Task.isCancelled else { continue }
+                    switch outcome {
+                    case .archived:
+                        staged.phase = .confirmed
+                        try journal.write([staged])
+                        applyArchiveReceipt(staged)
+                        completed = true
+                    case .reviewRequired, .safeToRetry:
+                        staged.phase = .review
+                        try journal.write([staged])
+                    case .rejected(let explanation):
+                        try journal.write(removing:[staged.id])
+                        notice = explanation
+                        requestArchiveRefresh()
+                    }
+                }
+            }
+        } catch {
+            guard token == session, archiveJournal === journal else { return }
+            archivePaused = true
+        }
+    }
+
+    private func applyArchiveReceipt(_ entry: ArchiveEntry) {
+        let row = mail.first(where:entry.matches) ?? searchResults.first(where:entry.matches)
+        mail.removeAll(where:entry.matches)
+        searchResults.removeAll(where:entry.matches)
+        if demo, var copy = row {
+            copy.folder = .archive
+            copy.serverFolder = nil
+            copy.sourceServerPath = nil
+            nextUID += 1
+            copy.uid = nextUID
+            if entry.markRead { copy.read = true }
+            mail.append(copy)
+        }
+        if entry.completeStep { prefs.zen.todos.removeAll { $0.id == entry.id } }
+        prefs.zen.snoozes[entry.id] = nil
+        prefs.zen.deferred[entry.id] = nil
+        prefs.pins[entry.id] = nil
+        prefs.snoozes[entry.id] = nil
+        if !demo { inboxComplete = false }
+        updateZeroScene()
+    }
+
+    private func requestArchiveRefresh() {
+        guard !demo, archiveRefresh == nil else { return }
+        let token = session
+        archiveRefresh = Task { [weak self] in
+            // Coalesce a run of adjacent actions, and never reset the current filter or navigation.
+            do { try await Task.sleep(for:.milliseconds(350)) } catch { return }
+            guard let self, self.session == token else { return }
+            defer { if self.session == token { self.archiveRefresh = nil } }
+            while self.busy && !Task.isCancelled {
+                do { try await Task.sleep(for:.milliseconds(150)) } catch { return }
+            }
+            guard self.session == token, !Task.isCancelled, self.folder.source == .inbox || self.folder == .archive else { return }
+            await self.refresh(quiet:true)
+        }
+    }
 }

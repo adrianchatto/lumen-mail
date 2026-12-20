@@ -60,6 +60,10 @@ struct ReaderView:View {
                         if m.isInbox {classification(m)}
                         if m.isInbox && store.prefs.zen.options.enabled { ZenReaderTools(message:m) }
                         Text(verbatim:m.subject).font(.title2.bold()).textSelection(.enabled)
+                        if store.isArchiveSearchResult(m) {
+                            Label("iCloud Archive", systemImage: "archivebox")
+                                .font(.footnote.weight(.medium)).foregroundStyle(.secondary)
+                        }
                         HStack(spacing:12){
                             Avatar(name:m.sender)
                             VStack(alignment:.leading,spacing:4){
@@ -82,7 +86,7 @@ struct ReaderView:View {
                         }
                         Divider()
                         if m.partial {
-                            if store.offline { Text("Downloaded excerpt").font(.footnote).foregroundStyle(.secondary) }
+                            if !store.canLoadMessage(m) { Text("Downloaded excerpt").font(.footnote).foregroundStyle(.secondary) }
                             else if loading{ProgressView("Loading full message…")}
                             else{Button("Load full message"){Task{await expand(m)}}}
                         }
@@ -129,7 +133,7 @@ struct ReaderView:View {
                     ToolbarItemGroup(placement:.primaryAction){
                         Button{apply(.pin,m)}label:{Label(store.pinned(m) ? "Unpin":"Pin",systemImage:store.pinned(m) ? "pin.fill":"pin")}
                         if m.folder == .inbox {
-                            Button{apply(.archive,m)}label:{Label("Archive",systemImage:"archivebox")}
+                            Button("Archive", systemImage: "archivebox") { store.move([m], to: .archive) }
                         }else{
                             Button{Task{await store.apply(.archive,to:m,restore:true)}}label:{Label("Return to inbox",systemImage:"tray.and.arrow.down")}
                         }

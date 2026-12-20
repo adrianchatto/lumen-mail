@@ -202,8 +202,9 @@ struct SharedSnooze {
 
 struct Preferences:Codable {
     var zen = ZenWork()
-    var left:Swipe = .archive
-    var right:Swipe = .trash
+    var left:Swipe = .trash
+    var right:Swipe = .archive
+    var showSwipeMigrationNotice = false
     var smart=true
     var pins=[String:Bool]()
     var snoozes=[String:Date]()
@@ -219,6 +220,7 @@ struct Preferences:Codable {
 
     enum CodingKeys:String, CodingKey {
         case left,right,smart,pins,snoozes,categories,drafts,zen
+        case swipeLayoutVersion, showSwipeMigrationNotice
         case archiveMarksRead, aliases, defaultFrom, appearance
         // Existing macOS-shaped names are accepted during migration.
         case markReadOnArchive, theme, domainReview
@@ -229,8 +231,21 @@ struct Preferences:Codable {
     init(from decoder:Decoder) throws {
         let c=try decoder.container(keyedBy:CodingKeys.self)
         zen=(try? c.decode(ZenWork.self,forKey:.zen)) ?? ZenWork()
-        left=try c.decodeIfPresent(Swipe.self,forKey:.left) ?? .archive
-        right=try c.decodeIfPresent(Swipe.self,forKey:.right) ?? .trash
+        if (try c.decodeIfPresent(Int.self,forKey:.swipeLayoutVersion) ?? 0) >= 1 {
+            left=try c.decodeIfPresent(Swipe.self,forKey:.left) ?? .trash
+            right=try c.decodeIfPresent(Swipe.self,forKey:.right) ?? .archive
+            showSwipeMigrationNotice=try c.decodeIfPresent(Bool.self,forKey:.showSwipeMigrationNotice) ?? false
+        } else {
+            left=try c.decodeIfPresent(Swipe.self,forKey:.left) ?? .archive
+            right=try c.decodeIfPresent(Swipe.self,forKey:.right) ?? .trash
+            // Older preferences stored the default and an explicitly selected Trash alike.
+            // Move the gesture to Archive and let users restore tap-only Trash in Settings.
+            if right == .trash {
+                right = .archive
+                if left == .archive { left = .trash }
+                showSwipeMigrationNotice = true
+            }
+        }
         smart=try c.decodeIfPresent(Bool.self,forKey:.smart) ?? true
         pins=try c.decodeIfPresent([String:Bool].self,forKey:.pins) ?? [:]
         snoozes=try c.decodeIfPresent([String:Date].self,forKey:.snoozes) ?? [:]
@@ -256,6 +271,8 @@ struct Preferences:Codable {
         var c=encoder.container(keyedBy:CodingKeys.self)
         try c.encode(zen,forKey:.zen)
         try c.encode(left,forKey:.left); try c.encode(right,forKey:.right)
+        try c.encode(1,forKey:.swipeLayoutVersion)
+        try c.encode(showSwipeMigrationNotice,forKey:.showSwipeMigrationNotice)
         try c.encode(smart,forKey:.smart); try c.encode(pins,forKey:.pins)
         try c.encode(snoozes,forKey:.snoozes); try c.encode(categories,forKey:.categories)
         try c.encode(drafts,forKey:.drafts); try c.encode(archiveMarksRead,forKey:.archiveMarksRead)

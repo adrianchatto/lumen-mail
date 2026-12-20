@@ -9,6 +9,7 @@ function setSpace(name){
 }
 function showMail(){
  window.organizer?.hide();setSpace('Mail');
+ scheduleArchiveSearch(searchSession());
 }
 function showOrganizer(kind,message){
  if(editing)finish();
@@ -16,14 +17,14 @@ function showOrganizer(kind,message){
  organizer.show(kind,message?{...message,from:message.fromAddr}:null);
 }
 function openLinkedMail(id){
- const m=[...state.rows,...(searchHits||[])].find(m=>m.mid===id||m.id===id);
+ const m=[...state.rows,...searchRows()].find(m=>m.mid===id||m.id===id);
  if(!m){toast('This message isn’t saved on this Mac. Search iCloud Mail to find it.');return}
  showMail();
  if(shown.includes(m)){select(key(m),true);return}
  collapsed.clear();
  const status=domainGate.status(state,m);
  navigate(status==='pending'?'Review':status==='declined'?'Declined':standardFolders.includes(m.box)?m.box:'folder:'+m.box);
- if(!shown.some(n=>key(n)===key(m))){$('search').value=m.subject||m.fromAddr||'Message';searchHits=[m];render()}
+ if(!shown.some(n=>key(n)===key(m))){$('search').value=m.subject||m.fromAddr||'Message';searchSession().linked=m;render()}
  select(key(m),true);
 }
 function mailMenu(el,m){

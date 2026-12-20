@@ -2,15 +2,16 @@
 import base64
 import copy
 import imaplib
+import json
 import os
 import re
+import sys
 from urllib.parse import urlparse
 from documents import DocumentError, MAX_SEND, PinnedFiles, display_name, preview_type, read_local
 
 try:
     import engine
 except ImportError:  # Development from the repository root.
-    import sys
     sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "macOS", "src"))
     import engine
 
@@ -20,12 +21,13 @@ class BackendError(Exception):
 
 
 class Backend:
-    def __init__(self, vault, native):
+    def __init__(self, vault, native, *, sender_only=False):
         self.vault = vault
         self.native = native
         self._files = {}
         self._attached_pins = {}
-        saved = vault.load() or {}
+        self.sender_only = sender_only
+        saved = (vault.load(read_only=True) if sender_only else vault.load()) or {}
         self._saved = saved if isinstance(saved, dict) else {}
 
     def _user(self):
@@ -43,6 +45,8 @@ class Backend:
                        imapUsernameMode=mode or self._saved.get("usernameMode", "full"))
         try:
             result = engine.request(request)
+        except engine.SenderSyncProblem as exc:
+            return {"senderSyncFailure":exc.stage}
         except engine.ConnectionProblem:
             raise
         except engine.Problem as exc:
@@ -117,6 +121,8 @@ class Backend:
         if not isinstance(p, dict) or not isinstance(p.get("action"), str):
             raise BackendError("Invalid request.")
         action = p["action"]
+        if self.sender_only and action != "domainSync":
+            raise BackendError("Only sender sync is available.")
         allowed = {"boot", "save", "connect", "disconnect", "pending", "organizer",
                    "zenPreferences", "link", "attach", "send", "page", "batch", "read", "star",
                    "open", "file", "move", "accountLink", "tryUsername", "pinnedFiles", "domainSync"}
@@ -253,3 +259,39 @@ class Backend:
                 return self._pins().add([(name, blob)], "mail")
             return self._show_file(mode, name, blob)
         return self._mail(p)
+
+
+def sender_request(vault, request):
+    """Check the persisted active login for each request, without saving local data."""
+    if not isinstance(request, dict) or request.get("action") != "domainSync":
+        return {"senderSyncFailure": "server"}
+    try:
+        client = Backend(vault, None, sender_only=True)
+    except Exception:
+        return {"senderSyncFailure": "open"}
+    if not client._user() or not client._password() or request.get("account") != client._user():
+        return {"senderSyncFailure": "auth"}
+    try:
+        result = client.handle(request)
+    except Exception:
+        return {"senderSyncFailure": "server"}
+    code = result.get("connectionFailure") if isinstance(result, dict) else None
+    if code:
+        stage = {
+            "auth-rejected": "auth",
+            "password-expired": "auth",
+            "imap-throttled": "throttled",
+            "imap-connect-failed": "network",
+            "imap-session-lost": "network",
+        }.get(code, "server")
+        return {"senderSyncFailure": stage}
+    return result
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--sender-sync"]:
+    from vault import Vault
+    try:
+        result = sender_request(Vault(), json.loads(sys.stdin.readline()))
+    except Exception:
+        result = {"senderSyncFailure": "server"}
+    print(json.dumps({"result": result}, ensure_ascii=True), flush=True)

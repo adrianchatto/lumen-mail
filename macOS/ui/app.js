@@ -25,7 +25,8 @@ function applyConnectionFailure(result) {
 }
 async function api(action,data={}) {
  const result=await bridge.postMessage({...data,action});
- if(result?.connectionFailure&&['domainSync','zenPreferences'].includes(action))throw Error(result.message);
+ if(action==='domainSync')return result;
+ if(result?.connectionFailure&&(action==='zenPreferences'||(action==='page'&&data.query)))throw Error(result.message);
  if(result?.connectionFailure)throw applyConnectionFailure(result);
  return result
 }
@@ -94,7 +95,7 @@ const when=(v,full=false)=>{
  return d.toLocaleDateString('en-GB',{day:'numeric',month:'short',...(new Date().getFullYear()===d.getFullYear()?{}:{year:'2-digit'})})
 };
 let queuedBox=null;
-let state={rows:[],rules:{},snooze:{},pins:{},drafts:[],pages:{},aliases:[],theme:'system',markReadOnArchive:true,smart:true,synced:0}, connected=false,box='Inbox',filter='All',shown=[],selected='',collapsed=new Set(),editing=null,attachments=[],syncing=false,busy=false,loaded=false,offline=false,searchHits=null;
+let state={rows:[],rules:{},snooze:{},pins:{},drafts:[],pages:{},aliases:[],theme:'system',markReadOnArchive:true,smart:true,synced:0}, connected=false,box='Inbox',filter='All',shown=[],selected='',collapsed=new Set(),editing=null,attachments=[],syncing=false,busy=false,loaded=false,offline=false;
 const key=m=>m.box+'/'+m.id+'/'+(m.uid||m.snapshotID||'');
 const current=()=>shown.find(m=>key(m)===selected);
 const isPin=m=>state.pins[key(m)]??m.flagged;
@@ -148,29 +149,152 @@ function matchesFilter(m){
  if(filter==='Pinned')return isPin(m);
  return true;
 }
+let mailSearch=null, searchTimer=null;
+function resetSearch(){
+ clearTimeout(searchTimer);
+ searchTimer=null;
+ mailSearch=null;
+}
+function searchSession(){
+ const term=query(),account=state.user;
+ if(mailSearch&&(mailSearch.term!==term||mailSearch.view!==box||mailSearch.account!==account))resetSearch();
+ if(term&&!mailSearch)mailSearch={term,view:box,account,pages:new Map(),linked:null};
+ return mailSearch;
+}
+function searchRows(){
+ const s=searchSession();
+ if(!s)return [];
+ return [...(s.linked?[s.linked]:[]),...Array.from(s.pages.values()).flatMap(page=>page.rows||[])];
+}
+function removeSearchRows(ids){
+ const s=searchSession();
+ if(!s)return;
+ if(s.linked&&ids.has(key(s.linked)))s.linked=null;
+ for(const page of s.pages.values())if(page.rows)page.rows=page.rows.filter(m=>!ids.has(key(m)));
+}
+function searchScope(m){
+ return mailVisible(m)&&(isReviewView()?domainGate.status(state,m)===(box==='Review'?'pending':'declined'):isAccepted(m));
+}
+function savedMatches(term){
+ const drafts=isReviewView()?[]:state.drafts.map(localDraft);
+ return state.rows.concat(drafts).filter(m=>searchScope(m)&&
+  [m.subject,m.name,m.fromAddr,...m.to,...m.cc,m.body,...m.files.map(f=>f.name)].join(' ').toLowerCase().includes(term));
+}
+const archiveFallback=()=>standardFolders.includes(box)||box.startsWith('folder:');
+const usableSearch=()=>loaded&&connected&&!!state.user&&!signInPaused()&&!isReviewView();
+const searchPending=session=>Array.from(session.pages.values()).some(page=>page.pending);
+function needsArchive(session,saved=savedMatches(session.term)){
+ return usableSearch()&&!offline&&$('organizer').hidden&&archiveFallback()&&!session.linked&&!session.pages.has('Archive')&&
+  !saved.some(matchesFilter);
+}
+function scheduleArchiveSearch(session,saved){
+ if(!session||!needsArchive(session,saved)){
+  clearTimeout(searchTimer);
+  searchTimer=null;
+  return;
+ }
+ if(searchTimer!==null||searchPending(session)||syncing||busy||activeSend)return;
+ searchTimer=setTimeout(()=>{
+  searchTimer=null;
+  if(searchSession()===session&&needsArchive(session)&&!syncing&&!busy&&!activeSend)searchCloud('Archive',true);
+ },300);
+}
+async function searchCloud(folder,automatic=false){
+ const session=searchSession();
+ if(!session||!usableSearch()||searchPending(session)||busy||activeSend)return;
+ const page={pending:true};
+ const epoch=changeEpoch;
+ const useResult=()=>searchSession()===session&&usableSearch()&&epoch===changeEpoch&&!busy&&
+  (!automatic||!savedMatches(session.term).some(matchesFilter));
+ session.pages.set(folder,page);
+ render(false);
+ try{
+  const result=await api('page',{box:folder,limit:50,query:session.term});
+  if(!useResult())return;
+  page.rows=result.rows.filter(m=>m.box===folder);
+  page.valid=result.valid;
+  page.more=result.more;
+ }catch(error){
+  if(useResult())page.error=error.message||'iCloud Mail could not complete this search.';
+ }finally{
+  page.pending=false;
+  if(!page.rows&&!page.error)session.pages.delete(folder);
+  if(searchSession()===session)render();
+ }
+}
+function searchNotice(session,saved){
+ const archive=session.pages.get('Archive'),folder=realBox(),currentPage=session.pages.get(folder);
+ const currentLabel='iCloud '+folder;
+ const statuses=[],buttons=[];
+ if(filter!=='All'){
+  statuses.push(esc(filter)+' only');
+  buttons.push(action('filter-All','Clear filter'));
+ }
+ if(isReviewView())return statuses.concat(buttons).join(' ');
+ for(const [which,label] of new Map([['Archive','iCloud Archive'],[folder,currentLabel]])){
+  const page=session.pages.get(which);
+  if(page?.pending)statuses.push('Searching '+esc(label)+'…');
+  else if(page?.error)statuses.push(esc(label)+' search failed');
+  else if(page?.rows)statuses.push(page.more?'50 newest '+esc(label)+' matches checked':esc(label)+' searched');
+ }
+ const automatic=needsArchive(session,saved);
+ if(automatic)statuses.push('Searching iCloud Archive…');
+ else if(!archive&&!saved.some(matchesFilter)&&archiveFallback()){
+  if(!connected)statuses.push('Connect to search iCloud Archive');
+  else if(offline||signInPaused())statuses.push('iCloud Archive search unavailable');
+ }
+ if(!statuses.length)statuses.push('Saved mail');
+ if(usableSearch()&&!searchPending(session)&&!busy){
+  if((!currentPage||currentPage.error)&&(folder!=='Archive'||!automatic)){
+   buttons.push(action('remote',currentPage?.error?'Retry '+currentLabel:'Search '+currentLabel));
+  }
+  if(folder!=='Archive'&&(!archive||archive.error)&&!automatic){
+   buttons.push(action('remoteArchive',archive?.error?'Retry iCloud Archive':'Search iCloud Archive'));
+  }
+ }else if(!connected||signInPaused()){
+  buttons.push(action('account',connected?'Update sign-in':'Connect'));
+ }
+ return '<div class="search-notice"><span role="status">'+statuses.join(' · ')+'</span>'+
+  (buttons.length?'<div class="search-actions">'+buttons.join('')+'</div>':'')+'</div>';
+}
+function emptySearch(session,saved){
+ const pages=Array.from(session.pages.values());
+ if(pages.some(page=>page.pending)||needsArchive(session,saved))return empty('search','Searching iCloud Mail…');
+ const failed=pages.find(page=>page.error);
+ const hidden=filter!=='All'&&(saved.length||searchRows().some(searchScope));
+ if(failed)return empty('search',hidden?'No matches with this filter':'iCloud search failed',failed.error);
+ if(hidden)return empty('search','No matches with this filter','Clear the filter to see other results.');
+ if(pages.some(page=>page.more))return empty('search','No visible matches','Only the newest iCloud results were checked.');
+ const checked=[...session.pages.entries()].filter(([,page])=>page.rows).map(([folder])=>'iCloud '+folder);
+ if(checked.length)return empty('search','No matches','No results in saved mail or '+checked.join(' or ')+'.');
+ return empty('search','No matches in saved mail','Try another search.');
+}
 function chooseRows(){
  const screening=isReviewView();
- const scope=m=>mailVisible(m)&&(screening?domainGate.status(state,m)===(box==='Review'?'pending':'declined'):isAccepted(m));
- let q=query(),rows=state.rows.filter(scope),local=screening?[]:state.drafts.map(localDraft),visible=rows.filter(m=>!['Trash','Junk'].includes(m.box));
- if(q)rows=merge((searchHits||[]).filter(scope),rows.concat(local).filter(m=>[m.subject,m.name,m.fromAddr,...m.to,...m.cc,m.body,...m.files.map(f=>f.name)].join(' ').toLowerCase().includes(q)));
- else if(screening){ /* Already scoped by domain status. */ }
+ let rows=state.rows.filter(searchScope),visible=rows.filter(m=>!['Trash','Junk'].includes(m.box));
+ if(screening){ /* Already scoped by domain status. */ }
  else if(box==='Pins')rows=visible.filter(isPin);
  else if(box==='Snoozed')rows=rows.filter(sleepy);
  else if(box==='Unread')rows=visible.filter(m=>!m.read);
  else if(box==='Attachments')rows=visible.filter(m=>m.files.length);
- else {rows=rows.filter(m=>m.box===(box.startsWith('folder:')?realBox():box)&&(box!=='Inbox'||(!sleepy(m)&&!zen.held(m))));if(box==='Drafts')rows=local.concat(rows)}
+ else {rows=rows.filter(m=>m.box===(box.startsWith('folder:')?realBox():box)&&(box!=='Inbox'||(!sleepy(m)&&!zen.held(m))));if(box==='Drafts')rows=state.drafts.map(localDraft).concat(rows)}
  if(filter!=='All')rows=rows.filter(matchesFilter);
- return rows.sort((a,b)=>box==='Snoozed'&&!q?snoozeWake(a)-snoozeWake(b):b.date-a.date)
+ return rows.sort((a,b)=>box==='Snoozed'?snoozeWake(a)-snoozeWake(b):b.date-a.date)
 }
 function displayName(m){return m.box==='Sent'||m.box==='Drafts'?(m.to.join(', ')||'No recipient'):m.name||m.fromAddr||'Unknown sender'}
 function row(m) {
  const label=displayName(m),id=key(m),local=m.box==='Local';
- return '<div class="row '+(m.read?'':'unread ')+(id===selected?'chosen':'')+'" data-do="select" data-key="'+esc(id)+'">'+avatar(label)+'<div class="meta"><div class="flex"><div class="who cut">'+esc(label)+'</div>'+(m.files.length?icon('clip',13):'')+(isPin(m)?'<span class="pin">'+icon('pin',13)+'</span>':'')+'<span class="when">'+when(sleepy(m)?snoozeWake(m):m.date)+'</span></div><div class="sub cut">'+esc(m.subject||'(No subject)')+'</div><div class="snippet">'+esc(m.body.replace(/\s+/g,' ').slice(0,170)|| (m.partial?'Connect to load this message':'No message text'))+'</div></div>'+(local?'':'<div class="fast">'+button('quickpin','pin',isPin(m)?'Unpin':'Pin')+(m.box==='Inbox'?button('quickarchive','archive','Archive'):'')+'</div>')+'</div>'
+ const location=query()&&!local?'<span class="search-folder">'+esc(m.box)+'</span> · ':'';
+ return '<div class="row '+(m.read?'':'unread ')+(id===selected?'chosen':'')+'" data-do="select" data-key="'+esc(id)+'">'+avatar(label)+'<div class="meta"><div class="flex"><div class="who cut">'+esc(label)+'</div>'+(m.files.length?icon('clip',13):'')+(isPin(m)?'<span class="pin">'+icon('pin',13)+'</span>':'')+'<span class="when">'+when(sleepy(m)?snoozeWake(m):m.date)+'</span></div><div class="sub cut">'+esc(m.subject||'(No subject)')+'</div><div class="snippet">'+location+esc(m.body.replace(/\s+/g,' ').slice(0,170)|| (m.partial?'Connect to load this message':'No message text'))+'</div></div>'+(local?'':'<div class="fast">'+button('quickpin','pin',isPin(m)?'Unpin':'Pin')+(m.box==='Inbox'?button('quickarchive','archive','Archive'):'')+'</div>')+'</div>'
 }
 function render(refreshReader=true){
  trackSnoozeWake();
  if(window.cancelSwipe)cancelSwipe();
- const q=query(),smart=box==='Inbox'&&!q&&state.smart,rows=chooseRows();
+ const searching=searchSession(),q=searching?.term;
+ const saved=q?savedMatches(q):[];
+ const smart=box==='Inbox'&&!q&&state.smart;
+ const rows=q?merge(searchRows().filter(searchScope),saved).filter(matchesFilter).sort((a,b)=>b.date-a.date):chooseRows();
+ scheduleArchiveSearch(searching,saved);
  const screening=isReviewView(),zero=inboxGoal();
  const sections=screening?Array.from(domainGroups(rows)):smart?Object.keys(groups).map(k=>[k,rows.filter(m=>(isPin(m)?'Pinned':category(m))===k)]).filter(a=>a[1].length):[['',rows]];
  shown=sections.flatMap(([k,v])=>isFolded(k)?[]:v);
@@ -178,7 +302,7 @@ function render(refreshReader=true){
  $('heading').textContent=q?'Search':box.startsWith('folder:')?realBox():box;$('count').textContent=rows.length;
  $('filter').classList.toggle('on',filter!=='All');
  $('tabs').innerHTML=screening?reviewTabs():box==='Inbox'&&!q?action('smart','Smart',smart?'selected':'','spark')+action('all','All mail',smart?'':'selected','list'):'';
- $('notice').innerHTML=filter!=='All'?esc(filter)+' only'+action('filter-All','Clear'):q?(searchHits?'iCloud and saved results':'Searching saved mail')+(connected&&!searchHits&&!screening?action('remote','Search iCloud '+realBox()):''):'';
+ $('notice').innerHTML=searching?searchNotice(searching,saved):filter!=='All'?esc(filter)+' only'+action('filter-All','Clear'):'';
  if(box==='Inbox'&&!q&&filter==='Unread'){
   const read=state.rows.filter(m=>m.read&&mailVisible(m)&&activeInbox(m)&&!zen.held(m)).length;
   if(read)$('notice').innerHTML='Unread only · '+read+' read hidden'+action('filter-All','Show all');
@@ -188,6 +312,7 @@ function render(refreshReader=true){
   if(count)$('notice').innerHTML=icon('review',16)+count+(count===1?' new domain':' new domains')+action('nav-Review','Review');
  }
  if(screening&&!q&&filter==='All')$('notice').innerHTML=(box==='Review'?'New domains':'Declined domains')+action('manageDomains','Manage');
+ if(box==='Inbox'||screening)$('notice').insertAdjacentHTML('beforeend',senderReview.syncWarning());
  sidebar();
  const y=$('list').scrollTop;
  const list=sections.map(([k,v])=>{
@@ -196,7 +321,7 @@ function render(refreshReader=true){
   return title+(isFolded(k)?'':v.map(m=>'<div class="swipeSlot">'+row(m)+'</div>').join(''))
  }).join('');
  const loadMore=!q&&(box===realBox()||box.startsWith('folder:'));
- $('list').innerHTML=(rows.length?list:emptyList(zero))+
+ $('list').innerHTML=(rows.length?list:searching?emptySearch(searching,saved):emptyList(zero))+
   (loadMore&&connected&&state.pages[realBox()]?.more?action('older','Load older messages','more'):loadMore&&!connected&&rows.length?action('account','Connect for more mail','more','cloud'):'');
  $('list').scrollTop=y;window.selection?.refresh();
  document.querySelector('[data-do="refresh"]').classList.toggle('loading',syncing);
@@ -258,14 +383,14 @@ async function login(reconnect=false){
   let auth=await api(reconnect?'reconnect':'connect');
   if(!auth){if(reconnect)account();return}
   const returning=!!state.user;
-  resetDomainSession();
+  resetDomainSession();resetSearch();
   state.user=auth.user;connected=true;offline=false;liveMailReady=false;reconnectMode=false;connectionIssue=null;
   rememberUsername(auth);
   zen.ingest(auth.page,false);integrate('Inbox',auth.page);await save();
   if(!returning){box='Inbox';filter='All';$('search').value='';selected=''}
-  liveMailReady=true;render();toast('Connected to iCloud Mail.');syncDomains();
+  liveMailReady=true;render();toast('Connected to iCloud Mail.');syncDomains(true);
  }catch(e){account(e.message)}
- finally{syncing=false;sidebar()}
+ finally{syncing=false;sidebar();scheduleArchiveSearch(searchSession())}
 }
 function integrate(folder,page,older=false){
  domainGate.ingest(state,folder,page,older);
@@ -289,50 +414,63 @@ function integrate(folder,page,older=false){
  let contiguous=!older&&page.more&&last?.valid===page.valid&&same.some(o=>o.uid===page.cursor);
  state.pages[folder]=contiguous?last:{cursor:page.cursor||0,valid:page.valid||'',more:page.more};
  state.rows=others.concat(rows);state.synced=Date.now();updateGoal();
+ const session=searchSession(),searchPage=session?.pages.get(folder);
+ if(searchPage?.valid&&page.valid&&searchPage.valid!==page.valid)session.pages.delete(folder);
+ else if(searchPage?.rows){
+  const refreshed=new Map(updated.map(m=>[key(m),m]));
+  for(const hit of searchPage.rows){
+   const latest=refreshed.get(key(hit));
+   if(latest)Object.assign(hit,{read:latest.read,flagged:latest.flagged});
+  }
+ }
 }
 async function sync(folder=realBox(),mode='',quiet=false){
  const tryUsername=mode==='tryUsername';
  const alternate=tryUsername?alternateUsername():null;
+ const forSender=senderInboxRefresh&&folder==='Inbox'&&box==='Inbox'&&mode!=='older';
  if(!connected){if(!quiet)account();return}
  if(tryUsername?!canTryUsername():signInPaused()){if(!quiet&&connectionIssue)fail(connectionIssue);return}
- if(quiet&&offline&&mode!=='resume')return;
+ if(quiet&&offline&&mode!=='resume'&&!forSender)return;
  if(busy){queuedBox=folder;if(!quiet)toast('Refreshing after your mail changes.');return}
  if(syncing){if(!quiet)toast('Mail is updating. Please try again in a moment.');return}
+ if(forSender)senderInboxRefresh=false;
  syncing=true;sidebar();document.querySelector('[data-do="refresh"]').classList.add('loading');
- const epoch=changeEpoch,q=query(),param={box:folder,limit:50,desk:zen.on('desk')};
+ const epoch=changeEpoch,param={box:folder,limit:50,desk:zen.on('desk')};
  if(mode==='older'){param.before=state.pages[folder].cursor;param.valid=state.pages[folder].valid}
- if(mode==='remote')param.query=q;
  let previous=current();
  try {
   let page=tryUsername?await api('tryUsername',{mode:alternate}):await api('page',param);
   if(busy||epoch!==changeEpoch){queuedBox=realBox();return}
   const firstLivePage=!liveMailReady;
   offline=false;connectionIssue=null;rememberUsername(page);
-  if(mode==='remote'){if(q===query()){searchHits=page.rows;toast(page.more?'Showing the 50 newest iCloud matches and local results.':'iCloud search complete.')}}
-  else {
-   if(folder==='Inbox'&&mode!=='older')zen.ingest(page,quiet);
-   integrate(folder, page, mode === 'older');
-   if(folder === 'Inbox') await migrateSnoozes(page.rows);
-   if(searchHits && mode !== 'older' && !quiet) searchHits = null;
-   save();
-  }
+  if(folder==='Inbox'&&mode!=='older')zen.ingest(page,quiet);
+  integrate(folder,page,mode==='older');
+  if(folder==='Inbox')await migrateSnoozes(page.rows);
+  save();
   let fresh=state.rows.find(m=>key(m)===selected);
-  render(firstLivePage||!quiet||!!previous&&!!fresh&&(previous.read!==fresh.read||previous.flagged!==fresh.flagged));
   liveMailReady=true;
-  if(mode!=='older'&&mode!=='remote')syncDomains();
+  render(firstLivePage||!quiet||!!previous&&!!fresh&&(previous.read!==fresh.read||previous.flagged!==fresh.flagged));
+  if(mode!=='older'&&folder==='Inbox')lastMailboxCheck=Date.now();
+  if(tryUsername)syncDomains(true);
  }catch(e){
   offline=true;liveMailReady=false;
   if(e.code==='auth-rejected')rejectedUsernameModes.add(alternate||usernameMode);
-  if(folder==='Inbox'){inboxTotal=null;if(box==='Inbox'&&!current())render()}
+  if(folder==='Inbox')inboxTotal=null;
+  if(query()||(folder==='Inbox'&&box==='Inbox'&&!current()))render();
   if(!quiet||e.code)fail(e)
  }
- finally{syncing=false;sidebar();document.querySelector('[data-do="refresh"]').classList.remove('loading');if(queuedBox){let next=queuedBox;queuedBox=null;if(next===realBox())sync(next,'',true)}}
+ finally{
+  syncing=false;sidebar();document.querySelector('[data-do="refresh"]').classList.remove('loading');
+  if(queuedBox){let next=queuedBox;queuedBox=null;if(next===realBox())sync(next,'',true)}
+  scheduleArchiveSearch(searchSession());
+ }
 }
 function navigate(k){
  zen.stop(false);
  showMail();selection.clear();
+ if(k!=='Inbox')senderInboxRefresh=false;
  if(editing)finish();
- box=k;filter='All';$('search').value='';searchHits=null;selected='';$('list').scrollTop=0;render();
+ box=k;filter='All';$('search').value='';resetSearch();selected='';$('list').scrollTop=0;render();
  if(connected&&(box===realBox()||box.startsWith('folder:')||isReviewView())){if(syncing||busy)queuedBox=realBox();else sync(realBox(),'',true)}
 }
 async function change(m,op){
@@ -515,7 +653,7 @@ async function send(override=false){
   const res=await api('send',{...message,body:outgoingBody(d),ids:attachments.map(f=>f.id)});
   if(res?.ok){zen.sent(d,res);finish(true);toast(res.warning||'Message sent.');if(box==='Sent')sync('Sent','',true)}
  }catch(e){fail(e)}
- finally{activeSend=false;$('composer').inert=false;$('draftStatus').textContent=editing?'Draft':' '}
+ finally{activeSend=false;$('composer').inert=false;$('draftStatus').textContent=editing?'Draft':' ';scheduleArchiveSearch(searchSession())}
 }
 async function pickAttachment(){
  const draft=editing;
@@ -534,7 +672,7 @@ async function run(op,el){
  if(fileShelf.actions.has(cmd))return fileShelf.handle(cmd,arg,el);
  if(op==='browseDisk'){closeDialog();await pickAttachment();return}
  if(op==='sendAnyway'){if($('overlay').hidden||!$('overlay').contains(el))return;closeDialog();await send(true);return}
- if(op==='retryDomainSync'){if(offline||!connected){closeDialog();if(connected)resumeMailbox(true);else account()}else await syncDomains();return}
+ if(op==='retryDomainSync'){await retrySenderSync();return}
  if(op==='manageDomains'){openDomainManager();return}
  if(op==='decideDomain'){await applyDomain(el.dataset.domain,el.dataset.decision,el.dataset.manage==='true');return}
  if(op==='undoDomain'){await undoDomain();return}
@@ -552,7 +690,8 @@ async function run(op,el){
  if(op==='filter'){menu(el,'<small>Filter mail</small>'+['All','Unread','Attachments','Pinned'].map(v=>action('filter-'+v,v,v===filter?'on':'',v===filter?'check':'')).join(''));return}
  if(cmd==='filter'){filter=arg;render();return}
  if(op==='smart'||op==='all'){state.smart=op==='smart';save();render();return}
- if(op==='refresh'||op==='remote'||op==='older'){await sync(realBox(),op);return}
+ if(op==='remote'||op==='remoteArchive'){await searchCloud(op==='remoteArchive'?'Archive':realBox());return}
+ if(op==='refresh'||op==='older'){await sync(realBox(),op);return}
  if(op==='settings'){settings();return}
  if(op==='resetSwipes'){
   for(let side of ['left','right'])$('swipe-'+side).value=defaults[side];
@@ -565,7 +704,7 @@ async function run(op,el){
  if(op==='apple'||op==='icloud'){await api('accountLink',{apple:op==='apple'});return}
  if(op==='login'||op==='reconnect'){await login(op==='reconnect');return}
  if(op==='disconnect'){
-  if(await api('disconnect')){resetDomainSession();connected=false;offline=false;liveMailReady=false;connectionIssue=null;inboxTotal=null;$('overlay').hidden=true;render();toast('Disconnected. Your saved mail remains on this Mac.')}
+  if(await api('disconnect')){resetDomainSession();resetSearch();connected=false;offline=false;liveMailReady=false;connectionIssue=null;inboxTotal=null;$('overlay').hidden=true;render();toast('Disconnected. Your saved mail remains on this Mac.')}
   return
  }
  if(op==='compose'){compose();return}
@@ -613,7 +752,7 @@ document.addEventListener('click',e=>{
  if($('toast').contains(el))$('toast').hidden=true;
  run(el.dataset.do,el).catch(fail)
 });
-$('search').addEventListener('input',()=>{if(activeSend)return;zen.stop(false);selection.clear();if(editing)finish();filter='All';searchHits=null;selected='';$('list').scrollTop=0;render()});
+$('search').addEventListener('input',()=>{if(activeSend)return;zen.stop(false);selection.clear();if(editing)finish();resetSearch();selected='';$('list').scrollTop=0;render()});
 $('composer').addEventListener('input',()=>{clearTimeout(savingTimer);$('draftStatus').textContent='Saving…';savingTimer=setTimeout(persist,280)});
 window.addEventListener('resize',()=>$('pop').hidden=true);
 function shortcut(k){
@@ -633,7 +772,7 @@ document.addEventListener('keydown',e=>{
   else if(!$('pop').hidden)$('pop').hidden=true;
   else if(editing)finish();
   else if(zen.active())zen.stop();
-  else if(query()||document.activeElement===$('search')){$('search').value='';$('search').blur();searchHits=null;render()}
+  else if(query()||document.activeElement===$('search')){$('search').value='';$('search').blur();resetSearch();render()}
   return
  }
  if(!$('overlay').hidden)return;
@@ -651,13 +790,16 @@ async function boot(){
  state.rows=state.rows.filter(m=>m.box?.toLowerCase()!=='buddha mail decisions');
  domainGate.initialize(state);
  applyTheme(state.theme);loaded=true;render();
- if(connected)sync('Inbox','',true);
+ if(connected){sync('Inbox','',true);syncDomains()}
  else if(reconnectMode)login(true);
  else if(!state.rows.length)account();
  setInterval(()=>resumeMailbox(true),120000);
- window.addEventListener('online',()=>resumeMailbox(true));
- window.addEventListener('focus',()=>resumeMailbox());
- document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeMailbox()});
+ window.addEventListener('online',()=>{resumeMailbox(true);resumeSenderSync(true)});
+ window.addEventListener('focus',()=>{resumeMailbox();resumeSenderSync()});
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)stopDomainTimer();
+  else {resumeMailbox();resumeSenderSync()}
+ });
  setInterval(()=>{
   const expired = Object.keys(state.snooze).filter(k => state.snooze[k] <= Date.now());
   if(expired.length) {

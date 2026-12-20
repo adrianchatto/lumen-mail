@@ -8,7 +8,7 @@ OUT = Path(os.environ.get('BUDDHA_MAIL_BUILD', os.environ.get('LUMEN_BUILD', HER
 OUT.mkdir(parents=True, exist_ok=True)
 ASSETS = OUT / 'artifacts'
 ASSETS.mkdir(exist_ok=True)
-VERSION = '1.5.2'
+VERSION = '1.5.6'
 PREFIX = 'Buddha-Mail-' + VERSION
 
 

@@ -177,3 +177,126 @@ test('a stale device, equal-time conflicts and an in-flight reply cannot undo a 
   assert.equal(gate.status(state,message('sender@a.test')),'pending');
   assert.equal(gate.merge(state,[null,{...newer,ms:Date.now()+86400001},{...newer,host:'evil.test/path'}]),false);
 });
+
+const {readFileSync}=require('node:fs');
+const {createContext,runInContext}=require('node:vm');
+const inboxScript=readFileSync(require.resolve('../ui/inbox.js'),'utf8');
+
+function senderScheduler(respond) {
+  const requests=[],timers=new Map(),renders=[],mailboxChecks=[];
+  let now=1000000,sequence=0,saves=0;
+  const scope=createContext({
+    state:{user:'sample@icloud.com',rows:[]},domainGate:gate,loaded:true,connected:true,offline:true,
+    filter:'Unread',box:'Inbox',busy:false,syncing:false,queuedBox:null,
+    document:{hidden:false},signInPaused:()=>false,sync:(...args)=>mailboxChecks.push(args),
+    Date:{now:()=>now},setTimeout:(callback,delay)=>{
+      timers.set(++sequence,{callback,delay});return sequence;
+    },clearTimeout:id=>timers.delete(id),
+    api:(action,data)=>{requests.push({action,data});return respond(data)},
+    zen:{reviewBatch:()=>[],releaseApproved:()=>{}},render:changed=>renders.push(changed),
+    save:()=>{saves++},$:()=>({hidden:true})
+  });
+  const run=code=>runInContext(code,scope);
+  run(inboxScript);
+  const flush=()=>new Promise(resolve=>setImmediate(resolve));
+  return {
+    requests,renders,mailboxChecks,run,flush,get saves(){return saves},
+    delays:()=>Array.from(timers.values(), timer=>timer.delay),
+    async tick() {
+      assert.equal(timers.size,1);
+      const [id,{callback,delay}]=timers.entries().next().value;
+      timers.delete(id);now+=delay;callback();await flush();
+    }
+  };
+}
+
+test('dedicated sync runs when the Inbox is offline, polls while visible and preserves Unread only',async()=>{
+  const event={host:'example.test',decision:'allowed',ms:1,id:'0'.repeat(32)};
+  const h=senderScheduler(()=>({records:[event]}));
+  await h.run('syncDomains()');
+  assert.equal(h.requests[0].data.account,'sample@icloud.com');
+  assert.equal(h.run('domainGate.status(state,{box:"Inbox",fromAddr:"x@example.test"})'),'allowed');
+  assert.equal(h.run('filter'),'Unread');
+  assert.equal(h.run('offline'),true);
+  assert.deepEqual(h.renders,[true]);
+  assert.deepEqual(h.mailboxChecks,[['Inbox','resume',true]]);
+  assert.equal(h.saves,1);
+  assert.deepEqual(h.delays(),[15000]);
+  await h.tick();
+  assert.equal(h.requests.length,2);
+  assert.equal(h.mailboxChecks.length,1,'A remote echo of the same decision does not fetch the Inbox again');
+  h.run('document.hidden=true;stopDomainTimer()');
+  assert.deepEqual(h.delays(),[]);
+  await h.run('document.hidden=false;resumeSenderSync()');
+  await h.flush();
+  assert.equal(h.requests.length,3);
+  assert.deepEqual(h.delays(),[15000]);
+});
+
+test('sender retry delays are bounded and only a persisted failure offers Retry',async()=>{
+  let result={senderSyncFailure:'read'};
+  const h=senderScheduler(()=>result);
+  await h.run('syncDomains()');
+  for (const [delay,warning] of [[2000,''],[5000,''],[15000,'read'],[30000,'read'],[60000,'read'],[60000,'read']]){
+    assert.deepEqual(h.delays(),[delay]);
+    assert.equal(h.run('domainSyncError'),warning);
+    await h.tick();
+  }
+  assert.equal(h.run('offline'),true);
+  result={records:[]};
+  await h.run('retrySenderSync()');
+  assert.equal(h.run('domainSyncError'),'');
+  assert.deepEqual(h.delays(),[15000]);
+});
+
+test('old account responses are ignored and a new request waits until the in-flight request settles',async()=>{
+  let finish;
+  const old={host:'old.test',decision:'allowed',ms:1,id:'0'.repeat(32)};
+  const h=senderScheduler(data=>data.account==='sample@icloud.com'
+    ?new Promise(resolve=>{finish=resolve})
+    :{records:[]});
+  const first=h.run('syncDomains()');
+  await h.run('syncDomains()');
+  await h.run('resetDomainSession();state.user="second@icloud.com";syncDomains(true)');
+  assert.equal(h.requests.length,1);
+  finish({records:[old]});await first;await h.flush();
+  assert.deepEqual(h.requests.map(r=>r.data.account),['sample@icloud.com','second@icloud.com']);
+  assert.equal(h.run('domainGate.records(state).length'),0);
+  assert.equal(h.saves,0);
+});
+
+test('confirmed throttling stops automatic sender requests and manual Retry recovers',async()=>{
+  let result={senderSyncFailure:'throttled'};
+  const h=senderScheduler(()=>result);
+  await h.run('syncDomains()');
+  assert.equal(h.run('domainSyncError'),'throttled');
+  assert.deepEqual(h.delays(),[]);
+  await h.run('resumeSenderSync(true)');
+  assert.equal(h.requests.length,1);
+  result={records:[]};
+  await h.run('retrySenderSync()');
+  assert.equal(h.run('domainSyncError'),'');
+  assert.deepEqual(h.delays(),[15000]);
+});
+
+test('remote changes queue a quiet Inbox refresh only while Inbox is current',async()=>{
+  const event={host:'example.test',decision:'allowed',ms:1,id:'0'.repeat(32)};
+  const h=senderScheduler(()=>({records:[event]}));
+  h.run('syncing=true');
+  await h.run('syncDomains()');
+  assert.equal(h.run('queuedBox'),'Inbox');
+  assert.equal(h.mailboxChecks.length,0);
+  const archive=senderScheduler(()=>({records:[event]}));
+  archive.run('box="Archive"');
+  await archive.run('syncDomains()');
+  assert.equal(archive.run('queuedBox'),null);
+  assert.equal(archive.mailboxChecks.length,0);
+});
+
+test('server echo of an explicitly migrated local choice does not fetch the Inbox',async()=>{
+  const h=senderScheduler(data=>({records:data.records}));
+  h.run('state.domainReview={version:1,decisions:{"legacy.test":"allowed"}}');
+  await h.run('syncDomains()');
+  assert.equal(h.requests[0].data.records.length,1);
+  assert.equal(h.mailboxChecks.length,0);
+});

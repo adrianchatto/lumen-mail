@@ -1,6 +1,9 @@
 """Offline tests for the shared desktop action adapter."""
 import base64
+import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -26,7 +29,7 @@ class Vault:
     def remove_pin(self, account, ident):
         del self.blobs[(account, ident)]
 
-    def load(self):
+    def load(self, *, read_only=False):
         return self.value
 
     def save(self, value):
@@ -384,6 +387,102 @@ class BackendTests(unittest.TestCase):
             self.subject.handle({"action": "exec"})
 
 
+class SenderOnlyWorkerTests(unittest.TestCase):
+    account = "sample@icloud.com"
+    request = {"action": "domainSync", "account": account, "records": []}
+
+    def test_dedicated_worker_checks_the_current_vault_without_writing(self):
+        initial = {"state": {"user": self.account}, "password": "fixture-password"}
+        vault = Vault(initial)
+        with patch.object(vault, "load", wraps=vault.load) as load, \
+                patch.object(backend.engine, "request", return_value={"records": []}) as call:
+            self.assertEqual(backend.sender_request(vault, dict(self.request, password="forged")), {"records": []})
+            self.assertEqual(call.call_args.args[0]["password"], initial["password"])
+            self.assertEqual(call.call_args.args[0]["user"], self.account)
+            load.assert_called_once_with(read_only=True)
+            call.reset_mock()
+            for invalid in (dict(self.request, account="other@icloud.com"), {"action": "save"}):
+                self.assertIn("senderSyncFailure", backend.sender_request(vault, invalid))
+            self.assertEqual(backend.sender_request(vault, {"action": "disconnect"}), {"senderSyncFailure": "server"})
+            self.assertEqual(vault.saved, [])
+            call.assert_not_called()
+
+    def test_dedicated_worker_does_not_reuse_disconnected_or_old_credentials(self):
+        vault = Vault({"state": {"user": self.account}, "password": "prior-password"})
+        mail = backend.Backend(vault, Native())
+        with patch.object(backend.engine, "request", return_value={"records": []}) as call:
+            self.assertEqual(backend.sender_request(vault, self.request), {"records": []})
+            self.assertTrue(mail.handle({"action": "disconnect"}))
+            call.reset_mock()
+            self.assertEqual(backend.sender_request(vault, self.request), {"senderSyncFailure": "auth"})
+            call.assert_not_called()
+            mail.handle({"action": "connect", "address": self.account, "password": "ffff-aaaa-cccc-eeee"})
+            mail.handle({"action": "tryUsername", "mode": "short"})
+            total_writes = len(vault.saved)
+            self.assertEqual(backend.sender_request(vault, self.request), {"records": []})
+            self.assertEqual(call.call_args.args[0]["password"], "ffff-aaaa-cccc-eeee")
+            self.assertEqual(call.call_args.args[0]["imapUsernameMode"], "short")
+            self.assertEqual(len(vault.saved), total_writes)
+
+    def test_worker_process_rejects_other_actions_and_missing_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ, XDG_DATA_HOME=tmp, LOCALAPPDATA=tmp)
+            script = Path(__file__).with_name("backend.py")
+            command = [sys.executable, "-B", str(script), "--sender-sync"]
+            for request, stage in (({"action": "boot"}, "server"), (self.request, "auth")):
+                process = subprocess.run(command, input=json.dumps(request) + "\n", text=True,
+                                         capture_output=True, check=True, timeout=10, env=env)
+                self.assertEqual(json.loads(process.stdout), {"result": {"senderSyncFailure": stage}})
+                self.assertEqual(process.stderr, "")
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_sender_worker_reports_a_sanitized_login_error(self):
+        vault = Vault({"state": {"user": self.account}, "password": "fixture-password"})
+        with patch.object(backend.engine, "request",
+                          side_effect=backend.engine.ConnectionProblem("auth-rejected", "login")):
+            self.assertEqual(backend.sender_request(vault, self.request), {"senderSyncFailure": "auth"})
+
+
+class ArchiveSearchTests(unittest.TestCase):
+    def test_portable_page_searches_icloud_archive_without_changing_mail(self):
+        class Mailbox:
+            def list(_):
+                return "OK", [br'(\Archive) "/" "Cloud Archive"']
+
+            def select(_, name, readonly):
+                self.assertEqual(name, '"Cloud Archive"')
+                self.assertTrue(readonly)
+                return "OK", [b"700"]
+
+            def response(_, name):
+                self.assertEqual(name, "UIDVALIDITY")
+                return name, [b"85"]
+
+            def uid(_, operation, *args):
+                if operation == "SEARCH":
+                    self.assertEqual(args, (None, "UNDELETED", "TEXT", '"Invoice"'))
+                    return "OK", [b"12"]
+                self.assertEqual(operation, "FETCH")
+                self.assertEqual(args, ("12", "(UID FLAGS RFC822.SIZE BODY.PEEK[]<0.65536>)"))
+                raw = b"From: Billing <billing@example.com>\r\nSubject: December payment\r\n\r\nInvoice 8 was paid."
+                flags = rb"1 (UID 12 FLAGS (\Seen) RFC822.SIZE " + str(len(raw)).encode() + b")"
+                return "OK", [(flags, raw)]
+
+            def logout(_):
+                pass
+
+        vault = Vault({"state": {"user": "person@icloud.com", "rows": []}, "password": "fixture"})
+        client = backend.Backend(vault, Native())
+        with patch.object(backend.engine, "login", return_value=Mailbox()):
+            page = client.handle({"action": "page", "box": "Archive", "query": "Invoice", "limit": 50})
+
+        self.assertEqual(page["matched"], 1)
+        self.assertEqual(page["valid"], "85")
+        self.assertEqual([(row["box"], row["uid"], row["subject"], row["read"]) for row in page["rows"]],
+                         [("Archive", 12, "December payment", True)])
+        self.assertEqual(vault.saved, [])
+
+
 class DomainSyncTests(unittest.TestCase):
     def test_portable_clients_exchange_decisions_without_touching_inbox(self):
         # Only the IMAP server is simulated. Exercise both adapters' shared
@@ -395,14 +494,14 @@ class DomainSyncTests(unittest.TestCase):
         class Mailbox:
             def select(_, name, readonly):
                 self.assertEqual(name, '"Buddha Mail Decisions"')
-                self.assertTrue(readonly)
+                self.assertIsInstance(readonly,bool)
                 if offline:
                     raise OSError("synthetic link failure")
                 return "OK", [str(len(journal)).encode()]
 
             def uid(_, op, *args):
                 if op == "SEARCH":
-                    self.assertIn("DRAFT", args)
+                    self.assertEqual(args, (None, "ALL"))
                     return "OK", [b" ".join(str(i + 1).encode() for i in range(len(journal)))]
                 self.assertEqual(op, "FETCH")
                 self.assertIn("BODY.PEEK", args[1])

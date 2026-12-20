@@ -404,12 +404,12 @@ extension App {
         const saveAPI=api;
         connected=true;next.read=true;box='Inbox';filter='Unread';render();
         const event={host:'sunrise-studio.test',decision:'allowed',ms:1,id:'0'.repeat(32)};
-        let shared=[event],syncCalls=0;
+        let shared=[event],syncCalls=0,transportOffline=false;
         api=async(action,p)=>{
           if(action==='save')return saveAPI(action,p);
           if(action==='domainSync'){
             ok(p.account===state.user,'native sync scoped to primary account');syncCalls++;
-            return {records:shared}
+            return transportOffline?{senderSyncFailure:'network'}:{records:shared}
           }
           if(action==='page')return page([next,later,a,b,c,initial]);
           throw Error('Unexpected operation: '+action)
@@ -423,23 +423,83 @@ extension App {
         shared=[{...event,ms:1234567890000,id:'1'.repeat(32),decision:'declined'}];
         await syncDomains();
         ok(!shown.includes(next)&&domainGate.status(state,next)==='declined','Remote decline re-evaluates visible list');
-        offline=true;
-        await applyDomain(event.host,'pending');
+        offline=true;transportOffline=true;
+        await applyDomain(event.host,'pending');await settle();
         const local=state.domainReview.records[event.host];
-        ok(local.decision==='pending'&&syncCalls===2,'Offline review saved without live requests');
+        ok(local.decision==='pending'&&syncCalls===3&&!domainSyncError,'Offline review saved; first failed sync stays quiet');
+        transportOffline=false;
         shared=[{...event,ms:local.ms-1,id:'2'.repeat(32)}];
-        window.dispatchEvent(new Event('online'));await settle();
-        ok(!offline&&syncCalls===3&&domainGate.status(state,next)==='pending','Reconnect retries without resurrecting older allow');
-        api=async()=>{throw Error('Decision folder unavailable')};await syncDomains();
-        ok(!offline&&domainSyncError,'A decisions folder failure does not disable the Inbox');
-        connected=false;domainSyncError=false;api=saveAPI;
+        // QA windows may be behind another app. Model an online foreground
+        // event explicitly, then wait for both asynchronous requests to settle.
+        Object.defineProperty(document,'hidden',{configurable:true,value:false});
+        try { window.dispatchEvent(new Event('online')) }
+        finally { delete document.hidden }
+        for(let i=0;i<20&&(offline||syncCalls<4||domainSyncing||syncing);i++)await settle();
+        ok(!offline&&syncCalls===4&&domainGate.status(state,next)==='pending','Reconnect retries without resurrecting older allow');
+        transportOffline=true;
+        await syncDomains();ok(!domainSyncError&&!offline,'First sender failure stays quiet');
+        await syncDomains();ok(!domainSyncError&&!offline,'Second sender failure stays quiet');
+        await syncDomains();
+        ok(!offline&&domainSyncError==='network'&&!!document.querySelector('#notice [data-do=retryDomainSync]'),
+           'Third sender failure shows Retry without disabling the Inbox');
+        transportOffline=false;
+        click('#notice [data-do=retryDomainSync]');await settle();
+        ok(!domainSyncError&&!offline&&syncCalls===8,'Retry clears the separate sender sync warning');
+        connected=false;resetDomainSession();api=saveAPI;
         navigate('Review');$('toast').hidden=true;
         return 'Sender review, cross-device changes, read filters, offline retry and local persistence passed';
         """#
         web.callAsyncJavaScript(tests,arguments:[:],in:nil,in:.page){result in
             switch result {
             case .failure(let error): print((error as NSError).userInfo);exit(1)
-            case .success(let answer):print(answer);self.capture("review"){self.testZero()}
+            case .success(let answer):print(answer);self.capture("review"){self.testArchiveSearch()}
+            }
+        }
+    }
+    func testArchiveSearch() {
+        let tests=#"""
+        const ok=(x,label)=>{if(!x)throw Error(label)};
+        const delay=ms=>new Promise(r=>setTimeout(r,ms));
+        const until=async(condition,label)=>{
+          for(let i=0;i<60;++i){if(condition())return;await delay(50)}
+          throw Error(label);
+        };
+        const input=value=>{$('search').value=value;$('search').dispatchEvent(new Event('input'))};
+        const native=api, calls=[], saved=state.rows.slice();
+        const archived={...state.rows[0],box:'Archive',uid:807,valid:'81',id:'archive-only',
+          name:'Jo Samples',fromAddr:'jo@sample.test',subject:'Old reservation',files:[],read:true,
+          body:'The meeting was held at Orchard Road.',partial:false,links:[]};
+        let release;
+        api=async(op,p)=>{
+          if(op==='page'&&p.query){
+            calls.push([p.box,p.query]);
+            if(p.query==='obsolete')await new Promise(done=>{release=done});
+            return {rows:[archived],matched:1,more:false,valid:'81'};
+          }
+          if(op==='page')return {rows:saved,matched:saved.length,more:false,valid:'56'};
+          if(op==='save')return true;
+          if(op==='domainSync')return {records:[]};
+          throw Error('Unexpected operation during search '+op);
+        };
+        navigate('Inbox');connected=true;liveMailReady=true;offline=false;
+        const priorFolder=box;
+        input('orch');input('orchard road');
+        await until(()=>current()?.uid===807,'iCloud Archive did not fill a miss');
+        ok(calls.length===1&&calls[0][0]==='Archive'&&calls[0][1]==='orchard road','Archive query must be debounced');
+        ok(box===priorFolder&&current().box==='Archive'&&current().read,'Wrong folder or read state');
+        ok($('reader').textContent.includes('Orchard Road'),'Older Archive result must open in reader');
+        ok(!state.rows.some(m=>m.id===archived.id),'Search modified the saved mailbox');
+        input('obsolete');
+        await until(()=>!!release,'Second search did not start');
+        input('');release();await delay(150);
+        ok(!query()&&!shown.some(m=>m.uid===807)&&!searchRows().length,'Clearing search must discard late mail');
+        connected=false;resetDomainSession();api=native;navigate('Review');
+        return 'Archive fallback, read result, reader, debouncing and stale response checks passed';
+        """#
+        web.callAsyncJavaScript(tests,arguments:[:],in:nil,in:.page){result in
+            switch result {
+            case .failure(let error): print((error as NSError).userInfo);exit(1)
+            case .success(let answer): print(answer);self.testZero()
             }
         }
     }
