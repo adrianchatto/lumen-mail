@@ -1,6 +1,6 @@
 // Keep versioned filenames together for the site, download guides and local preview.
-export const desktop = '1.5.1';
-export const iphone = '1.3';
+export const desktop = '1.5.2';
+export const iphone = '1.3.1';
 export const files = {
   Mac: 'Buddha-Mail-' + desktop + '.dmg',
   Windows: 'Buddha-Mail-' + desktop + '-windows-x64.exe',

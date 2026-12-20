@@ -9,8 +9,14 @@ if [[ -z "$nodebin" ]]; then
   done
 fi
 if [[ ! -x "$nodebin" ]]; then echo "Install Node.js 22 or later to preview this site."; exit 1; fi
-if [[ ! -d node_modules/markdown-it ]]; then echo "Run npm ci --ignore-scripts in site first."; exit 1; fi
-"$nodebin" build.mjs
+if [[ -d node_modules/markdown-it ]]; then
+  "$nodebin" build.mjs
+elif [[ -s dist/index.html ]]; then
+  echo "Using the packaged preview. To rebuild from Markdown, run npm ci --ignore-scripts in site."
+else
+  echo "Run npm ci --ignore-scripts in site first."
+  exit 1
+fi
 runtime="$HOME/Library/Caches/com.local.buddhamail.preview"
 mkdir -p "$runtime/dist/downloads"
 chmod 700 "$runtime"
