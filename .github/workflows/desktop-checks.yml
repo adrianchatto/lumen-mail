@@ -1,0 +1,48 @@
+name: Desktop setup checks
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['desktop/**', '.github/workflows/desktop-checks.yml']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check mail adapter and build the x64 installer
+        run: |
+          python desktop/test_backend.py
+          python desktop/build.py
+      - name: Start installed WebView2 with an empty test profile
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem 'desktop/build/artifacts/*-windows-x64.exe').FullName
+          $app = Start-Process -FilePath $exe -ArgumentList '--check-setup' -PassThru -Wait
+          if ($app.ExitCode -ne 0) { throw "Windows setup failed with exit code $($app.ExitCode)" }
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install desktop dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 python3-cryptography libsecret-tools xvfb xauth
+      - name: Check mail engine, domains and adapter
+        run: |
+          python3 macOS/tests/test_mail.py
+          python3 desktop/test_backend.py
+          node --test macOS/tests/domains.test.js
+      - name: Install and start under a virtual display
+        run: |
+          python3 desktop/build.py --linux-only
+          tar xzf desktop/build/artifacts/*-linux.tar.gz
+          sh Lumen-Mail-*/install.sh
+          xvfb-run -a "$HOME/.local/bin/lumen-mail" --check-setup
