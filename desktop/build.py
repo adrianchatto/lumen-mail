@@ -39,7 +39,7 @@ def shared(root):
         if source.suffix == '.jpg':
             shutil.copyfile(source,target)
             continue
-        text = source.read_text()
+        text = source.read_text(encoding='utf-8')
         text=text.replace('⌘','Ctrl+').replace('this Mac','this computer')
         text=text.replace('Enter it in the secure Mac dialog. Your login Keychain stores it.',
                           'Enter it in Lumen. Your encrypted profile is saved on this computer.')
@@ -55,12 +55,12 @@ def shared(root):
             text=text.replace('Move, create reminder or save note','Move to a folder')
         if source.name=='workspace.js':
             text=text.replace("action('createTask','Create reminder…','','tasks')+action('createNote','Save to Notes…','','draft')+","")
-        target.write_text(text)
+        target.write_text(text, encoding='utf-8', newline='\n')
     for file in ('desktop.js','desktop.css'):
         shutil.copyfile(HERE/file,ui/file)
-    assert 'bridge=window.lumenClient' in (ui/'app.js').read_text()
-    assert 'lumenClient.ready()' in (ui/'app.js').read_text()
-    assert 'createTask' not in (ui/'workspace.js').read_text()
+    assert 'bridge=window.lumenClient' in (ui/'app.js').read_text(encoding='utf-8')
+    assert 'lumenClient.ready()' in (ui/'app.js').read_text(encoding='utf-8')
+    assert 'createTask' not in (ui/'workspace.js').read_text(encoding='utf-8')
 
 
 def worker(folder):
