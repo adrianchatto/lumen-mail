@@ -25,7 +25,7 @@ window.lumenClient=(()=>{
  function promptAccount(){
   const dialog=document.createElement('dialog');
   dialog.className='portable-login';
-  dialog.innerHTML='<form autocomplete="off"><h3>Connect iCloud Mail</h3><p>Use a password generated for Lumen at account.apple.com. Keep your main Apple password private.</p>'+
+  dialog.innerHTML='<form autocomplete="off"><h3>Connect iCloud Mail</h3><p>Use a password generated for Buddha Mail at account.apple.com. Keep your main Apple password private.</p>'+
    '<label>Email<input type="email" required name="address" placeholder="name@icloud.com" spellcheck="false"></label>'+
    '<label>App-specific password<input type="password" name="pass" required autocomplete="off" placeholder="xxxx-xxxx-xxxx-xxxx"></label>'+
    '<div class="flex"><span class="space"></span><button type="button" class="stroke">Cancel</button><button class="primary" type="submit">Connect</button></div></form>';
@@ -46,10 +46,10 @@ window.lumenClient=(()=>{
   });
  }
  async function postMessage(request){
-  if(request.action==='connect'){
+  if(request.action==='connect'||request.action==='reconnect'){
    const auth=await promptAccount();
    if(!auth)return false;
-   return transport({...request,...auth})
+   return transport({...request,...auth,action:'connect'})
   }
   if(request.action==='disconnect'&&!window.confirm('Remove the saved iCloud password? Your encrypted local mail and drafts will remain on this computer.'))return false;
   if(request.action==='organizer')throw Error('Use Notes or Reminders on iCloud.com.');
@@ -60,14 +60,14 @@ window.lumenClient=(()=>{
   if(e.ctrlKey&&!e.altKey&&!e.shiftKey){
    const key=e.key.toLowerCase();
    if(['n','k','f','r',','].includes(key)){e.preventDefault();shortcut(key);return}
-   if(key==='Enter'&&editing){e.preventDefault();send().catch(fail)}
   }
  },true);
  function webOrganizer(kind){
   const url=kind==='Tasks'?'https://www.icloud.com/reminders/':'https://www.icloud.com/notes/';
   return transport({action:'link',url}).catch(fail);
  }
- return {postMessage,webOrganizer,ready(){
+ // Only the native Mac shell has the privacy-filtered remote image loader.
+ return {postMessage,webOrganizer,remoteImages:false,ready(){
   if(document.querySelector('[data-do=login]')&&typeof inboxGoal==='function'&&window.senderReview&&window.domainGate)
    transport({action:'checkReady'}).catch(()=>{});
  }};

@@ -1,6 +1,33 @@
 'use strict';
 const $=id=>document.getElementById(id), bridge=window.webkit.messageHandlers.lumen;
-function api(action,data={}){return bridge.postMessage({...data,action})}
+const connectionLabels={
+ 'auth-rejected':'iCloud sign-in rejected','password-expired':'iCloud password expired',
+ 'imap-throttled':'iCloud sign-in limited','imap-unavailable':'iCloud Mail unavailable',
+ 'imap-session-lost':'iCloud connection dropped','imap-connect-failed':'Could not connect to iCloud',
+ 'imap-protocol-error':'iCloud IMAP error'
+};
+let connectionIssue=null, liveMailReady=false, usernameMode='full', reconnectMode=false;
+const rejectedUsernameModes=new Set();
+const alternateUsername=()=>usernameMode==='full'?'short':'full';
+const canTryUsername=()=>connected&&connectionIssue&&
+ !['password-expired','imap-throttled'].includes(connectionIssue.code)&&!rejectedUsernameModes.has(alternateUsername());
+function rememberUsername(result) {
+ if(['full','short'].includes(result.usernameMode))usernameMode=result.usernameMode;
+ rejectedUsernameModes.clear();
+}
+const signInPaused=()=>['auth-rejected','password-expired','imap-throttled'].includes(connectionIssue?.code);
+function applyConnectionFailure(result) {
+ connectionIssue=Object.assign(new Error(result.message),{code:result.connectionFailure,phase:result.phase});
+ offline=true;
+ liveMailReady=false;
+ if(loaded)sidebar();
+ return connectionIssue
+}
+async function api(action,data={}) {
+ const result=await bridge.postMessage({...data,action});
+ if(result?.connectionFailure)throw applyConnectionFailure(result);
+ return result
+}
 const paths={
 review:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0 M9 9a3 3 0 1 1 4 2.8c-.9.4-1 1.2-1 2.2 M12 17h.01',
 declined:'M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0 M8 12h8',
@@ -66,11 +93,16 @@ const when=(v,full=false)=>{
  return d.toLocaleDateString('en-GB',{day:'numeric',month:'short',...(new Date().getFullYear()===d.getFullYear()?{}:{year:'2-digit'})})
 };
 let queuedBox=null;
-let state={rows:[],rules:{},snooze:{},pins:{},drafts:[],pages:{},aliases:[],theme:'system',markReadOnArchive:true,smart:true,synced:0}, connected=false,box='Inbox',filter='All',shown=[],selected='',collapsed=new Set(),editing=null,attachments=[],syncing=false,busy=false,loaded=false,offline=false,pendingOpen='',searchHits=null;
+let state={rows:[],rules:{},snooze:{},pins:{},drafts:[],pages:{},aliases:[],theme:'system',markReadOnArchive:true,smart:true,synced:0}, connected=false,box='Inbox',filter='All',shown=[],selected='',collapsed=new Set(),editing=null,attachments=[],syncing=false,busy=false,loaded=false,offline=false,searchHits=null;
 const key=m=>m.box+'/'+m.id+'/'+(m.uid||m.snapshotID||'');
 const current=()=>shown.find(m=>key(m)===selected);
 const isPin=m=>state.pins[key(m)]??m.flagged;
-const sleepy=m=>state.snooze[key(m)]>Date.now();
+const snoozeWake = m => {
+ if(m.box !== 'Inbox') return 0;
+ const shared = /^\$LumenSnooze-v1-[0-9]{1,13}-([0-9]{1,10})$/i.exec(m.snoozeKeyword || '');
+ return shared ? Number(shared[1]) * 1000 : state.snooze[key(m)] || 0;
+};
+const sleepy = m => snoozeWake(m) > Date.now();
 const fieldIDs=['to','cc','bcc','subject','body'];
 const query=()=>$('search').value.trim().toLowerCase();
 const realBox=()=>box.startsWith('folder:')?box.slice(7):standardFolders.includes(box)?box:'Inbox';
@@ -107,7 +139,7 @@ function sidebar(){
  }
  const custom=mailFolders().filter(k=>!standardFolders.includes(k));
  if(custom.length)$('folders').insertAdjacentHTML('beforeend','<div class="cap">Folders</div>'+custom.map(k=>'<button class="nav '+(box==='folder:'+k&&!query()?'active':'')+'" data-do="folder" data-folder="'+esc(k)+'" title="'+esc(k)+'">'+icon('folder')+'<span class="cut">'+esc(k)+'</span></button>').join(''));
- $('account').innerHTML='<button class="person" data-do="account"><div class="cloud">'+icon('cloud',21)+'</div><div><b>iCloud Mail</b><small class="cut">'+esc(state.user||'Set up your account')+'</small></div>'+icon('more',16)+'</button>'+(connected?'<div class="connected"><span class="dot" style="'+(offline?'background:#f29c47':'')+'"></span>'+(busy?'Saving changes…':syncing?'Updating…':offline?'Refresh needed':'Synced '+when(state.synced))+'</div>':action('account','Connect for live mail','connect'));
+ $('account').innerHTML='<button class="person" data-do="account"><div class="cloud">'+icon('cloud',21)+'</div><div><b>iCloud Mail</b><small class="cut">'+esc(state.user||'Set up your account')+'</small></div>'+icon('more',16)+'</button>'+(connected?'<div class="connected"><span class="dot" style="'+(offline?'background:#f29c47':'')+'"></span>'+(busy?'Saving changes…':syncing?'Updating…':offline?(connectionLabels[connectionIssue?.code]||'Refresh needed'):'Synced '+when(state.synced))+'</div>':action('account','Connect for live mail','connect'));
 }
 function chooseRows(){
  const screening=isReviewView();
@@ -123,14 +155,15 @@ function chooseRows(){
  if(filter==='Unread')rows=rows.filter(m=>!m.read);
  if(filter==='Attachments')rows=rows.filter(m=>m.files.length);
  if(filter==='Pinned')rows=rows.filter(isPin);
- return rows.sort((a,b)=>box==='Snoozed'&&!q?state.snooze[key(a)]-state.snooze[key(b)]:b.date-a.date)
+ return rows.sort((a,b)=>box==='Snoozed'&&!q?snoozeWake(a)-snoozeWake(b):b.date-a.date)
 }
 function displayName(m){return m.box==='Sent'||m.box==='Drafts'?(m.to.join(', ')||'No recipient'):m.name||m.fromAddr||'Unknown sender'}
 function row(m) {
  const label=displayName(m),id=key(m),local=m.box==='Local';
- return '<div class="row '+(m.read?'':'unread ')+(id===selected?'chosen':'')+'" data-do="select" data-key="'+esc(id)+'">'+avatar(label)+'<div class="meta"><div class="flex"><div class="who cut">'+esc(label)+'</div>'+(m.files.length?icon('clip',13):'')+(isPin(m)?'<span class="pin">'+icon('pin',13)+'</span>':'')+'<span class="when">'+when(sleepy(m)?state.snooze[key(m)]:m.date)+'</span></div><div class="sub cut">'+esc(m.subject||'(No subject)')+'</div><div class="snippet">'+esc(m.body.replace(/\s+/g,' ').slice(0,170)|| (m.partial?'Connect to load this message':'No message text'))+'</div></div>'+(local?'':'<div class="fast">'+button('quickpin','pin',isPin(m)?'Unpin':'Pin')+(m.box==='Inbox'?button('quickarchive','archive','Archive'):'')+'</div>')+'</div>'
+ return '<div class="row '+(m.read?'':'unread ')+(id===selected?'chosen':'')+'" data-do="select" data-key="'+esc(id)+'">'+avatar(label)+'<div class="meta"><div class="flex"><div class="who cut">'+esc(label)+'</div>'+(m.files.length?icon('clip',13):'')+(isPin(m)?'<span class="pin">'+icon('pin',13)+'</span>':'')+'<span class="when">'+when(sleepy(m)?snoozeWake(m):m.date)+'</span></div><div class="sub cut">'+esc(m.subject||'(No subject)')+'</div><div class="snippet">'+esc(m.body.replace(/\s+/g,' ').slice(0,170)|| (m.partial?'Connect to load this message':'No message text'))+'</div></div>'+(local?'':'<div class="fast">'+button('quickpin','pin',isPin(m)?'Unpin':'Pin')+(m.box==='Inbox'?button('quickarchive','archive','Archive'):'')+'</div>')+'</div>'
 }
 function render(refreshReader=true){
+ trackSnoozeWake();
  if(window.cancelSwipe)cancelSwipe();
  const q=query(),smart=box==='Inbox'&&!q&&state.smart,rows=chooseRows();
  const screening=isReviewView(),zero=inboxGoal();
@@ -176,6 +209,7 @@ function messageText(m){
 }
 function reader(){
  let m=current(),r=$('reader');
+ mailReader.select(m);
  if(!m&&inboxGoal()){r.innerHTML=goalArtwork();return}
  if(!m&&isReviewView()){r.innerHTML=empty('review','Sender review','Select a message to decide about its domain.');return}
  if(!m){r.innerHTML=empty('mail','Select a message',!connected?'Connect iCloud Mail for a live inbox.':'Use J and K to move between messages.');return}
@@ -184,50 +218,38 @@ function reader(){
  (m.box==='Inbox'?button('archive','archive','Archive (E)'):button('restore','inbox','Move to Inbox'))+
  button('read',m.read?'mail':'open',m.read?'Mark unread (U)':'Mark read (U)')+
  button('pin','pin',pin?'Unpin (P)':'Pin (P)',pin?'on':'')+
- (m.box==='Inbox'||sleepy(m)?button('snooze','clock',sleepy(m)?'Return to inbox':'Snooze on this Mac',sleepy(m)?'on':''):'')+
+ (m.box==='Inbox'||sleepy(m)?button('snooze','clock',sleepy(m)?'Return to inbox':'Snooze',sleepy(m)?'on':''):'')+
  (m.box==='Trash'?'':button('trash','trash','Move to Trash','danger'))+
  '<div class="sep"></div>'+button('reply','reply','Reply (R)')+button('forward','forward','Forward (F)')+button('mailMore','more','Move, create reminder or save note');
  let links=m.links?.length?'<details><summary>Links in this message ('+m.links.length+')</summary>'+m.links.map((l,i)=>'<button class="link" data-do="link-'+i+'">'+icon('link',16)+'<span class="cut">'+esc(l.title)+'</span><small class="cut">'+esc(l.host)+'</small></button>').join('')+'</details>':'';
  let files=m.files.map((f,i)=>'<button class="file" data-do="file-'+i+'">'+icon('clip')+'<span class="cut">'+esc(f.name)+'</span><small>'+(f.size?Math.ceil(f.size/1024)+' KB':'Attachment')+'</small>'+icon('download',16)+'</button>').join('');
- const shouldOpen=connected&&m.partial&&m.uid;
- let follow=m.partial?'<div class="source">'+(shouldOpen?'Loading the full message…':'This saved copy is incomplete. '+action('account','Connect to load the rest'))+'</div>':'';
  let recipients=m.to.map(v=>senders().some(a=>a.toLowerCase()===v.toLowerCase())?'me':v).join(', ');
  let sender=local?'Local draft':m.name||m.fromAddr||'Unknown sender';
- const tags='<div class="tags">'+(m.box==='Inbox'?'<button class="pill color" data-do="category" style="--accent:'+tag[1]+'">'+icon(tag[0],14)+cat+icon('down',12)+'</button>':'<span class="pill">'+(local?'Draft':esc(m.box))+'</span>')+(pin?'<span class="pill pin">'+icon('pin',12)+'Pinned</span>':'')+(sleepy(m)?'<span class="pill">Until '+when(state.snooze[key(m)],true)+'</span>':'')+'</div>';
+ const tags='<div class="tags">'+(m.box==='Inbox'?'<button class="pill color" data-do="category" style="--accent:'+tag[1]+'">'+icon(tag[0],14)+cat+icon('down',12)+'</button>':'<span class="pill">'+(local?'Draft':esc(m.box))+'</span>')+(pin?'<span class="pill pin">'+icon('pin',12)+'Pinned</span>':'')+(sleepy(m)?'<span class="pill">Until '+when(snoozeWake(m),true)+'</span>':'')+'</div>';
  r.innerHTML='<header class="bar">'+controls+'<div class="rest">'+button('prev','up','Previous (K)')+button('next','down','Next (J)')+'</div></header><div class="scroll"><article class="letter">'+senderReview.banner(m)+tags+'<h2>'+esc(m.subject||'(No subject)')+'</h2><div class="sender">'+avatar(sender)+'<div class="meta"><strong class="cut" title="'+esc(m.fromAddr)+'">'+esc(sender)+'</strong><button class="to" data-do="details"><span class="cut">to '+esc(recipients||'undisclosed recipients')+'</span>'+icon('down',13)+'</button></div><span class="when">'+when(m.date,true)+'</span></div>'+
- '<div class="details" id="details" hidden>From &nbsp; '+esc(m.fromAddr)+'<br>To &nbsp; '+esc(m.to.join(', '))+(m.cc.length?'<br>Cc &nbsp; '+esc(m.cc.join(', ')):'')+(m.replyTo?.length?'<br>Reply to &nbsp; '+esc(m.replyTo.join(', ')):'')+'</div><div class="message" dir="auto">'+messageText(m)+'</div>'+follow+files+links+
+ '<div class="details" id="details" hidden>From &nbsp; '+esc(m.fromAddr)+'<br>To &nbsp; '+esc(m.to.join(', '))+(m.cc.length?'<br>Cc &nbsp; '+esc(m.cc.join(', ')):'')+(m.replyTo?.length?'<br>Reply to &nbsp; '+esc(m.replyTo.join(', ')):'')+'</div>'+mailReader.markup(m)+files+links+
  '<div class="buttons">'+(local?action('edit','Edit draft','stroke','compose'):action('reply','Reply','stroke','reply')+action('replyAll','Reply all','stroke','all')+action('forward','Forward','stroke','forward'))+'</div></article></div>';
- if(shouldOpen&&pendingOpen!==key(m))openFull(m);
+ mailReader.mount(m);
 }
 const refs=m=>({box:m.box,valid:m.valid,uid:m.uid});
-async function openFull(m){
- let id=key(m);pendingOpen=id;
- try{
-  let res=await api('open',refs(m));
-  if(key(res)!==id)throw Error('Message changed. Please refresh.');
-  let saved=state.rows.find(v=>key(v)===id);
-  if(saved)Object.assign(saved,res,{read:saved.read,flagged:saved.flagged});
-  Object.assign(m,res,{read:m.read,flagged:m.flagged});
-  if(selected===id)render();
-  save()
- }catch(e){if(selected===id){let n=document.querySelector('.source');if(n)n.textContent=e.message}}
- finally{if(pendingOpen===id)pendingOpen=''}
-}
 function modal(content){$('overlay').innerHTML='<div class="dialog">'+content+'</div>';$('overlay').hidden=false}
-function account(msg=''){
- modal('<div class="flex"><div class="cloud">'+icon('cloud',29)+'</div><div class="space"></div>'+button('close','x','Close')+'</div><h3>'+(connected?'iCloud Mail':'Connect iCloud Mail')+'</h3><div class="address">'+esc(state.user||'Apple Mail account')+'</div>'+(msg?'<div class="source">'+esc(msg)+'</div>':'')+
- (connected?'<p>Last sync '+when(state.synced,true)+'. Lumen checks your inbox every two minutes while open. Pins, snoozes, smart groups and new drafts stay on this Mac.</p>'+action('disconnect','Disconnect this Mac','stroke'): 
- '<p>'+(state.rows.length?'Saved on this Mac · '+when(state.synced||state.snapshot,true)+'. ':'')+'Connect for new messages, sending, attachments and mailbox changes.</p><ol><li>Open your Apple Account and go to <b>Sign-In and Security</b>.</li><li>Choose <b>App-Specific Passwords</b> and generate one for Lumen Mail.</li><li>Enter it in the secure Mac dialog. Your login Keychain stores it.</li></ol>'+action('apple','Open Apple Account','stroke','link')+action('login','Enter app-specific password','primary','cloud'))+
+function account(msg=connectionIssue?.message||''){
+ const choice=canTryUsername()?action('tryUsername',alternateUsername()==='short'?'Try short username':'Try full email address','stroke'):'';
+ modal('<div class="flex welcome"><img src="icon.png" class="app-mark" width="52" height="52" alt=""><div><strong>Buddha Mail</strong><small>Inbox zero. Inner peace.</small></div><div class="space"></div>'+button('close','x','Close')+'</div><h3>'+(connected?'iCloud Mail':reconnectMode?'Reconnect iCloud Mail':'Connect iCloud Mail')+'</h3>'+(state.user?'<div class="address">'+esc(state.user)+'</div>':'')+(msg?'<div class="source">'+esc(msg)+'</div>':'')+
+ (connected?'<p>Last sync '+when(state.synced,true)+'. Buddha Mail checks your inbox every two minutes while open. Snoozes sync through iCloud Mail. Pins, smart groups and new drafts stay on this Mac.</p>'+choice+action('reconnect','Update sign-in','stroke')+action('disconnect','Disconnect this Mac','stroke'):
+ '<p>'+(state.rows.length?'Saved on this Mac · '+when(state.synced||state.snapshot,true)+'. ':'')+'Use an app-specific password to read and send mail. Keep your regular Apple Account password private.</p><ol><li>Open your Apple Account and go to <b>Sign-In and Security</b>.</li><li>Choose <b>App-Specific Passwords</b> and generate one for Buddha Mail.</li><li>Enter it in the secure Mac dialog. Your login Keychain stores it.</li></ol>'+action('apple','Open Apple Account','stroke','link')+action(reconnectMode?'reconnect':'login','Enter app-specific password','primary','cloud'))+
  action('icloud','Open iCloud Mail online','more'))
 }
-async function login(){
+async function login(reconnect=false){
  if(syncing)return;
  syncing=true;sidebar();$('overlay').hidden=true;
  try{
-  let auth=await api('connect');if(!auth)return;
-  state.user=auth.user;connected=true;offline=false;
-  integrate('Inbox',auth.page);save();
-  box='Inbox';filter='All';$('search').value='';selected='';render();toast('Connected to iCloud Mail.');
+  let auth=await api(reconnect?'reconnect':'connect');
+  if(!auth){if(reconnect)account();return}
+  state.user=auth.user;connected=true;offline=false;liveMailReady=false;reconnectMode=false;connectionIssue=null;
+  rememberUsername(auth);
+  integrate('Inbox',auth.page);await save();
+  box='Inbox';filter='All';$('search').value='';selected='';render();liveMailReady=true;toast('Connected to iCloud Mail.');
  }catch(e){account(e.message)}
  finally{syncing=false;sidebar()}
 }
@@ -239,7 +261,7 @@ function integrate(folder,page,older=false){
  let others=state.rows.filter(m=>m.box!==folder);
  const updated=page.rows.map(m=>{
   const last=now.find(o=>o.uid===m.uid&&o.valid===m.valid&&!o.partial);
-  return (last&&m.partial)?{...last,read:m.read,flagged:m.flagged}:m
+  return (last&&m.partial)?{...last,read:m.read,flagged:m.flagged,snoozeKeyword:m.snoozeKeyword}:m
  });
  let same=now.filter(m=>m.valid===page.valid&&m.uid);
  for(let m of updated){
@@ -255,7 +277,11 @@ function integrate(folder,page,older=false){
  state.rows=others.concat(rows);state.synced=Date.now();updateGoal();
 }
 async function sync(folder=realBox(),mode='',quiet=false){
+ const tryUsername=mode==='tryUsername';
+ const alternate=tryUsername?alternateUsername():null;
  if(!connected){if(!quiet)account();return}
+ if(tryUsername?!canTryUsername():signInPaused()){if(!quiet&&connectionIssue)fail(connectionIssue);return}
+ if(quiet&&offline)return;
  if(busy){queuedBox=folder;if(!quiet)toast('Refreshing after your mail changes.');return}
  if(syncing){if(!quiet)toast('Mail is updating. Please try again in a moment.');return}
  syncing=true;sidebar();document.querySelector('[data-do="refresh"]').classList.add('loading');
@@ -264,14 +290,26 @@ async function sync(folder=realBox(),mode='',quiet=false){
  if(mode==='remote')param.query=q;
  let previous=current();
  try {
-  let page=await api('page',param);
+  let page=tryUsername?await api('tryUsername',{mode:alternate}):await api('page',param);
   if(busy||epoch!==changeEpoch){queuedBox=realBox();return}
-  offline=false;
+  const firstLivePage=!liveMailReady;
+  offline=false;connectionIssue=null;rememberUsername(page);
   if(mode==='remote'){if(q===query()){searchHits=page.rows;toast(page.more?'Showing the 50 newest iCloud matches and local results.':'iCloud search complete.')}}
-  else{integrate(folder,page,mode==='older');if(searchHits&&mode!=='older')searchHits=null;save()}
+  else {
+   integrate(folder, page, mode === 'older');
+   if(folder === 'Inbox') await migrateSnoozes(page.rows);
+   if(searchHits && mode !== 'older') searchHits = null;
+   save();
+  }
   let fresh=state.rows.find(m=>key(m)===selected);
-  render(!quiet||!!previous&&!!fresh&&(previous.read!==fresh.read||previous.flagged!==fresh.flagged));
- }catch(e){offline=true;if(folder==='Inbox'){inboxTotal=null;if(box==='Inbox'&&!current())render()}if(!quiet||e.message.includes('sign in'))fail(e)}
+  render(firstLivePage||!quiet||!!previous&&!!fresh&&(previous.read!==fresh.read||previous.flagged!==fresh.flagged));
+  liveMailReady=true;
+ }catch(e){
+  offline=true;liveMailReady=false;
+  if(e.code==='auth-rejected')rejectedUsernameModes.add(alternate||usernameMode);
+  if(folder==='Inbox'){inboxTotal=null;if(box==='Inbox'&&!current())render()}
+  if(!quiet||e.code)fail(e)
+ }
  finally{syncing=false;sidebar();document.querySelector('[data-do="refresh"]').classList.remove('loading');if(queuedBox){let next=queuedBox;queuedBox=null;if(next===realBox())sync(next,'',true)}}
 }
 function navigate(k){
@@ -290,11 +328,73 @@ function select(id,withScroll=false){
  selected=id;render();
  if(withScroll)document.querySelector('.chosen')?.scrollIntoView({block:'nearest'})
 }
-function later(m,n){
+let nextSnoozeWake = 0;
+function trackSnoozeWake() {
+ nextSnoozeWake = state.rows.reduce((next, row) => {
+  const wake = snoozeWake(row);
+  return wake > Date.now() && (next === 0 || wake < next) ? wake : next;
+ }, 0);
+}
+function acceptSharedSnooze(message, keyword) {
+ message.snoozeKeyword = keyword;
+ for(const row of state.rows) {
+  if(key(row) === key(message) && row.valid === message.valid) row.snoozeKeyword = keyword;
+ }
+ delete state.snooze[key(message)];
+}
+async function migrateSnoozes(rows) {
+ const pending = [];
+ for(const message of rows) {
+  const legacy = state.snooze[key(message)];
+  if(!legacy) continue;
+  if(message.snoozeKeyword || legacy <= Date.now()) delete state.snooze[key(message)];
+  else pending.push(message);
+ }
+ const selected = pending.slice(0, 10);
+ if(!selected.length) return;
+ try {
+  const response = await api('batch', {
+   op: 'snooze',
+   items: selected.map(m => ({...refs(m),wake:Math.ceil(state.snooze[key(m)]/1000),onlyIfUnset:true}))
+  });
+  response.results.forEach((result, i) => {
+   if(result.ok) acceptSharedSnooze(selected[i], result.snoozeKeyword);
+  });
+ } catch (_) {
+  // Keep the local snooze if iCloud is temporarily unavailable.
+ }
+}
+async function setSnooze(message, wake) {
+ if(!connected || offline || !message.uid) {
+  toast('Reconnect to iCloud Mail before updating this snooze.');
+  return;
+ }
+ if(busy || syncing) {
+  toast('Wait for the current mailbox update, then try again.');
+  return;
+ }
+ busy = true;
+ try {
+  const response = await api('batch', {op:'snooze',items:[{...refs(message),wake}]});
+  const result = response.results[0];
+  if(!result.ok) throw new Error(result.error);
+  acceptSharedSnooze(message, result.snoozeKeyword);
+  await save();
+  const savedWake = snoozeWake(message);
+  if(savedWake > Date.now()) toast('Snoozed until '+when(savedWake,true),'nav-Snoozed','View');
+  else toast('Returned to your inbox.');
+ } finally {
+  // Eligibility for Inbox Zero needs the confirmed response and a released queue.
+  busy = false;
+  render();
+  resumeSync();
+ }
+}
+async function later(m,n) {
  let stamp=new Date();
  if(n===1)stamp.setTime(stamp.getTime()+3600000);
  else{stamp.setDate(stamp.getDate()+(n===2?1:((8-stamp.getDay())%7||7)));stamp.setHours(9,0,0,0)}
- state.snooze[key(m)]=stamp.getTime();save();render();toast('Snoozed on this Mac until '+when(stamp,true),'nav-Snoozed','View')
+ await setSnooze(m, Math.ceil(stamp.getTime()/1000));
 }
 
 let savingTimer,activeSend=false;
@@ -420,11 +520,12 @@ async function run(op,el){
  }
  if(op==='applySettings'){await applySettings();return}
  if(op==='account'){account();return}
+ if(op==='tryUsername'){$('overlay').hidden=true;await sync('Inbox',op);return}
  if(op==='close'){closeDialog();return}
- if(op==='apple'||op==='icloud'){await api('link',{url:op==='apple'?'https://account.apple.com/':'https://www.icloud.com/mail/'});return}
- if(op==='login'){await login();return}
+ if(op==='apple'||op==='icloud'){await api('accountLink',{apple:op==='apple'});return}
+ if(op==='login'||op==='reconnect'){await login(op==='reconnect');return}
  if(op==='disconnect'){
-  if(await api('disconnect')){connected=false;offline=false;inboxTotal=null;$('overlay').hidden=true;render();toast('Disconnected. Your saved mail remains on this Mac.')}
+  if(await api('disconnect')){connected=false;offline=false;liveMailReady=false;connectionIssue=null;inboxTotal=null;$('overlay').hidden=true;render();toast('Disconnected. Your saved mail remains on this Mac.')}
   return
  }
  if(op==='compose'){compose();return}
@@ -446,6 +547,7 @@ async function run(op,el){
  if(op==='send'){await send();return}
  if(op==='quickarchive'||op==='quickpin'){await change(shown.find(v=>key(v)===el.closest('.row').dataset.key),op.slice(5));return}
  if(!m)return;
+ if(['mailFormat','mailImages','retryFormat'].includes(op)){await mailReader.handle(op,m);return}
  if(op==='deleteDraft'){confirmDiscard(m.id);return}
  if(op==='next'||op==='prev'){let item=shown[shown.indexOf(m)+(op==='next'?1:-1)];if(item)select(key(item),true);return}
  if(op==='details'){$('details').hidden=!$('details').hidden;return}
@@ -453,10 +555,10 @@ async function run(op,el){
  if(cmd==='category'){let addr=m.fromAddr.toLowerCase();if(arg==='reset')delete state.rules[addr];else state.rules[addr]=arg;collapsed.clear();save();render();return}
  if(['archive','read','pin','restore','trash'].includes(op)){await change(m,op);return}
  if(op==='snooze'){
-  if(sleepy(m)){delete state.snooze[key(m)];save();render();toast('Returned to your inbox.');return}
-  menu(el,'<small>Snooze on this Mac</small>'+action('later-1','In an hour')+action('later-2','Tomorrow at 09:00')+action('later-3','Next Monday at 09:00'));return
+  if(sleepy(m)){await setSnooze(m, 0);return}
+  menu(el,'<small>Snooze</small>'+action('later-1','In an hour')+action('later-2','Tomorrow at 09:00')+action('later-3','Next Monday at 09:00'));return
  }
- if(cmd==='later'){later(m,+arg);return}
+ if(cmd==='later'){await later(m,+arg);return}
  if(['reply','replyAll','forward','edit'].includes(op)){compose(op,m);return}
  if(cmd==='link'){await api('link',{url:m.links[+arg].url});return}
  if(cmd==='file'){
@@ -505,14 +607,23 @@ document.addEventListener('keydown',e=>{
  if(op){e.preventDefault();run(op).catch(fail)}
 });
 async function boot(){
- let data=await api('boot');connected=!!data.connected;delete data.connected;
+ const {connected:configured,usernameMode:mode,reconnectMode:repair,...data}=await api('boot');
+ connected=!!configured;reconnectMode=!!repair;rememberUsername({usernameMode:mode});
  Object.assign(state,data);state.pages=Object.assign(Object.create(null),state.pages);
  domainGate.initialize(state);
  applyTheme(state.theme);loaded=true;render();
  if(connected)sync('Inbox','',true);
+ else if(reconnectMode)login(true);
  else if(!state.rows.length)account();
- setInterval(()=>{if(connected&&!syncing&&!busy&&!activeSend)sync('Inbox','',true)},120000);
- setInterval(()=>{let expired=Object.keys(state.snooze).filter(k=>state.snooze[k]<=Date.now());if(expired.length){expired.forEach(k=>delete state.snooze[k]);save();render(false);toast('Snoozed mail returned to your inbox.')}},15000)
+ setInterval(()=>{if(connected&&!offline&&!syncing&&!busy&&!activeSend)sync('Inbox','',true)},120000);
+ setInterval(()=>{
+  const expired = Object.keys(state.snooze).filter(k => state.snooze[k] <= Date.now());
+  if(expired.length) {
+   expired.forEach(k => delete state.snooze[k]);
+   save();
+  }
+  if(expired.length || (nextSnoozeWake && nextSnoozeWake <= Date.now())) render(false);
+ }, 5000)
 }
 async function openMailbox(){
  const view=$('reader');

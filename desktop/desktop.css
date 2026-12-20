@@ -11,4 +11,4 @@ body{font-family:"Segoe UI",system-ui,sans-serif}
 body,input,select,textarea,button{font-family:"Segoe UI",system-ui,sans-serif}
 input,textarea,.message{user-select:text}
 @media(max-width:1010px){body{grid-template-columns:172px 295px minmax(0,1fr)}aside{padding:0 8px}.bar{gap:0}.bar .icon{width:27px}}
-@media(max-width:880px){body{grid-template-columns:148px 262px minmax(0,1fr)}.bar .rest,.compose span,.brand svg,.find kbd{display:none}.bar .icon{width:26px}.listHead{padding:0 10px}.bar{height:54px}}
+@media(max-width:880px){body{grid-template-columns:148px 262px minmax(0,1fr)}.bar .rest,.compose span,.brand .app-mark,.find kbd{display:none}.bar .icon{width:26px}.listHead{padding:0 10px}.bar{height:54px}}

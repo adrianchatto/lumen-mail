@@ -1,18 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>LumenMail</string>
-<key>CFBundleName</key><string>Lumen Mail</string>
-<key>CFBundleDisplayName</key><string>Lumen Mail</string>
+<key>CFBundleExecutable</key><string>BuddhaMail</string>
+<key>CFBundleName</key><string>Buddha Mail</string>
+<key>CFBundleDisplayName</key><string>Buddha Mail</string>
 <key>CFBundleIdentifier</key><string>com.local.lumenmail.desktop</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleIconFile</key><string>Lumen</string>
-<key>CFBundleVersion</key><string>6</string>
-<key>CFBundleShortVersionString</key><string>1.2.1</string>
+<key>CFBundleIconFile</key><string>Buddha</string>
+<key>CFBundleVersion</key><string>12</string>
+<key>CFBundleShortVersionString</key><string>1.3.0</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>
-<key>NSRemindersUsageDescription</key><string>Use your Apple Reminders lists to view, create and complete tasks inside Lumen.</string>
-<key>NSRemindersFullAccessUsageDescription</key><string>Use your Apple Reminders lists to view, create and complete tasks inside Lumen.</string>
-<key>NSAppleEventsUsageDescription</key><string>Lumen uses Apple Notes to display your notes and save the changes you make in Lumen.</string>
+<key>NSRemindersUsageDescription</key><string>Use your Apple Reminders lists to view, create and complete tasks inside Buddha Mail.</string>
+<key>NSRemindersFullAccessUsageDescription</key><string>Use your Apple Reminders lists to view, create and complete tasks inside Buddha Mail.</string>
+<key>NSAppleEventsUsageDescription</key><string>Buddha Mail uses Apple Notes to display your notes and save the changes you make in Buddha Mail.</string>
 </dict></plist>

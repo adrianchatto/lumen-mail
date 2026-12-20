@@ -68,6 +68,32 @@ class BackendTests(unittest.TestCase):
             self.subject.handle({"action": "connect", "address": "bad", "password": "secret"})
         self.request.assert_not_called()
 
+    def test_account_link_only_uses_fixed_apple_pages(self):
+        self.subject.handle({"action": "accountLink", "apple": True, "url": "https://example.com/"})
+        self.subject.handle({"action": "accountLink", "apple": False})
+        self.assertEqual(self.native.opened, ["https://account.apple.com/", "https://www.icloud.com/mail/"])
+
+    def test_connection_failure_does_not_replace_profile(self):
+        self.connected()
+        self.request.side_effect = backend.engine.ConnectionProblem("auth-rejected", "login")
+        response = self.subject.handle({"action": "tryUsername", "mode": "short"})
+        self.assertEqual(response["connectionFailure"], "auth-rejected")
+        self.assertEqual(response["phase"], "login")
+        self.assertEqual(self.vault.saved, [])
+        self.assertNotIn("password", response)
+
+    def test_username_preference_follows_successful_page_only(self):
+        self.connected()
+        self.request.return_value = {"rows": []}
+        page = self.subject.handle({"action": "tryUsername", "mode": "short"})
+        self.assertEqual(page["usernameMode"], "short")
+        self.assertEqual(self.request.call_args.args[0]["imapUsernameMode"], "short")
+        self.assertEqual(self.subject.handle({"action": "boot"})["usernameMode"], "short")
+        self.subject.handle({"action": "page", "box": "Inbox", "imapUsernameMode": "full"})
+        self.assertEqual(self.request.call_args.args[0]["imapUsernameMode"], "short")
+        with self.assertRaises(backend.BackendError):
+            self.subject.handle({"action": "tryUsername", "mode": "unknown"})
+
     def test_mail_dispatch_adds_credentials_and_never_returns_password(self):
         self.connected()
         self.request.return_value = {"rows": []}

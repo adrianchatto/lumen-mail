@@ -1,22 +1,25 @@
-LUMEN MAIL FOR IPHONE    •    1.0
+BUDDHA MAIL FOR IPHONE    •    1.1 (build 5)
+Inbox zero. Inner peace.
 
-Install from your other Mac
+Install or update from your Mac
 
 Use an iPhone running iOS 17 or newer and a current Xcode version that supports your phone’s iOS release. No external packages are needed.
 
-1. From iCloud Drive → Codex Apps, copy Lumen-iPhone-1.0.zip to Downloads on your Mac. Double-click to expand it. Keep the extracted files together.
+For an upgrade, keep the app installed and use the same signing team and bundle identifier as before. The original identifier is intentional. It keeps the app connected to the same Keychain entry and local data.
 
-2. Open Lumen.xcodeproj in Xcode. If asked, install iOS platform support. In Xcode → Settings → Accounts, add your Apple Account.
+1. If you received a ZIP file, double-click it to expand it. Keep the files beside BuddhaMail.xcodeproj together.
 
-3. Click the blue Lumen project in the left sidebar. Under Targets, select Lumen. Open Signing & Capabilities, keep Automatically manage signing enabled, and choose your Personal Team or developer team. If Xcode says the bundle identifier is taken, replace its final part with something unique. Keep the same identifier and team for later builds.
+2. Open BuddhaMail.xcodeproj in Xcode. If asked, install iOS platform support. In Xcode → Settings → Accounts, add your Apple Account.
+
+3. Click the blue BuddhaMail project in the sidebar. Under Targets, select BuddhaMail. Open Signing & Capabilities, keep Automatically manage signing enabled and choose your Personal Team or developer team. For a first installation only, if Xcode says the identifier is taken, replace its final part with something unique and keep that value for future updates.
 
 4. Plug your unlocked iPhone into the Mac with a data cable. Trust the Mac if asked. If Xcode requests Developer Mode, open Settings → Privacy & Security → Developer Mode on the iPhone. Restart and confirm if prompted.
 
-5. At the top of Xcode, choose the Lumen scheme and your iPhone as the destination. Click Run or press ⌘R. If the phone requests trust for your development profile, review your own Apple Account in Settings → General → VPN & Device Management.
+5. At the top of Xcode, choose the BuddhaMail scheme and your iPhone as the destination. Click Run or press ⌘R. If the phone requests trust for your development profile, review your own Apple Account in Settings → General → VPN & Device Management.
 
-6. In Lumen tap Explore with sample mail. Swipe left to archive and right to move mail to Trash. Tap the sliders for swipe settings. Sample mail cannot send, and its changes clear when you exit preview.
+6. On the welcome screen, tap Explore with sample mail. To try Inbox Zero, open Mailboxes → Select messages, tap Select all, open the selection menu and choose Archive. After the four-second Undo window, the lotus pond appears. Tap See the tea break to switch illustrations. Sample mail cannot send, and its changes clear when you exit preview.
 
-7. For real mail go to https://account.apple.com/ and choose Sign-In and Security → App-Specific Passwords. Generate one named Lumen iPhone. In Lumen enter your primary iCloud Mail address and that app-specific password. Your Apple Account must have two-factor authentication. Keep your regular Apple password out of Lumen.
+7. For a new iCloud connection, go to https://account.apple.com/ and choose Sign-In and Security → App-Specific Passwords. Generate one named Buddha Mail iPhone. In Buddha Mail, enter your primary iCloud Mail address and that app-specific password. Your Apple Account must have two-factor authentication. Keep your regular Apple password private.
 
 Keeping it installed
 
@@ -24,14 +27,22 @@ With a free Personal Team, provisioning expires after seven days. Connect the ph
 
 What syncs
 
-• Lumen uses Apple’s IMAP and SMTP servers directly. Archive, Trash and read status change your iCloud mailbox. Reading alone leaves mail unread.
-• Pull down to refresh. The open mailbox also refreshes while the app is active. Search covers loaded messages. There are no background push notifications.
-• Your app-specific password stays in your iPhone Keychain. Drafts, pins, swipe settings, snoozes and sender groups stay on this iPhone. They are separate from the Mac app.
-• The reader displays text and links without fetching remote images. Compose sends plain text and accepts files up to 14 MB total. Open unusually large incoming messages at iCloud.com.
+• Buddha Mail uses Apple’s IMAP and SMTP servers directly. Archive, Trash and read status change your iCloud mailbox. Reading alone leaves mail unread.
+• Pull down to refresh. The open mailbox also refreshes while the app is active. Search finds recent matches across server folders, including attachment names. There are no background push notifications.
+• Your app-specific password stays in your iPhone Keychain. Snoozes sync through iCloud Mail. Drafts, pins, swipe settings and sender groups stay on this iPhone.
+• The reader displays HTML and inline images. Remote images stay blocked until you choose to load them for the open message. Compose sends plain text and accepts files up to 14 MB total. Open unusually large incoming messages at iCloud.com.
+
+Desktop features on iPhone
+
+• Open Mailboxes to browse custom server folders, select messages for bulk actions, review sender domains, or open Reminders. Archive marks messages as read by default. Settings lets you turn that off.
+• Use Undo within four seconds to cancel a move. Archive, Trash and moves leave messages recoverable from their destination. Sender review choices stay on this iPhone.
+• Settings lets you choose System, Light or Dark and add sending aliases already authorised in iCloud Mail. Use the From picker when composing.
+• Downloaded recent mail stays available offline. A confirmed empty Inbox alternates between two illustrations of the Buddha meditating by a lotus pond and enjoying tea under a pine tree. Search results, filters and offline views do not trigger Inbox Zero.
+• From a message’s More menu, create a Reminder or share the message to Notes. Reminders access requires your permission.
 
 About this build
 
-This is an Xcode source project, ready for you to sign. The shared SwiftUI code compiled against the Mac SDK. The shared mail tests and secure connection checks ran on the Mac. Signing, iPhone compilation, on-device testing and live account operations remain unverified. If you want to run the optional build checks on the Xcode Mac, open Terminal in the extracted folder and run ./Checks/verify.sh.
+In Terminal, run bash Checks/verify.sh to compile and test with synthetic samples. Checks/Parity.md lists the feature checks and remaining device tests.
 
 Apple guides
 

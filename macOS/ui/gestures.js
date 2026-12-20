@@ -91,8 +91,7 @@ function endSwipe(commit,source){
  const m=shown.find(v=>key(v)===g.row.dataset.key);
  if(!m||m.valid!==g.message.valid||swipeAction(m,g.side)!==g.op)return;
  if(g.op==='later'){
-  setTimeout(()=>{if(sleepy(m)){delete state.snooze[key(m)];save();render();toast('Returned to your inbox.')}
-  else later(m,1)},175);
+  setTimeout(()=>{(sleepy(m) ? setSnooze(m, 0) : later(m, 1)).catch(fail)},175);
   return
  }
  setTimeout(()=>{if(g.op==='read')change(m,'read').catch(fail);else change(m,g.op).catch(fail)},175)

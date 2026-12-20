@@ -2,10 +2,10 @@ import os
 format = "UDZO"
 filesystem = "HFS+"
 size = "110M"
-files = [os.path.abspath("Lumen Mail.app")]
+files = [os.path.abspath("Buddha Mail.app")]
 symlinks = {"Applications":"/Applications"}
-icon_locations = {"Lumen Mail.app":(173,215), "Applications":(507,215)}
-icon = os.path.abspath("Lumen Mail.app/Contents/Resources/Lumen.icns")
+icon_locations = {"Buddha Mail.app":(173,215), "Applications":(507,215)}
+icon = os.path.abspath("Buddha Mail.app/Contents/Resources/Buddha.icns")
 background = os.path.abspath("Install.png")
 window_rect = ((150,140),(680,410))
 icon_size=106

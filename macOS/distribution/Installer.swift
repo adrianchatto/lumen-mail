@@ -28,10 +28,11 @@ func paint(at factor:Int) throws {
         }
     }
     context.restoreGState()
-    text("Install Lumen Mail 1.2.1",38,28,.bold,0xffffff)
-    text("Drag Lumen Mail to Applications.",77,16,.medium,0xfff4ef)
+    text("Buddha Mail",35,29,.semibold,0xffffff)
+    text("Inbox zero. Inner peace.",75,17,.regular,0xfff4ef)
+    text("Drag Buddha Mail to Applications.",132,15,.medium,0x493122)
     for x:CGFloat in [173,507] {
-        let r=NSRect(x:x-100,y:87,width:200,height:185)
+        let r=NSRect(x:x-100,y:87,width:200,height:172)
         let tile=NSBezierPath(roundedRect:r,xRadius:24,yRadius:24)
         context.saveGState()
         context.setShadow(offset:CGSize(width:0,height:-4),blur:13,color:color(0x984623).withAlphaComponent(0.12).cgColor)
@@ -42,8 +43,8 @@ func paint(at factor:Int) throws {
     arrow.move(to:NSPoint(x:355,y:211));arrow.line(to:NSPoint(x:371,y:195));arrow.line(to:NSPoint(x:355,y:179))
     arrow.lineCapStyle = .round;arrow.lineJoinStyle = .round;arrow.lineWidth=5
     color(0xd65a21).setStroke();arrow.stroke()
-    text("Eject the disk, then open Lumen Mail from Applications.",357,15,.medium,0x3c2921)
-    text("macOS 13 or later   •   Apple silicon and Intel",383,12,.regular,0x796357)
+    text("Eject the disk, then open Buddha Mail from Applications.",357,15,.medium,0x3c2921)
+    text("Version \(CommandLine.arguments[1])    •    macOS 13 or later    •    Apple silicon and Intel",383,12,.regular,0x796357)
     rep.size=NSSize(width:width,height:height)
     let name=factor==2 ? "Install@2x.png" : "Install.png"
     try rep.representation(using:.png,properties:[:])!.write(to:URL(fileURLWithPath:name))

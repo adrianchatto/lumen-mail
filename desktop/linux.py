@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""GTK/WebKit shell for Lumen Mail."""
+"""GTK/WebKit shell for Buddha Mail."""
 import json
 import os
 import sys
@@ -95,7 +95,7 @@ class Native:
 
 class App:
     def __init__(self):
-        self.window = Gtk.Window(title='Lumen Mail')
+        self.window = Gtk.Window(title='Buddha Mail')
         self.window.set_default_size(1200, 820)
         self.window.set_size_request(760, 520)
         self.view = WebKit2.WebView.new_with_context(WebKit2.WebContext.new_ephemeral())
@@ -153,7 +153,7 @@ class App:
             return
         if action == 'pending':
             self.pending = bool(request.get('active'))
-        writing = action in ('batch','connect','disconnect','save','send','move','read','star')
+        writing = action in ('tryUsername','batch','connect','disconnect','save','send','move','read','star')
         if writing:
             self.writes += 1
 
@@ -182,12 +182,15 @@ def main():
     import fcntl
     runtime = Path(os.environ.get('XDG_RUNTIME_DIR', str(Path.home()/'.cache')))
     runtime.mkdir(exist_ok=True, parents=True)
+    # The previous client uses the same profile. Preserve the cross-version lock.
     lock = (runtime / ('lumen-setup.lock' if '--check-setup' in sys.argv else 'lumen-mail.lock')).open('a')
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
-        print('Lumen Mail is already open.')
+        print('Buddha Mail is already open.')
         return 1
+    GLib.set_application_name('Buddha Mail')
+    GLib.set_prgname('buddha-mail')
     app = App()
     app.window.connect('destroy', Gtk.main_quit)
     app.window.show_all()
@@ -196,7 +199,7 @@ def main():
     Gtk.main()
     if app.check:
         if not app.checked:
-            print('Lumen Mail setup timed out.')
+            print('Buddha Mail setup timed out.')
             return 1
         print('Linux launcher, WebKit and the empty mailbox passed.')
     return 0

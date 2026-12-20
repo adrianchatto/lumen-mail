@@ -4,12 +4,12 @@ import hashlib, os, shutil, struct, subprocess, sys, tarfile, tempfile, urllib.r
 
 HERE = Path(__file__).resolve().parent
 MAC = HERE.parent / 'macOS'
-OUT = Path(os.environ.get('LUMEN_BUILD', HERE / 'build')).resolve()
+OUT = Path(os.environ.get('BUDDHA_MAIL_BUILD', os.environ.get('LUMEN_BUILD', HERE / 'build'))).resolve()
 OUT.mkdir(parents=True, exist_ok=True)
 ASSETS = OUT / 'artifacts'
 ASSETS.mkdir(exist_ok=True)
-VERSION = '1.2.1'
-PREFIX = 'Lumen-Mail-' + VERSION
+VERSION = '1.3.0'
+PREFIX = 'Buddha-Mail-' + VERSION
 
 
 def download(file, url, sha):
@@ -33,16 +33,16 @@ def shared(root):
     ui = root / 'ui'
     ui.mkdir(parents=True)
     for source in (MAC/'ui').iterdir():
-        if source.suffix not in ('.js','.css','.html','.jpg'):
+        if source.suffix not in ('.js','.css','.html','.jpg','.png'):
             continue
         target = ui / source.name
-        if source.suffix == '.jpg':
+        if source.suffix in ('.jpg','.png'):
             shutil.copyfile(source,target)
             continue
         text = source.read_text(encoding='utf-8')
         text=text.replace('⌘','Ctrl+').replace('this Mac','this computer')
         text=text.replace('Enter it in the secure Mac dialog. Your login Keychain stores it.',
-                          'Enter it in Lumen. Your encrypted profile is saved on this computer.')
+                          'Enter it in Buddha Mail. Your encrypted profile is saved on this computer.')
         if source.name=='index.html':
             text=text.replace('<script defer src="app.js">','<link rel="stylesheet" href="desktop.css"><script defer src="desktop.js"></script><script defer src="app.js">')
             for label in ('Tasks','Notes'):
@@ -58,6 +58,11 @@ def shared(root):
         target.write_text(text, encoding='utf-8', newline='\n')
     for file in ('desktop.js','desktop.css'):
         shutil.copyfile(HERE/file,ui/file)
+    for name in ('stillness.png', 'tea.png', 'icon.png'):
+        if not (ui/name).is_file():
+            raise FileNotFoundError('Missing Buddha Mail artwork: ' + name)
+    assert 'window.lumenClient?.remoteImages' in (ui/'mail-reader.js').read_text(encoding='utf-8')
+    assert 'desktop.js' in (ui/'index.html').read_text(encoding='utf-8')
     assert 'bridge=window.lumenClient' in (ui/'app.js').read_text(encoding='utf-8')
     assert 'lumenClient.ready()' in (ui/'app.js').read_text(encoding='utf-8')
     assert 'createTask' not in (ui/'workspace.js').read_text(encoding='utf-8')
@@ -66,7 +71,8 @@ def shared(root):
 def worker(folder):
     for file in ('vault.py','backend.py'):
         shutil.copyfile(HERE/file,folder/file)
-    shutil.copyfile(MAC/'src/engine.py',folder/'engine.py')
+    for name in ('engine.py', 'mail_html.py'):
+        shutil.copyfile(MAC/'src'/name, folder/name)
 
 
 def linux(work):
@@ -106,7 +112,9 @@ def windows(work):
     line=subprocess.check_output([dotnet,'--list-sdks'],text=True).strip().splitlines()[-1]
     compiler=Path(line.split('[',1)[1].rstrip(']'))/line.split()[0]/'Roslyn/bincore/csc.dll'
     png=(HERE/'icon.png').read_bytes()
-    icon=work/'Lumen.ico'
+    if png[:8] != b'\x89PNG\r\n\x1a\n' or struct.unpack('>II', png[16:24]) != (256, 256):
+        raise ValueError('Windows requires a 256 x 256 PNG for the app icon')
+    icon=work/'BuddhaMail.ico'
     icon.write_bytes(struct.pack('<HHHBBBBHHII',0,1,1,0,0,0,0,1,32,len(png),22)+png)
     cmd=[dotnet,str(compiler),'/nologo','/nostdlib','/deterministic','/optimize+','/target:winexe','/platform:x64',
          '/utf8output','/win32icon:'+str(icon)]
@@ -116,7 +124,7 @@ def windows(work):
         (work/dll).write_bytes(refs.read('build/.NETFramework/v4.8/'+dll))
         cmd.append('/reference:'+str(work/dll))
     subprocess.run(cmd+['/reference:'+str(p) for p in target.glob('Microsoft*.dll')]+
-                   ['/out:'+str(target/'Lumen Mail.exe'),str(HERE/'Lumen.cs')],check=True)
+                   ['/out:'+str(target/'Buddha Mail.exe'),str(HERE/'BuddhaMail.cs')],check=True)
     bundle=work/'Payload.zip'
     with zipfile.ZipFile(bundle,'w',zipfile.ZIP_DEFLATED,compresslevel=7) as zipout:
         for file in sorted(target.rglob('*')):

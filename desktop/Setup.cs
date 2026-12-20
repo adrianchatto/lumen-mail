@@ -4,22 +4,23 @@ using System.IO;
 using System.IO.Compression;
 using System.Reflection;
 using System.Windows.Forms;
-[assembly: AssemblyTitle("Lumen Mail Setup")]
-[assembly: AssemblyVersion("1.2.1.0")]
-[assembly: AssemblyProduct("Lumen Mail")]
+[assembly: AssemblyTitle("Buddha Mail Setup")]
+[assembly: AssemblyVersion("1.3.0.0")]
+[assembly: AssemblyProduct("Buddha Mail")]
+[assembly: AssemblyDescription("Inbox zero. Inner peace.")]
 
 static class Setup {
     [STAThread]
     static int Main(string[] args) {
         bool check = Array.IndexOf(args,"--check-setup") >= 0;
         string parent=check ? Path.GetTempPath() : Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Lumen Mail");
-        string folder=Path.Combine(parent,check ? "LumenCheck-"+Guid.NewGuid().ToString("N") : "1.2.1");
-        string exe=Path.Combine(folder,"Lumen Mail.exe");
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","Buddha Mail");
+        string folder=Path.Combine(parent,check ? "BuddhaMailCheck-"+Guid.NewGuid().ToString("N") : "1.3.0");
+        string exe=Path.Combine(folder,"Buddha Mail.exe");
         try {
-            if (!check && MessageBox.Show("Install Lumen Mail 1.2.1 for your Windows account?\n\n"+folder+
+            if (!check && MessageBox.Show("Install Buddha Mail 1.3.0 for your Windows account?\n\n"+folder+
                 "\n\nSetup adds a Start menu shortcut. Existing mail and settings are kept.",
-                "Lumen Mail",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK) return 0;
+                "Buddha Mail",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK) return 0;
             Directory.CreateDirectory(folder);
             using(var data=Assembly.GetExecutingAssembly().GetManifestResourceStream("Payload.zip"))
             using(var zip=new ZipArchive(data,ZipArchiveMode.Read)){
@@ -40,8 +41,9 @@ static class Setup {
             }
             try {
                 dynamic shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell"));
-                dynamic shortcut=shell.CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Lumen Mail.lnk"));
+                dynamic shortcut=shell.CreateShortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs),"Buddha Mail.lnk"));
                 shortcut.TargetPath=exe;
+                shortcut.Description="Inbox zero. Inner peace.";
                 shortcut.WorkingDirectory=folder;
                 shortcut.IconLocation=exe+",0";
                 shortcut.Save();
@@ -51,7 +53,7 @@ static class Setup {
             Process.Start(exe);
             return 0;
         } catch (Exception error) {
-            if(!check)MessageBox.Show("Please close any open Lumen Mail window and retry setup.\n\n"+error.Message,"Lumen Mail",MessageBoxButtons.OK,MessageBoxIcon.Error);
+            if(!check)MessageBox.Show("Please close any open Buddha Mail window and retry setup.\n\n"+error.Message,"Buddha Mail",MessageBoxButtons.OK,MessageBoxIcon.Error);
             return 1;
         } finally {
             if (check && Directory.Exists(folder)) {

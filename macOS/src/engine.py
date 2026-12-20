@@ -1,20 +1,69 @@
-"""Lumen's single-request mail worker. The app supplies credentials via a private pipe."""
+"""Buddha Mail's single-request mail worker. The app supplies credentials via a private pipe."""
 import base64, datetime, email, email.policy, email.utils, hashlib, html.parser
 import imaplib, json, mimetypes, os, re, smtplib, socket, ssl, sys, time
 from email.message import EmailMessage
 from pathlib import Path
 from urllib.parse import urlparse
 
+# Isolated Python omits the worker script directory. Only bundle-local modules belong here.
+if __name__ == "__main__":
+    sys.path.append(str(Path(__file__).resolve().parent))
+from mail_html import format_message, web_url
+
 CTX = ssl.create_default_context()
 MAILBOXES = {'Inbox':'INBOX', 'Sent':'Sent Messages', 'Archive':'Archive', 'Trash':'Deleted Messages', 'Junk':'Junk', 'Drafts':'Drafts'}
 MAX_MESSAGE = 34*1024*1024
 class Problem(Exception): pass
 
-def safe_url(url):
-    try:
-        p=urlparse(url)
-        return p.scheme.lower() in ('https','http') and bool(p.hostname) and not p.username and not p.password
-    except ValueError: return False
+IMAP_MESSAGES = {
+    'auth-rejected': 'iCloud rejected the saved sign-in.',
+    'password-expired': 'iCloud reported that the app-specific password expired.',
+    'imap-throttled': 'iCloud is limiting sign-in attempts.',
+    'imap-unavailable': 'The iCloud mail server reported that it is temporarily unavailable.',
+    'imap-session-lost': 'The connection to iCloud ended during the mail request.',
+    'imap-connect-failed': 'Buddha Mail could not establish a secure connection to iCloud Mail.',
+    'imap-protocol-error': 'iCloud returned an unexpected IMAP response.',
+}
+
+class ConnectionProblem(Problem):
+    def __init__(self, code, phase):
+        self.code = code
+        self.phase = phase
+        super().__init__(IMAP_MESSAGES[code])
+
+def imap_problem(error, phase):
+    # imaplib decorates some protocol errors. Only classify a leading response
+    # code or known message prefix. The worker sends only fixed messages.
+    text = str(error)[:1000]
+    text = re.sub(r"""^(?:command: [A-Z_-]+ => |invalid greeting: \* (?:BYE|NO|BAD) |[A-Z_-]+ command error: BAD \[b['"])""", '', text)
+    token = re.match(r'^\[([A-Z][A-Z0-9-]*)(?: [^\]]*)?\]', text, re.I)
+    token, text = (token[1].upper() if token else ''), text.casefold()
+    if token in ('THROTTLED', 'RATELIMIT', 'RATE-LIMIT', 'TOOMANYCONNECTIONS') or (
+        phase != 'mailbox' and (token == 'LIMIT' or text.startswith((
+            'too many connections', 'too many login attempts', 'rate limit exceeded', 'login rate limit exceeded'
+        )))
+    ):
+        code = 'imap-throttled'
+    elif token in ('UNAVAILABLE', 'TEMPFAIL') or text.startswith((
+        'server unavailable', 'service unavailable', 'temporarily unavailable'
+    )):
+        code = 'imap-unavailable'
+    elif phase == 'login' and token == 'EXPIRED':
+        code = 'password-expired'
+    elif phase == 'login' and (token == 'AUTHENTICATIONFAILED' or (
+        not token and not isinstance(error, imaplib.IMAP4.abort) and
+        re.match(r'^(?:authentication failed|invalid credentials|invalid login credentials)(?:[.!]|$)', text)
+    )):
+        code = 'auth-rejected'
+    elif isinstance(error, imaplib.IMAP4.abort) or (phase != 'connect' and isinstance(error, OSError)):
+        code = 'imap-session-lost'
+    elif isinstance(error, OSError):
+        code = 'imap-connect-failed'
+    else:
+        code = 'imap-protocol-error'
+    return ConnectionProblem(code, phase)
+
+safe_url = web_url
 
 class Reader(html.parser.HTMLParser):
     """Produce text and explicit links. Never render a sender's HTML in the app."""
@@ -84,7 +133,9 @@ def from_snapshot(m,folder):
         flagged=m.get('is_flagged',False),partial=bool(m.get('body_truncated') or not text),
         files=[{'name':a.get('filename') or 'Attachment','size':a.get('size') or a.get('size_bytes') or 0} for a in (m.get('attachments') or []) if not a.get('is_inline')])
 def guard(result):
-    if result[0]!='OK':raise Problem('iCloud declined the request. Refresh the mailbox and try again.')
+    if result[0]!='OK':
+        response=next((item for item in result[1] or [] if isinstance(item, bytes)),b'')
+        raise imap_problem(imaplib.IMAP4.error(response.decode('utf-8','replace')), 'mailbox')
     return result[1]
 def quote(s):return '"'+s.replace('\\','\\\\').replace('"','\\"')+'"'
 def decode_mailbox(raw):
@@ -106,13 +157,21 @@ def display_boxes(folders):
         if wire not in seen:
             result.append(name);seen.add(wire)
     return result
-def login(user,pw):
-    im=imaplib.IMAP4_SSL('imap.mail.me.com',993,ssl_context=CTX,timeout=24)
-    try:im.login(user,pw)
-    except imaplib.IMAP4.error:
-        try: im.login(user.split('@')[0],pw)
-        except imaplib.IMAP4.error: raise Problem('Apple could not sign in. Check your iCloud Mail address and app-specific password.')
-    im.capabilities=tuple(b.decode('ascii','ignore').upper() for b in guard(im.capability())[0].split())
+def login(user,pw,username_mode='full'):
+    try:
+        im=imaplib.IMAP4_SSL('imap.mail.me.com',993,ssl_context=CTX,timeout=24)
+    except (imaplib.IMAP4.error,OSError) as error:
+        raise imap_problem(error,'connect') from None
+    try:
+        username=user.split('@',1)[0] if username_mode=='short' else user
+        im.login(username,pw)
+        im.capabilities=tuple(b.decode('ascii','ignore').upper() for b in guard(im.capability())[0].split())
+    except (imaplib.IMAP4.error,OSError,ConnectionProblem) as error:
+        try:im.shutdown()
+        except OSError:pass
+        if isinstance(error,ConnectionProblem):raise
+        phase='mailbox' if im.state=='AUTH' else 'login'
+        raise imap_problem(error,phase) from None
     return im
 def boxes(im):
     found={}
@@ -152,22 +211,81 @@ def rawparts(m):
             data=part.get_payload(decode=True) or b''
             result.append(({'name':name or 'Attachment','size':len(data),'index':len(result)},data))
     return result
-def parse(raw,flags,folder,uid,valid,partial=False):
+SNOOZE_PREFIX = '$LumenSnooze-v1-'
+
+def snooze_states(flags):
+    flag_list = re.search(rb'\bFLAGS[ ]*\(([^)]*)\)', flags, re.I)
+    if not flag_list:
+        return []
+    states = []
+    for keyword in flag_list[1].split():
+        parts = re.fullmatch(rb'\$LumenSnooze-v1-([0-9]{1,13})-([0-9]{1,10})', keyword, re.I)
+        if parts:
+            revision, wake = map(int, parts.groups())
+            if 0 < revision <= 9_999_999_999_999 and wake <= 4_102_444_800:
+                states.append((revision, wake, f'{SNOOZE_PREFIX}{revision}-{wake}'))
+    return sorted(states)
+
+def snooze_flags(im, uid):
+    rows = guard(im.uid('FETCH', uid, '(UID FLAGS)'))
+    for row in rows:
+        if isinstance(row, bytes) and re.search(rb'\bUID '+uid.encode()+rb'\b', row, re.I):
+            if b'\\deleted' not in row.lower() and re.search(rb'\bFLAGS[ ]*\(', row, re.I):
+                return snooze_states(row)
+    raise Problem('This message moved. Refresh Inbox.')
+
+def set_snooze(im, uid, wake, only_if_unset=False):
+    if type(wake) is not int or (wake != 0 and not time.time() < wake <= 4_102_444_800):
+        raise Problem('Choose a future time to snooze this message.')
+    old = snooze_flags(im, uid)
+    if only_if_unset and old:
+        return old[-1][2]
+    revision = max(int(time.time()*1000), old[-1][0] + 1 if old else 1)
+    keyword = f'{SNOOZE_PREFIX}{revision}-{wake}'
+    guard(im.uid('STORE',uid,'+FLAGS.SILENT',f'({keyword})'))
+    confirmed = snooze_flags(im, uid)
+    if not confirmed or confirmed[-1][0] < revision:
+        raise Problem('iCloud Mail didn’t save the snooze. Refresh and try again.')
+    current = confirmed[-1][2]
+    obsolete = [state[2] for state in old if state[2] != current]
+    if obsolete:
+        try:guard(im.uid('STORE',uid,'-FLAGS.SILENT','('+' '.join(obsolete)+')'))
+        except Exception:pass
+    return current
+
+def parse(raw,flags,folder,uid,valid,partial=False,*,format_body=True):
     m=email.message_from_bytes(raw,policy=email.policy.default)
     name,addr=email.utils.parseaddr(headers(m,'From'))
     def addrs(k):return [a for n,a in email.utils.getaddresses([headers(m,k)]) if a]
     date=stamp(headers(m,'Date'));subject=headers(m,'Subject');mid=headers(m,'Message-ID')
-    try: part=m.get_body(preferencelist=('plain','html'))
-    except Exception: part=None
-    text='';links=[]
-    if part:
-        try: source=part.get_content(errors='replace')
-        except Exception:source=(part.get_payload(decode=True) or b'').decode('utf8','replace')
-        if isinstance(source,str):text,links=content(source[:1500000],part.get_content_type()=='text/html')
-    return dict(id=identify(mid,subject,addr,date),name=name or addr.split('@')[0],fromAddr=addr,to=addrs('To'),
+    def body_part(preference):
+        try:return m.get_body(preferencelist=(preference,))
+        except (ValueError, LookupError, RecursionError):return None
+    def decode(part):
+        if part is None:return ''
+        try:return part.get_content(errors='replace')
+        except (ValueError, LookupError, UnicodeError, TypeError):
+            return (part.get_payload(decode=True) or b'').decode('utf8','replace')
+    plain_part, html_part=body_part('plain'),body_part('html')
+    source=decode(plain_part)
+    text,links=content(source[:1500000],False)
+    if not text and html_part is not None:
+        text,links=content(decode(html_part)[:1500000],True)
+    result=dict(id=identify(mid,subject,addr,date),name=name or addr.split('@')[0],fromAddr=addr,to=addrs('To'),
         replyTo=addrs('Reply-To'),cc=addrs('Cc'),mid=mid,date=date,subject=subject,body=text[:500000],links=links,
         read=b'\\seen' in flags.lower(),flagged=b'\\flagged' in flags.lower(),partial=partial,box=folder,uid=uid,valid=valid,
         files=[f for f,d in rawparts(m)],listMail=bool(headers(m,'List-Unsubscribe') or headers(m,'List-ID')))
+    result['htmlAvailable']=html_part is not None
+    snooze = snooze_states(flags) if folder == 'Inbox' else []
+    result['snoozeKeyword'] = snooze[-1][2] if snooze else None
+    if format_body and not partial and html_part is not None:
+        try:
+            rich=format_message(decode(html_part),m,html_part)
+            if rich and rich['body']:result['rich']=rich
+        except (ValueError, LookupError, AssertionError, RecursionError):
+            pass
+    return result
+
 def read_batch(im,folder,uids,valid):
     if not uids:return []
     seq=','.join(map(str,uids))
@@ -178,7 +296,7 @@ def read_batch(im,folder,uids,valid):
         info,raw=row
         if b'\\deleted' in info.lower():continue
         uid=int(re.search(rb'\bUID (\d+)',info)[1]);size=int(re.search(rb'RFC822.SIZE (\d+)',info)[1])
-        result.append(parse(raw,info,folder,uid,valid,len(raw)<size))
+        result.append(parse(raw,info,folder,uid,valid,len(raw)<size,format_body=False))
     return result
 def page(im,folders,p):
     box=p['box'];count,valid=select(im,folders,box,expected=p.get('valid'))
@@ -248,6 +366,12 @@ def batch(im,folders,p):
             else:
                 valid=selected[1]
                 if expected is not None and str(expected)!=valid:raise Problem('The mailbox changed. Refresh before continuing.')
+            if p['op']=='snooze':
+                if box != 'Inbox' or folders[box] != 'INBOX':
+                    raise Problem('Snooze is available in Inbox.')
+                keyword = set_snooze(im, uid, item.get('wake'), item.get('onlyIfUnset') is True)
+                results.append({'ok':True,'snoozeKeyword':keyword})
+                continue
             meta=guard(im.uid('FETCH',uid,'(UID FLAGS)'))
             info=next((row for row in meta if isinstance(row,bytes) and re.search(rb'\bUID '+uid.encode()+rb'\b',row)),None)
             if not info:raise Problem('Message no longer in this mailbox. Refresh to update.')
@@ -326,13 +450,13 @@ def request(p):
     action=p['action']
     if action=='snapshot':return [from_snapshot(m,p['box']) for m in p['messages']]
     user=p['user'];pw=p['password']
-    im=login(user,pw)
+    im=login(user,pw,p.get('imapUsernameMode','full'))
     try:
         folders=boxes(im)
         if action=='page':return page(im,folders,p)
         if action=='send':return send(im,folders,user,pw,p)
         if action=='batch':
-            if p.get('op') not in ('move','read'):raise Problem('Unknown batch operation.')
+            if p.get('op') not in ('move','read','snooze'):raise Problem('Unknown batch operation.')
             return batch(im,folders,p)
         if action not in ('file','open','move','read','star'):raise Problem('Unknown action.')
         _,valid=select(im,folders,p['box'],action in ('move','read','star'),p['valid'])
@@ -342,10 +466,19 @@ def request(p):
         try:im.logout()
         except Exception:pass
 
-if __name__=='__main__':
-    try:result={'result':request(json.load(sys.stdin))}
-    except Problem as err:result={'error':str(err)}
-    except (OSError,ssl.SSLError,imaplib.IMAP4.abort):result={'error':'Could not reach iCloud securely. Check your connection and retry.'}
-    except Exception:result={'error':'iCloud could not complete this request. Refresh and try again.'}
-    print(json.dumps(result,ensure_ascii=True,separators=(',',':')))
+def response(p):
+    try:return {'result':request(p)}
+    except ConnectionProblem as error:
+        return {'error':str(error),'code':error.code,'phase':error.phase}
+    except Problem as error:
+        return {'error':str(error)}
+    except (imaplib.IMAP4.error,OSError) as error:
+        failure=imap_problem(error,'mailbox')
+        return {'error':str(failure),'code':failure.code,'phase':failure.phase}
+    except Exception:
+        return {'error':'iCloud could not complete this request. Refresh and try again.'}
 
+if __name__=='__main__':
+    try: result=response(json.load(sys.stdin))
+    except (ValueError,TypeError): result={'error':'Invalid mail request.'}
+    print(json.dumps(result,ensure_ascii=True,separators=(',',':')))

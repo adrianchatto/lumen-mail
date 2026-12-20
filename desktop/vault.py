@@ -33,6 +33,7 @@ class Vault:
     def __init__(self):
         base = os.environ['LOCALAPPDATA'] if sys.platform == 'win32' else os.getenv(
             'XDG_DATA_HOME', str(Path.home() / '.local/share'))
+        # Keep both the original vault path and keyring lookup attributes across upgrades.
         self.file = Path(base) / 'lumen-mail' / 'profile.sealed'
         self.fernet = None
 
@@ -45,7 +46,7 @@ class Vault:
             key = result.stdout.strip()
             if not key and not self.file.exists():
                 key = Fernet.generate_key()
-                subprocess.run(['/usr/bin/secret-tool', 'store', '--label=Lumen Mail', *attrs],
+                subprocess.run(['/usr/bin/secret-tool', 'store', '--label=Buddha Mail', *attrs],
                                input=key, capture_output=True, timeout=90, check=True)
             self.fernet = Fernet(key)
         return self.fernet
@@ -58,7 +59,7 @@ class Vault:
             data = dpapi(blob, False) if sys.platform == 'win32' else self.cipher().decrypt(blob)
             return json.loads(data)
         except Exception as e:
-            raise RuntimeError('Unable to unlock Lumen. Unlock your desktop keyring or sign in with the original OS user.') from e
+            raise RuntimeError('Unable to unlock Buddha Mail. Unlock your desktop keyring or sign in with the original OS user.') from e
 
     def save(self, payload):
         raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')

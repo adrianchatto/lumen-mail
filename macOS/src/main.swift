@@ -8,6 +8,7 @@ typealias Reply = (Any?,String?) -> Void
 let fm = FileManager.default
 let resources = Bundle.main.resourceURL!
 let ui = resources.appendingPathComponent("ui")
+// Preserve the original profile path, service IDs, and preferences across the rename.
 let cacheDir = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Lumen Mail")
 // An independent profile for a fresh import. Never reuse another profile's
 // Keychain entries or overwrite its encrypted cache.
@@ -21,6 +22,67 @@ struct Failure: LocalizedError {
     let message: String
     init(_ s:String) { message=s }
     var errorDescription: String? { message }
+}
+struct MailFailure: LocalizedError {
+    let code:String
+    let phase:String
+    let message:String
+    var errorDescription:String? { message }
+    var pausesMailbox:Bool { ["auth-rejected","password-expired","imap-throttled"].contains(code) }
+    var response:Dict { ["connectionFailure":code,"phase":phase,"message":message] }
+}
+enum IMAPUsername:String {
+    case full, short
+
+    static func saved(in defaults:UserDefaults, key:String) -> Self {
+        defaults.string(forKey:key).flatMap(Self.init(rawValue:)) ?? .full
+    }
+
+    func save(in defaults:UserDefaults, key:String) {
+        defaults.set(rawValue,forKey:key)
+    }
+}
+let imapUsernameKey="IMAPUsernameMode."+vaultID
+
+struct IMAPLoginGate {
+    private var session:UUID?
+    private var pause:MailFailure?
+    private var rejected=Set<IMAPUsername>()
+
+    mutating func authorize(_ mode:IMAPUsername,session token:UUID,explicit:Bool) throws {
+        if session != token {
+            session=token
+            didSucceed()
+        }
+        if let pause, !explicit || pause.code != "auth-rejected" || rejected.contains(mode) {throw pause}
+    }
+
+    mutating func record(_ failure:MailFailure,mode:IMAPUsername) {
+        guard failure.pausesMailbox else {return}
+        pause=failure
+        if failure.code=="auth-rejected" {rejected.insert(mode)}
+    }
+
+    mutating func didSucceed() {
+        pause=nil
+        rejected.removeAll()
+    }
+}
+func replyFailure(_ error:Error,_ reply:@escaping Reply) {
+    if let mail=error as? MailFailure {reply(mail.response,nil)}
+    else {reply(nil,error.localizedDescription)}
+}
+func reconnectMailAddress(saved:String,entered:String) throws -> String {
+    let address=entered.lowercased().trimmingCharacters(in:.whitespacesAndNewlines)
+    guard address.range(of:#"^[^@\s]+@(icloud|me|mac)\.com$"#,options:.regularExpression) != nil else {
+        throw Failure("Enter your primary iCloud Mail address.")
+    }
+    let originalName=saved.split(separator:"@",maxSplits:1).first?.lowercased()
+    let enteredName=address.split(separator:"@",maxSplits:1).first?.lowercased()
+    guard saved.isEmpty || originalName==enteredName else {
+        throw Failure("Use the primary address for this same iCloud Mail account. To connect a different account, use a separate profile.")
+    }
+    return address
 }
 func item(_ name:String)->Dict {
     return [kSecClass as String:kSecClassGenericPassword,
@@ -38,7 +100,7 @@ func putSecret(_ name:String,_ data:Data?) throws {
     let q=item(name)
     if let d=data {
         var entry=q;entry[kSecValueData as String]=d
-        entry[kSecAttrLabel as String]=(fresh ? "Lumen Mail · Profile 2 · " : "Lumen Mail · ")+name
+        entry[kSecAttrLabel as String]=(fresh ? "Buddha Mail · Profile 2 · " : "Buddha Mail · ")+name
         var code=SecItemAdd(entry as CFDictionary,nil)
         if code==errSecDuplicateItem { code=SecItemUpdate(q as CFDictionary,[kSecValueData as String:d] as CFDictionary) }
         guard code==errSecSuccess else { throw Failure("Could not save to your login Keychain.") }
@@ -89,7 +151,7 @@ if CommandLine.arguments.dropFirst().first=="--import" {
 func worker(_ request: Dict) throws -> Any {
     let task=Process(), input=Pipe(), output=Pipe()
     #if PORTABLE
-    task.executableURL=Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("LumenEngine")
+    task.executableURL=Bundle.main.executableURL!.deletingLastPathComponent().appendingPathComponent("BuddhaEngine")
     task.environment=["LC_CTYPE":"UTF-8","PATH":"/usr/bin:/bin"]
     #else
     task.executableURL=URL(fileURLWithPath:"/usr/bin/python3")
@@ -103,7 +165,12 @@ func worker(_ request: Dict) throws -> Any {
     let result=output.fileHandleForReading.readDataToEndOfFile()
     task.waitUntilExit()
     guard task.terminationStatus==0,let envelope=try? JSONSerialization.jsonObject(with:result) as? Dict else {throw Failure("Mail engine unavailable. Check the app installation.")}
-    if let message=envelope["error"] as? String {throw Failure(message)}
+    if let message=envelope["error"] as? String {
+        if let code=envelope["code"] as? String,let phase=envelope["phase"] as? String {
+            throw MailFailure(code:code,phase:phase,message:message)
+        }
+        throw Failure(message)
+    }
     guard let value=envelope["result"] else {throw Failure("Empty response. Please try again.")}
     return value
 }
@@ -139,6 +206,11 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     var session=UUID()
     var sending=false
     var pendingMail=false
+    var loadingImages=false
+    private let mailQueue=DispatchQueue(label:"com.local.lumenmail.imap",qos:.userInitiated)
+    // Accessed only on mailQueue. A rejected or throttled session must not
+    // authenticate again when already queued reads reach the worker.
+    private var imapGate=IMAPLoginGate()
     var aliases=[String]()
     let organizer=AppleServices()
     func senders(_ state:Dict) -> [String] {
@@ -158,6 +230,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     let verifyOnly=["--check","--check-setup"].contains(CommandLine.arguments.dropFirst().first ?? "")
     let verifySetup=CommandLine.arguments.dropFirst().first=="--check-setup"
     let reportReady=CommandLine.arguments.dropFirst().first=="--report-ready"
+    let reconnectOnLaunch=CommandLine.arguments.contains("--reconnect")
     var qa=false
     func menu() {
         let menu=NSMenu();NSApp.mainMenu=menu
@@ -170,7 +243,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
                 if action=="shortcut:" {b.target=self}
             }
         }
-        section("Lumen Mail",[("About Lumen Mail","orderFrontStandardAboutPanel:",""),("Settings…","shortcut:",","),("","",""),("Hide Lumen Mail","hide:","h"),("Quit Lumen Mail","terminate:","q")])
+        section("Buddha Mail",[("About Buddha Mail","orderFrontStandardAboutPanel:",""),("Settings…","shortcut:",","),("","",""),("Hide Buddha Mail","hide:","h"),("Quit Buddha Mail","terminate:","q")])
         section("Mail",[("New Message","shortcut:","n"),("Search","shortcut:","k"),("Refresh","shortcut:","r"),("Close","performClose:","w")])
         section("Edit",[("Undo","undo:","z"),("Redo","redo:","Z"),("","",""),("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","shortcut:","a"),("Find Mail","shortcut:","f")])
         section("Window",[("Minimise","performMiniaturize:","m"),("Zoom","performZoom:","")])
@@ -192,7 +265,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
         let screen=NSScreen.main?.visibleFrame ?? NSRect(x:0,y:0,width:1350,height:860)
         let r=NSRect(x:0,y:0,width:min(1410,screen.width-30),height:min(884,screen.height-38))
         window=Window(contentRect:r,styleMask:[.titled,.closable,.miniaturizable,.resizable,.fullSizeContentView],backing:.buffered,defer:false)
-        window.title="Lumen Mail";window.titleVisibility = .hidden;window.titlebarAppearsTransparent=true
+        window.title="Buddha Mail";window.titleVisibility = .hidden;window.titlebarAppearsTransparent=true
         window.minSize=NSSize(width:935,height:600)
         window.delegate=self
         let c=WKWebViewConfiguration();c.websiteDataStore = .nonPersistent()
@@ -226,7 +299,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
         let script="typeof trackpad === 'function' && !!document.querySelector('[data-do=settings]') && !!document.getElementById('expand') && typeof loaded !== 'undefined' && loaded && !!document.querySelector('.chosen') && !!document.querySelector('.message') && state.rows.length"
         web.evaluateJavaScript(script){result,error in
             if let count=result as? Int, count>0 {
-                print("Verified Lumen 1.2.1, inbox, reader, settings and editor. Loaded \(count) messages.")
+                print("Verified Buddha Mail, inbox, reader, settings and editor. Loaded \(count) messages.")
                 fflush(stdout)
                 if self.verifyOnly {exit(0)}
                 return
@@ -241,7 +314,10 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     }
     func windowShouldClose(_ sender:NSWindow)->Bool {return canClose()}
     func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void) {
-        let allow=action.request.url?.standardizedFileURL==ui.appendingPathComponent("index.html").standardizedFileURL && action.targetFrame?.isMainFrame==true
+        let main = action.targetFrame?.isMainFrame == true
+        let allow = main
+            ? action.request.url?.standardizedFileURL == ui.appendingPathComponent("index.html").standardizedFileURL
+            : action.targetFrame?.isMainFrame == false && action.request.url?.absoluteString == "about:srcdoc"
         decisionHandler(allow ? .allow:.cancel)
     }
     func alert(_ title:String,_ text:String,_ button:String)->NSAlert {
@@ -250,45 +326,81 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
         a.buttons[1].keyEquivalent="\u{1b}"
         return a
     }
-    func connect(_ reply:@escaping Reply) {
-        let a=alert("Connect iCloud Mail","Use an app-specific password from account.apple.com. Lumen stores it in your Mac’s login Keychain. Never enter your regular Apple Account password.","Connect")
+    func connect(_ reply:@escaping Reply,reconnect:Bool=false) {
+        let title=reconnect ? "Reconnect iCloud Mail on this Mac" : "Connect iCloud Mail"
+        let explanation=reconnect
+            ? "Confirm or edit the primary iCloud Mail address for this mailbox, then enter the new Mac-only app-specific password. Buddha Mail keeps the current sign-in until the new one succeeds."
+            : "Use an app-specific password from account.apple.com. Buddha Mail stores it in your Mac’s login Keychain. Never enter your regular Apple Account password."
+        let a=alert(title,explanation,"Connect")
         let view=NSView(frame:NSRect(x:0,y:0,width:335,height:72))
         let address=NSTextField(frame:NSRect(x:0,y:42,width:335,height:26))
-        address.placeholderString="iCloud Mail address";address.stringValue=user;address.isEditable=user.isEmpty
+        address.placeholderString="Primary iCloud Mail address";address.stringValue=user;address.isEditable=reconnect || user.isEmpty
         let password=NSSecureTextField(frame:NSRect(x:0,y:5,width:335,height:26))
         password.placeholderString="App-specific password"
         view.addSubview(address);view.addSubview(password)
         address.nextKeyView=password;a.accessoryView=view
-        a.window.initialFirstResponder=user.isEmpty ? address:password
+        a.window.initialFirstResponder=reconnect || user.isEmpty ? address:password
         a.beginSheetModal(for:window) { code in
             guard code == .alertFirstButtonReturn else {reply(false,nil);return}
-            let addr=address.stringValue.lowercased().trimmingCharacters(in:.whitespacesAndNewlines)
+            let addr:String
+            do {
+                addr = reconnect
+                    ? try reconnectMailAddress(saved:self.user,entered:address.stringValue)
+                    : address.stringValue.lowercased().trimmingCharacters(in:.whitespacesAndNewlines)
+            } catch {
+                password.stringValue=""
+                replyFailure(error,reply)
+                return
+            }
             let pw=password.stringValue.trimmingCharacters(in:.whitespacesAndNewlines)
             password.stringValue=""
             guard addr.range(of:"^[^@\\s]+@(icloud|me|mac)\\.com$",options:.regularExpression) != nil,
                   pw.range(of:"^[A-Za-z0-9]{4}(-?[A-Za-z0-9]{4}){3}$",options:.regularExpression) != nil else {
                 reply(nil,"Enter your iCloud address and a 16-character app-specific password from Apple.");return
             }
-            DispatchQueue.global(qos:.userInitiated).async {
+            self.mailQueue.async {
                 do {
-                    let page=try worker(["user":addr,"password":pw,"action":"page","box":"Inbox","limit":50])
+                    let mode:IMAPUsername=reconnect ? .full : IMAPUsername.saved(in:.standard,key:imapUsernameKey)
+                    let page=try worker(["user":addr,"password":pw,"action":"page","box":"Inbox","limit":50,
+                                         "imapUsernameMode":mode.rawValue])
                     DispatchQueue.main.async {
                         do {
                             try putSecret("iCloud · "+addr,Data(pw.utf8))
                             self.pass=pw;self.user=addr;self.session=UUID()
-                            reply(["user":addr,"page":page],nil)
+                            mode.save(in:.standard,key:imapUsernameKey)
+                            reply(["user":addr,"page":page,"usernameMode":mode.rawValue],nil)
                         } catch {reply(nil,error.localizedDescription)}
                     }
-                } catch { DispatchQueue.main.async {reply(nil,error.localizedDescription)} }
+                } catch { DispatchQueue.main.async {replyFailure(error,reply)} }
             }
         }
     }
-    func request(_ p:Dict,_ reply:@escaping Reply) {
+    func request(_ p:Dict,_ reply:@escaping Reply,alternate:IMAPUsername?=nil) {
         let token=session
         var req=p;req["user"]=user;req["password"]=pass
         let data=req
-        DispatchQueue.global(qos:.userInitiated).async {
-            let result=Result {try worker(data)}
+        mailQueue.async {
+            let result=Result {
+                guard DispatchQueue.main.sync(execute:{token==self.session}) else {throw Failure("Account disconnected.")}
+                let saved=IMAPUsername.saved(in:.standard,key:imapUsernameKey)
+                try self.imapGate.authorize(alternate ?? saved,session:token,explicit:alternate != nil)
+                if alternate == saved {throw Failure("That username format is already selected.")}
+                let mode=alternate ?? saved
+                var request=data;request["imapUsernameMode"]=mode.rawValue
+                do {
+                    let value=try worker(request)
+                    self.imapGate.didSucceed()
+                    if p["action"] as? String=="page",var page=value as? Dict {
+                        mode.save(in:.standard,key:imapUsernameKey)
+                        page["usernameMode"]=mode.rawValue
+                        return page as Any
+                    }
+                    return value
+                } catch let failure as MailFailure {
+                    self.imapGate.record(failure,mode:mode)
+                    throw failure
+                }
+            }
             DispatchQueue.main.async {
                 if p["action"] as? String=="send" {self.sending=false}
                 guard token==self.session else {reply(nil,"Account disconnected.");return}
@@ -303,7 +415,7 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
                             catch {reply(nil,error.localizedDescription)}
                         }
                     } else {reply(value,nil)}
-                } catch {reply(nil,error.localizedDescription)}
+                } catch {replyFailure(error,reply)}
             }
         }
     }
@@ -330,8 +442,10 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
                 }
                 aliases=senders(state);state["aliases"]=aliases
                 user=state["user"] as? String ?? ""
-                if !verifyOnly, !user.isEmpty, let password=try secret("iCloud · "+user) {pass=String(data:password,encoding:.utf8) ?? ""}
+                if !verifyOnly, !reconnectOnLaunch, !user.isEmpty, let password=try secret("iCloud · "+user) {pass=String(data:password,encoding:.utf8) ?? ""}
                 ready=true;state["connected"] = !pass.isEmpty && !verifyOnly
+                state["reconnectMode"]=reconnectOnLaunch
+                state["usernameMode"]=IMAPUsername.saved(in:.standard,key:imapUsernameKey).rawValue
                 if verifyOnly || reportReady {DispatchQueue.main.asyncAfter(deadline:.now()+0.25){self.verifyUI()}}
                 reply(state,nil);return
             }
@@ -351,10 +465,28 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
                 reply(true,nil)
             case "link":
                 guard let text=p["url"] as? String,let u=URL(string:text), ["https","http"].contains(u.scheme?.lowercased() ?? ""),let host=u.host,u.user==nil,u.password==nil else {throw Failure("Unsafe link blocked.")}
-                if ["https://account.apple.com/","https://www.icloud.com/mail/"].contains(text) {reply(NSWorkspace.shared.open(u),nil);return}
+                guard !host.isEmpty, text.utf8.count <= 6000,
+                      text.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil,
+                      !text.contains("\\") else {throw Failure("Unsafe link blocked.")}
                 let a=alert("Open \(host)?","This link from a message will open in your browser.\n\n"+String(text.prefix(250)),"Open Link")
                 a.beginSheetModal(for:window){r in reply(r == .alertFirstButtonReturn && NSWorkspace.shared.open(u),nil)}
-            case "connect":connect(reply)
+            case "accountLink":
+                let url = p["apple"] as? Bool == true ? "https://account.apple.com/" : "https://www.icloud.com/mail/"
+                reply(NSWorkspace.shared.open(URL(string: url)!),nil)
+            case "mailImages":
+                guard !loadingImages, let urls=p["urls"] as? [String], !urls.isEmpty, urls.count<=24 else {
+                    throw Failure("Unable to load these images. Try again.")
+                }
+                loadingImages=true
+                Task { @MainActor in
+                    let images = await MailImages.load(urls)
+                    self.loadingImages=false
+                    reply(images,nil)
+                }
+            case "connect":connect(reply,reconnect:reconnectOnLaunch)
+            case "reconnect":
+                guard !sending && !pendingMail else {throw Failure("Wait for mailbox updates to finish.")}
+                connect(reply,reconnect:true)
             case "disconnect":
                 guard !sending && !pendingMail else {throw Failure("Wait for mailbox updates to finish.")}
                 let a=alert("Disconnect iCloud?","Remove the saved app-specific password. Messages and drafts will stay on this Mac for offline reading.","Disconnect")
@@ -376,6 +508,12 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
                     }
                     reply(selected,nil)
                 }
+            case "tryUsername":
+                guard !pass.isEmpty, !sending, !pendingMail,
+                      let raw=p["mode"] as? String, let mode=IMAPUsername(rawValue:raw) else {
+                    throw Failure("Wait for mailbox updates to finish before trying another username.")
+                }
+                request(["action":"page","box":"Inbox","limit":50],reply,alternate:mode)
             case "batch","send","page","read","star","open","file","move":
                 guard !pass.isEmpty else {throw Failure("Connect to iCloud Mail to continue.")}
                 p.removeValue(forKey:"paths")

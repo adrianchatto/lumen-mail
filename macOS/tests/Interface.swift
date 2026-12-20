@@ -16,7 +16,59 @@ extension App {
         }
         return ["user":"demo@example.org","rows":rows,"aliases":["other@example.org"],"boxes":["Inbox","Archive","Work/Projects & Design"]]
     }
+    func testIMAPUsernamePolicy() {
+        let domain="Lumen.IMAPUsername.QA."+UUID().uuidString
+        let prefs=UserDefaults(suiteName:domain)!
+        defer {prefs.removePersistentDomain(forName:domain)}
+        let preference="username"
+        let profile=UUID()
+        let rejected=MailFailure(code:"auth-rejected",phase:"login",message:"Synthetic rejection")
+        let limited=MailFailure(code:"imap-throttled",phase:"login",message:"Synthetic limit")
+        var gate=IMAPLoginGate()
+        func allows(_ mode:IMAPUsername,_ profile:UUID,_ explicit:Bool) -> Bool {
+            do {try gate.authorize(mode,session:profile,explicit:explicit);return true}
+            catch {return false}
+        }
+        precondition(IMAPUsername.saved(in:prefs,key:preference) == .full)
+        precondition(allows(.full,profile,false))
+        gate.record(rejected,mode:.full)
+        precondition(!allows(.full,profile,false) && !allows(.short,profile,false))
+        precondition(!allows(.full,profile,true) && allows(.short,profile,true))
+        precondition(IMAPUsername.saved(in:prefs,key:preference) == .full)
+        gate.record(rejected,mode:.short)
+        precondition(!allows(.full,profile,true) && !allows(.short,profile,true))
+        let newProfile=UUID()
+        precondition(allows(.full,newProfile,false))
+        gate.record(limited,mode:.full)
+        precondition(!allows(.full,newProfile,false) && !allows(.short,newProfile,true))
+        let later=UUID()
+        precondition(allows(.full,later,false))
+        gate.record(rejected,mode:.full)
+        precondition(allows(.short,later,true))
+        gate.didSucceed()
+        IMAPUsername.short.save(in:prefs,key:preference)
+        let reopened=UserDefaults(suiteName:domain)!
+        precondition(IMAPUsername.saved(in:reopened,key:preference) == .short)
+        precondition(allows(IMAPUsername.saved(in:reopened,key:preference),later,false))
+        precondition(IMAPUsername.saved(in:reopened,key:"Other profile") == .full)
+        print("IMAP full default, explicit alternative, retry limits and per-profile persistence passed")
+    }
+    func testReconnectAddress() {
+        do {
+            let address=try reconnectMailAddress(saved:"sample@me.com",entered:" SAMPLE@iCloud.com ")
+            precondition(address=="sample@icloud.com")
+        } catch {preconditionFailure("A matching legacy iCloud alias was rejected")}
+        for address in ["other@icloud.com","sample@example.invalid"] {
+            do {
+                _=try reconnectMailAddress(saved:"sample@me.com",entered:address)
+                preconditionFailure("An unrelated account was accepted")
+            } catch {}
+        }
+        print("Editable reconnect address accepts legacy aliases and rejects unrelated mailboxes")
+    }
     func startTests() {
+        testReconnectAddress()
+        testIMAPUsernamePolicy()
         do {
             let sample="Line 1\n<test> \"quoted\" · ☀"
             let response=try AppleServices.invokeNotes(["probe",sample])
@@ -46,7 +98,9 @@ extension App {
     }
     func waitForMailbox(){
         web.evaluateJavaScript("typeof loaded !== 'undefined' && loaded && !!document.querySelector('.chosen')") { result,err in
-            if (result as? Bool)==true { self.capture("inbox"){ self.runTests() } }
+            if (result as? Bool)==true {
+                if CommandLine.arguments.contains("--formatted-only") { self.testFormattedMail() }
+                else { self.capture("inbox"){ self.runTests() } } }
             else {DispatchQueue.main.asyncAfter(deadline:.now()+0.25){self.waitForMailbox()}}
         }
     }
@@ -67,7 +121,20 @@ extension App {
         ok(loaded&&shown.length===7,'Boot');ok(document.querySelectorAll('.group').length===3,'Smart groups');
         hit('all');ok(!state.smart,'All mail');hit('smart');hit('filter');hit('filter-Unread');ok(shown.length===4,'Unread filter');hit('filter-All');
         hit('pin');ok(isPin(current()),'Pin');hit('nav-Pins');ok(shown.length===1,'Pinned view');hit('nav-Inbox');hit('pin');
-        hit('snooze');hit('later-1');ok(shown.length===6,'Snooze');hit('nav-Snoozed');hit('snooze');hit('nav-Inbox');
+        hit('snooze');hit('later-1');ok(shown.length===7&&$('toast').textContent.includes('Reconnect'),'Disconnected snooze blocked');
+        const originalApi=api;
+        api=async(action,p)=>{
+          if(action==='batch'&&p.op==='snooze'){
+            const {wake}=p.items[0];
+            return {results:[{ok:true,snoozeKeyword:wake?'$LumenSnooze-v1-123-'+wake:''}]};
+          }
+          return originalApi(action,p);
+        };
+        const toSnooze=current();
+        toSnooze.uid=55;toSnooze.valid='42';selected=key(toSnooze);connected=true;
+        hit('snooze');await run('later-1');ok(shown.length===6&&sleepy(toSnooze),'Snooze');
+        hit('nav-Snoozed');await run('snooze');ok(!sleepy(toSnooze),'Unsnooze');
+        api=originalApi;connected=false;hit('nav-Inbox');
         hit('archive');ok(!$('overlay').hidden&&shown.length===7,'Disconnected archive blocked');hit('close');
         $('search').value='Marcus';$('search').dispatchEvent(new Event('input'));ok(shown.length===1&&current().name==='Marcus Tan','Search');hit('nav-Inbox');
         const start=()=>{const r=document.querySelector('.row').getBoundingClientRect();trackpad('begin',r.left+67,r.top+32)};
@@ -253,6 +320,13 @@ extension App {
         integrate('Inbox',page([held]));render();
         ok(inboxGoal()&&document.querySelector('.zero-review').textContent.includes('1 new domain'),'Review count stays visible');
         integrate('Inbox',page([]));render();ok(inboxGoal(),'Clear after sync');
+        ok(artwork.length===2,'Two Buddha Mail illustrations');
+        for(const index of [2,-1,'constructor',null]) {
+          state.zeroArt={index,clear:true};render();
+          ok([0,1].includes(state.zeroArt.index),'Legacy image index reset');
+          ok(document.querySelector('.zero-art').getAttribute('src')===artwork[state.zeroArt.index][0],'New illustration selected');
+        }
+        ok(document.querySelector('.inbox-zero h2').textContent==='Inbox zero. Inner peace.','Buddha Mail tagline');
         const first=state.zeroArt.index;
         busy=true;render();ok(!inboxGoal(),'Pending changes do not count');busy=false;
         for(let i=0;i<10;i++){
@@ -266,14 +340,177 @@ extension App {
           ok(inboxGoal()&&old!==state.zeroArt.index,'No immediate repetition');
         }
         for(const [name] of artwork){const img=new Image();img.src=name;await img.decode();ok(img.naturalWidth>1000,'Local artwork '+name)}
+        const original=api;
+        api=async(action,p)=>{
+          if(action==='batch'&&p.op==='snooze')return {results:[{ok:true,snoozeKeyword:'$LumenSnooze-v1-123-'+p.items[0].wake}]};
+          return original(action,p);
+        };
+        const last={...message,uid:12,valid:'56'};
+        integrate('Inbox',page([last]));render();await later(current(),1);
+        ok(!busy&&!!document.querySelector('.zero-art'),'Snoozing the last message immediately shows zero');
+        api=original;integrate('Inbox',page([]));state.zeroArt={index:0,clear:true};render();$('toast').hidden=true;
         await document.querySelector('.zero-art').decode();
-        return 'Inbox Zero eligibility, three bundled images and rotation passed';
+        return 'Inbox Zero eligibility, two bundled illustrations, legacy preferences and rotation passed';
         """#
         web.callAsyncJavaScript(tests,arguments:[:],in:nil,in:.page){result in
             switch result {
             case .failure(let error): print((error as NSError).userInfo);exit(1)
-            case .success(let answer):print(answer);self.capture("zero"){exit(0)}
+            case .success(let answer):print(answer);self.capture("zero"){self.captureTea()}
             }
         }
     }
+    func captureTea() {
+        let script=#"""
+        state.zeroArt={index:1,clear:true};render();
+        await document.querySelector('.zero-art').decode();
+        """#
+        web.callAsyncJavaScript(script,arguments:[:],in:nil,in:.page){result in
+            if case .failure(let error)=result {print(error);exit(1)}
+            self.capture("zero-tea"){self.testFormattedMail()}
+        }
+    }
+    func testFormattedMail() {
+        window.setContentSize(NSSize(width:960,height:700))
+        let canary=ProcessInfo.processInfo.environment["LUMEN_QA_CANARY"] ?? "http://127.0.0.1:9/fixture.png"
+        let tests=#"""
+        const ok=(c,why)=>{if(!c)throw Error(why)};
+        const pause=()=>new Promise(resolve=>setTimeout(resolve,50));
+        const wait=async(test,why)=>{const until=performance.now()+4500;do{if(test())return;await pause()}while(performance.now()<until);throw Error(why)};
+        const hit=op=>{const button=document.querySelector('[data-do="'+op+'"]');ok(button,op);button.click()};
+        const sample={fromAddr:state.rows.find(row=>domainGate.status(state,row)==='allowed')?.fromAddr||'first@example.org',name:'Synthetic sender',subject:'Synthetic receipt',box:'Inbox',valid:'56',date:Date.now(),to:[],cc:[],files:[],links:[]};
+        const m={...sample,uid:501,id:'formatted-fixture',read:false,flagged:false,partial:true,htmlAvailable:true,body:'Synthetic plain text'};
+        const other={...sample,uid:502,id:'plain-fixture',read:true,partial:false,htmlAvailable:false,body:'Separate plain message'};
+        const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN4mm4EAAOzAX84CMP0AAAAAElFTkSuQmCC';
+        const calls=[];
+        api=async(action,params)=>{
+          calls.push(action);
+          if(action==='open')return {...m,partial:false,read:true,flagged:true,rich:{
+            body:'<table width="640"><tr><td class="receipt">Synthetic formatted receipt</td><td>12 GBP</td></tr></table><a href="#" data-mail-link="https://example.org/">Receipt</a><img data-mail-cid="0" alt="Logo"><img data-mail-image="0" alt="Remote image">',
+            css:'.receipt{color:rgb(12,34,56)}',remote:['https://example.invalid/photo.png'],embedded:[png]
+          }};
+          if(action==='save'){ok(!params.state.rows.some(row=>'rich' in row),'Saved rows contain no HTML');return true}
+          if(action==='mailImages')return [png];
+          throw Error('Unexpected bridge request '+action)
+        };
+        connected=false;offline=false;busy=false;box='Inbox';filter='All';
+        state.rows=[m,other];selected=key(m);connected=true;liveMailReady=true;render();
+        const frame=()=>$('mail-content');
+        const doc=()=>frame()?.contentDocument;
+        const image=()=>doc()?.querySelector('[data-mail-image]');
+        const ready=()=>doc()?.querySelector('.receipt')&&parseFloat(frame().style.height)>10;
+        await wait(ready,'Formatted frame did not load');
+        ok(frame().getAttribute('sandbox')==='allow-same-origin','Frame sandbox');
+        const widths=[frame().clientWidth,doc().documentElement.clientWidth,doc().querySelector('table').getBoundingClientRect().width,$('reader').clientWidth];
+        ok(widths[0]<640&&widths[2]<=widths[0],'Narrow receipt table '+widths);
+        ok(doc().defaultView.getComputedStyle(doc().querySelector('.receipt')).color==='rgb(12, 34, 56)','Message stylesheet');
+        ok(!image().hasAttribute('src')&&!calls.includes('mailImages'),'No automatic remote image request');
+        await wait(()=>doc().querySelector('[data-mail-cid]').naturalWidth===1,'Embedded CID data image');
+        const external=doc().createElement('img');
+        doc().body.append(external);
+        external.src=canary;
+        await wait(()=>external.complete,'External image must finish without loading');
+        ok(external.naturalWidth===0,'Frame CSP must block arbitrary remote image sources');
+        doc().querySelector('a').click();
+        ok(!calls.includes('link'),'Synthetic link clicks cannot open a browser');
+        ok(!m.read&&!m.flagged,'Full fetch preserved flags');
+        hit('mailFormat');
+        ok(!frame()&&document.querySelector('.message').textContent.includes('Synthetic plain text'),'Plain text toggle');
+        hit('mailFormat');await wait(ready,'Restore formatted body');
+        hit('mailImages');
+        await wait(()=>image()?.src?.startsWith('data:image/png'),'Per-message opt-in image');
+        select(key(other));
+        ok(!frame()&&document.querySelector('.message').textContent==='Separate plain message','Plain-only message');
+        select(key(m));await wait(ready,'Return to formatted message');
+        ok(!image().hasAttribute('src')&&calls.filter(op=>op==='mailImages').length===1,'Selection resets remote image permission');
+        let pageCalls=0;
+        api=async(action)=>{if(action==='page')pageCalls++;throw Error('Mock refresh failure')};
+        for(const code of ['auth-rejected','password-expired','imap-throttled']){
+            applyConnectionFailure({connectionFailure:code,phase:'login',message:'Synthetic sign-in result'});
+            ok($('account').textContent.includes(connectionLabels[code]),'Persistent sign-in status '+code);
+            await sync('Inbox','',true);
+            await sync('Inbox','refresh');
+        }
+        ok(pageCalls===0,'Definitive sign-in failures suppress repeated requests');
+        for(const code of ['imap-session-lost','imap-unavailable','imap-connect-failed','imap-protocol-error']){
+            applyConnectionFailure({connectionFailure:code,phase:'connect',message:'Synthetic network result'});
+            ok($('account').textContent.includes(connectionLabels[code]),'Persistent refresh status '+code);
+            await sync('Inbox','',true);
+        }
+        ok(pageCalls===0,'Transient failures suppress automatic retries');
+        await sync('Inbox','refresh');
+        ok(pageCalls===1,'Transient failure allows a deliberate refresh');
+        usernameMode='full';
+        applyConnectionFailure({connectionFailure:'auth-rejected',phase:'login',message:'Synthetic sign-in result'});
+        account();
+        ok(document.querySelector('[data-do=tryUsername]').textContent==='Try short username','Alternate username action');
+        const attempts=[];
+        api=async(action,params)=>{
+            if(action==='save'){
+                ok(!('usernameMode' in params.state),'Username preference stays outside the mailbox cache');
+                return true
+            }
+            attempts.push([action,params.mode]);
+            return {rows:[other],valid:'56',more:false,usernameMode:'short'}
+        };
+        hit('tryUsername');
+        await wait(()=>usernameMode==='short','Successful short choice became the preferred mode');
+        ok(JSON.stringify(attempts)==='[["tryUsername","short"]]','Exactly one explicitly selected short attempt');
+        await sync('Inbox','refresh');
+        ok(attempts.length===2&&attempts[1][0]==='page','Regular refresh uses stored mode through the standard page route');
+        applyConnectionFailure({connectionFailure:'imap-throttled',phase:'login',message:'Synthetic limit'});
+        account();
+        ok(!document.querySelector('[data-do=tryUsername]'),'Throttling hides the alternate action');
+        closeDialog();
+        reconnectMode=true;
+        state.user='sample@me.com';
+        const drafts=state.drafts;
+        const localRules=state.rules;
+        api=async(action)=>{
+            ok(action==='reconnect','Reconnect uses the dedicated native prompt');
+            throw Error('Synthetic new credential rejection');
+        };
+        await login(true);
+        ok(state.user==='sample@me.com'&&state.drafts===drafts&&state.rules===localRules,'Failed reconnect keeps the original profile');
+        const reconnectCalls=[];
+        api=async(action)=>{
+            reconnectCalls.push(action);
+            if(action==='reconnect')return {
+                user:'sample@icloud.com',usernameMode:'full',page:{rows:[other],valid:'56',more:false}
+            };
+            if(action==='save')return true;
+            throw Error('Unexpected additional request');
+        };
+        await login(true);
+        ok(state.user==='sample@icloud.com'&&state.drafts===drafts&&state.rules===localRules,'Successful alias reconnect preserves drafts and rules');
+        ok(JSON.stringify(reconnectCalls)==='["reconnect","save"]','Reconnect uses one refresh and persists the established account');
+        return 'Formatted reader, network policy, unread state, IMAP statuses and Mac reconnect passed';
+        """#
+        web.callAsyncJavaScript(tests,arguments:["canary":canary],in:nil,in:.page){result in
+            switch result {
+            case .failure(let error): print((error as NSError).userInfo);exit(1)
+            case .success(let answer):
+                print(answer)
+                self.capture("formatted"){
+                    if let raw=ProcessInfo.processInfo.environment["LUMEN_QA_POSITIVE"], let url=URL(string:raw) {
+                        let config=WKWebViewConfiguration()
+                        config.websiteDataStore = .nonPersistent()
+                        let browser=WKWebView(frame:self.web.bounds,configuration:config)
+                        browser.load(URLRequest(url:url))
+                        self.verifyNetworkControl(browser)
+                    } else {exit(0)}
+                }
+            }
+        }
+    }
+
+    func verifyNetworkControl(_ browser:WKWebView,_ attempts:Int=25) {
+        guard attempts>0 else {print("Unrestricted WebKit image control did not load.");exit(1)}
+        browser.evaluateJavaScript("document.images[0]?.naturalWidth === 1") {result,_ in
+            if result as? Bool == true {print("Unrestricted WebKit image control loaded.");exit(0)}
+            DispatchQueue.main.asyncAfter(deadline:.now()+0.2) {
+                self.verifyNetworkControl(browser,attempts-1)
+            }
+        }
+    }
+
 }

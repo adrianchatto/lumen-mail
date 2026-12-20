@@ -159,7 +159,7 @@ end lumenrequest
         event.setParam(parameters,forKeyword:keyDirectObject)
         let result=script.executeAppleEvent(event,error:&error)
         if let error=error {
-            if (error[NSAppleScript.errorNumber] as? Int) == -1743 {throw Failure("Allow Lumen Mail to use Notes in System Settings → Privacy & Security → Automation.")}
+            if (error[NSAppleScript.errorNumber] as? Int) == -1743 {throw Failure("Allow Buddha Mail to use Notes in System Settings → Privacy & Security → Automation.")}
             throw Failure((error[NSAppleScript.errorMessage] as? String) ?? "Could not reach Apple Notes.")
         }
         return result

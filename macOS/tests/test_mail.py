@@ -1,5 +1,5 @@
 """Offline regression tests. All transports use local fakes."""
-import os,sys,unittest,email,email.policy,tempfile
+import os,sys,unittest,email,email.policy,tempfile,base64
 from unittest.mock import patch
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent.parent/'src'))
@@ -34,6 +34,36 @@ class Tests(unittest.TestCase):
         self.server=Fake(msg.as_bytes())
         f=patch.object(engine,'login',return_value=self.server);f.start();self.addCleanup(f.stop)
     def act(self,a,**p):return engine.request({**self.p,'action':a,**p})
+    def test_shared_snooze_flags_round_trip(self):
+        flags = {r'\Flagged', '$OtherApp'}
+        calls = []
+        previous = self.server.uid
+        def uid(cmd, *args):
+            calls.append((cmd, *args))
+            if cmd == 'FETCH' and args[-1] == '(UID FLAGS)':
+                return 'OK', [('1 (UID 51 FLAGS (' + ' '.join(flags) + '))').encode()]
+            if cmd == 'STORE':
+                names = set(args[-1][1:-1].split())
+                if args[-2].startswith('+'): flags.update(names)
+                else: flags.difference_update(names)
+                return 'OK', [b'']
+            return previous(cmd, *args)
+        self.server.uid = uid
+        until = int(engine.time.time()) + 3600
+        item = dict(box='Inbox', uid=51, valid='31', wake=until)
+        def snooze(**kwargs):
+            return self.act('batch', op='snooze', items=[{**item, **kwargs}])['results'][0]
+        saved = snooze()
+        self.assertTrue(saved['ok'])
+        self.assertTrue(saved['snoozeKeyword'].endswith('-'+str(until)))
+        self.assertEqual(snooze(wake=until+200, onlyIfUnset=True)['snoozeKeyword'], saved['snoozeKeyword'])
+        cleared = snooze(wake=0)
+        self.assertTrue(cleared['snoozeKeyword'].endswith('-0'))
+        self.assertEqual(flags, {r'\Flagged', '$OtherApp', cleared['snoozeKeyword']})
+        self.assertEqual(snooze(onlyIfUnset=True)['snoozeKeyword'], cleared['snoozeKeyword'])
+        self.assertTrue(all(call[0] != 'MOVE' for call in calls))
+        self.assertEqual(len([call for call in calls if call[0]=='STORE']), 3)
+
     def test_preview(self):
         page=self.act('page',limit=1)
         self.assertEqual(page['cursor'],51);self.assertTrue(page['more']);self.assertEqual(page['matched'],2)
@@ -110,6 +140,72 @@ class Tests(unittest.TestCase):
     def test_stale(self):
         with self.assertRaises(engine.Problem):self.act('move',target='Trash',valid='12')
         self.assertFalse(self.server.moves)
+    def test_full_mime_with_formatting_and_cid(self):
+        msg=email.message.EmailMessage()
+        msg['From']='Newsletter <newsletter@example.org>'
+        msg['Message-ID']='<newsletter@example.org>'
+        msg.set_content('Plain receipt for 12 GBP')
+        msg.add_alternative('''<html><head><style>
+        @import url(https://example.invalid/font.css);
+        .offer {color: #17335c; background-image: url(https://example.invalid/pixel);}
+        @media only screen and (max-width: 500px) { .offer {font-size: 18px} }
+        </style></head><body><table width="600"><tr><td class="offer">Receipt</td></tr></table>
+        <a href="https://example.org/receipt" style="background-color:#112233;padding:8px">View receipt</a>
+        <img src="cid:logo%40example.org" width="50"><img src="https://example.invalid/photo.png">
+        <img src="http://example.invalid/photo.png"><img srcset="https://example.invalid/pixel 1x">
+        </body></html>''',subtype='html')
+        png=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN4mm4EAAOzAX84CMP0AAAAAElFTkSuQmCC')
+        msg.get_payload()[-1].add_related(png,maintype='image',subtype='png',cid='<logo@example.org>')
+        msg.add_attachment(b'fixture',maintype='application',subtype='octet-stream',filename='receipt.bin')
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'receipt.eml'
+            path.write_bytes(msg.as_bytes())
+            self.server.raw=path.read_bytes()
+        preview=self.act('page',limit=1)['rows'][0]
+        self.assertEqual(preview['body'],'Plain receipt for 12 GBP')
+        self.assertTrue(preview['htmlAvailable'])
+        self.assertNotIn('rich',preview)
+        full=self.act('open')
+        self.assertFalse(full['read'])
+        self.assertEqual(full['body'],preview['body'])
+        self.assertEqual(full['files'][0]['name'],'receipt.bin')
+        self.assertTrue(all(cmd[0]!='STORE' for cmd in self.server.moves))
+        self.assertIn('BODY.PEEK[]',self.server.moves[-1][-1])
+        rich=full['rich']
+        self.assertIn('<table width="600">',rich['body'])
+        self.assertIn('data-mail-link="https://example.org/receipt"',rich['body'])
+        self.assertIn('data-mail-cid="0"',rich['body'])
+        self.assertEqual(rich['embedded'],['data:image/png;base64,'+base64.b64encode(png).decode()])
+        self.assertEqual(rich['remote'],['https://example.invalid/photo.png'])
+        self.assertNotIn('https://example.invalid',rich['body']+rich['css'])
+        self.assertIn('.offer{color:#17335c}',rich['css'])
+        self.assertIn('font-size:18px',rich['css'])
+
+    def test_untrusted_and_incomplete_html(self):
+        raw=b'''From: Test <test@example.org>
+Content-Type: text/html; charset=x-unknown
+
+<head><meta http-equiv="refresh" content="0;url=https://example.invalid/"><base href="https://example.invalid/"></head>
+<p>Still readable</p><script>test marker</script><iframe src="https://example.invalid"></iframe>
+<form action="https://example.invalid/"><input name="address"><p>Form text</p></form>
+<svg><image href="https://example.invalid/pixel"/></svg>
+<img src="file:///fixture" onload="fixture" style="background:url(https://example.invalid/pixel);width:20px">
+<a href="file:///fixture">File link</a><a href="https://user@example.invalid/">User info</a>
+<img src="cid:missing"><table><td>Unclosed
+'''
+        parsed=engine.parse(raw,b'', 'Inbox',1,'31')
+        rich=parsed['rich']
+        self.assertIn('Still readable',parsed['body'])
+        self.assertIn('Form text',rich['body'])
+        self.assertIn('width:20px',rich['body'])
+        for forbidden in ('<form','<input','<script','<svg','<iframe','<base','http-equiv','onload','data-mail-link','url(','file:'):
+            self.assertNotIn(forbidden,rich['body'])
+        self.assertEqual(rich['embedded'],[])
+        self.assertEqual(rich['remote'],[])
+        partial=engine.parse(raw[:185],b'', 'Inbox',1,'31',partial=True)
+        self.assertTrue(partial['partial'])
+        self.assertNotIn('rich',partial)
+
     def test_unsafe(self):
         text,links=engine.content('<head>junk</head><style>tracking</style><p>Dear Alex</p><img src=x><script>alert()</script><a href="javascript:bad">test</a><a href="https://example.com">Details</a>',True)
         self.assertIn('Dear Alex',text);self.assertNotIn('junk',text);self.assertNotIn('alert',text)
@@ -120,6 +216,7 @@ class Tests(unittest.TestCase):
         conn=fake.return_value;conn.sendmail.return_value={}
         self.assertTrue(self.act('send')['ok'])
         conn.starttls.assert_called_once_with(context=engine.CTX)
+        conn.login.assert_called_once_with(USER,self.p['password'])
         addr,recipients,data=conn.sendmail.call_args.args
         m=email.message_from_bytes(data,policy=email.policy.default)
         self.assertEqual(recipients,['jo@example.com','cc@example.net','blind@example.net'])
@@ -127,4 +224,65 @@ class Tests(unittest.TestCase):
         self.assertEqual(addr,USER);self.assertEqual(self.server.copies[0][-1],data)
         conn.sendmail.return_value={'cc@example.net':(500,b'bad')}
         self.assertIn('cc@example.net',self.act('send')['warning'])
+class LoginStatusTests(unittest.TestCase):
+    def check_failure(self, fault, expected, stage='login'):
+        session=unittest.mock.Mock(state='NONAUTH')
+        transport=unittest.mock.Mock(return_value=session)
+        if stage=='connect':
+            transport.side_effect=fault
+        elif stage=='mailbox':
+            def authenticated(*_):
+                session.state='AUTH'
+            session.login.side_effect=authenticated
+            session.capability.side_effect=fault
+        else:
+            session.login.side_effect=fault
+        with patch.object(engine.imaplib,'IMAP4_SSL',transport):
+            result=engine.response({'action':'page','user':'example@icloud.com','password':'synthetic-secret','box':'Inbox'})
+        self.assertEqual(result,{'code':expected,'phase':stage,'error':engine.IMAP_MESSAGES[expected]})
+        self.assertEqual(transport.call_count,1)
+        if stage=='connect':
+            session.login.assert_not_called()
+        else:
+            session.login.assert_called_once_with('example@icloud.com','synthetic-secret')
+            session.shutdown.assert_called_once_with()
+        session.list.assert_not_called()
+
+    def test_refresh_uses_one_selected_imap_username(self):
+        for mode,expected in [(None,'example@icloud.com'),('full','example@icloud.com'),('short','example')]:
+            with self.subTest(mode=mode):
+                server=Fake(b'Subject: Synthetic receipt\n\nText')
+                server.login=unittest.mock.Mock()
+                server.capability=unittest.mock.Mock(return_value=('OK',[b'IMAP4REV1 UIDPLUS']))
+                data={'action':'page','user':'example@icloud.com','password':'synthetic-secret','box':'Inbox'}
+                if mode is not None:data['imapUsernameMode']=mode
+                with patch.object(engine.imaplib,'IMAP4_SSL',return_value=server):
+                    result=engine.response(data)
+                server.login.assert_called_once_with(expected,'synthetic-secret')
+                self.assertTrue(server.readonly)
+                self.assertEqual(result['result']['rows'][0]['subject'],'Synthetic receipt')
+                self.assertFalse(any(call[0]=='STORE' for call in server.moves))
+
+    def test_explicit_rejection_and_expiry(self):
+        self.check_failure(engine.imaplib.IMAP4.error('[AUTHENTICATIONFAILED] synthetic-secret'),'auth-rejected')
+        self.check_failure(engine.imaplib.IMAP4.error('Authentication failed.'),'auth-rejected')
+        self.check_failure(engine.imaplib.IMAP4.error('[EXPIRED] example@icloud.com'),'password-expired')
+
+    def test_throttling_and_unavailability(self):
+        self.check_failure(engine.imaplib.IMAP4.abort('command: LOGIN => [LIMIT] synthetic-secret'),'imap-throttled')
+        self.check_failure(engine.imaplib.IMAP4.error('Too many login attempts from fixture'),'imap-throttled')
+        self.check_failure(engine.imaplib.IMAP4.error('[UNAVAILABLE] temporary failure'),'imap-unavailable')
+        self.check_failure(engine.imaplib.IMAP4.error('invalid greeting: * BYE [UNAVAILABLE] internal text'),'imap-unavailable','connect')
+
+    def test_dropped_connection_and_transport(self):
+        self.check_failure(engine.imaplib.IMAP4.abort('command: LOGIN => socket error: EOF'),'imap-session-lost')
+        self.check_failure(TimeoutError('synthetic-secret'),'imap-session-lost')
+        self.check_failure(OSError('example@icloud.com'),'imap-connect-failed','connect')
+
+    def test_unrelated_and_post_authentication_imap_errors(self):
+        self.check_failure(engine.imaplib.IMAP4.error("LOGIN command error: BAD [b'synthetic-secret']"),'imap-protocol-error')
+        self.check_failure(engine.imaplib.IMAP4.error('LOGIN failed: unclassified'),'imap-protocol-error')
+        self.check_failure(engine.imaplib.IMAP4.abort('session ended after login'),'imap-session-lost','mailbox')
+        self.check_failure(engine.imaplib.IMAP4.error('[AUTHENTICATIONFAILED] unexpected after login'),'imap-protocol-error','mailbox')
+
 if __name__=='__main__':unittest.main()

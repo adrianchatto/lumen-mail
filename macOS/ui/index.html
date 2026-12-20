@@ -1,17 +1,17 @@
 <!doctype html>
 <html lang="en"><head>
-<meta charset="utf-8"><title>Lumen Mail</title>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta charset="utf-8"><title>Buddha Mail</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; frame-src 'self' about:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="organizer.css"><link rel="stylesheet" href="workspace.css">
 <link rel="stylesheet" href="review.css"><link rel="stylesheet" href="inbox.css">
-<script defer src="domains.js"></script><script defer src="app.js"></script><script defer src="workspace.js"></script><script defer src="actions.js"></script>
+<script defer src="domains.js"></script><script defer src="mail-reader.js"></script><script defer src="app.js"></script><script defer src="workspace.js"></script><script defer src="actions.js"></script>
 <script defer src="review.js"></script><script defer src="inbox.js"></script>
 <script defer src="gestures.js"></script><script defer src="selection.js"></script><script defer src="organizer.js"></script></head>
 <body>
 <aside>
 <div class="drag"></div>
-<div class="brand"><svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><defs><linearGradient id="b" x1="0" x2="0.7" y1="0" y2="1"><stop stop-color="#ffa738"/><stop offset="1" stop-color="#d44319"/></linearGradient></defs><rect width="36" height="36" rx="9" fill="url(#b)"/><circle cx="18" cy="12" r="6.5" fill="#ffebbc"/><rect x="5.5" y="11.5" width="25" height="16" rx="3" fill="white"/><path d="M6.3 12.6L16.4 19.8Q18 21 19.6 19.8L29.7 12.6" fill="none" stroke="#f16529" stroke-width="1.8" stroke-linecap="round"/></svg>Lumen<button data-do="settings" class="icon" aria-label="Settings" title="Settings (⌘,)"><i data-i="settings"></i></button></div>
+<div class="brand"><img class="app-mark" src="icon.png" width="34" height="34" alt=""><span>Buddha Mail</span><button data-do="settings" class="icon" aria-label="Settings" title="Settings (⌘,)"><i data-i="settings"></i></button></div>
 <div id="spaces" role="group" aria-label="Workspace">
 <button data-do="Mail" aria-pressed="true"><i data-i="mail"></i>Mail</button>
 <button data-do="Tasks" aria-pressed="false"><i data-i="tasks"></i>Tasks</button>

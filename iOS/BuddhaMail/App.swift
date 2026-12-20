@@ -1,0 +1,526 @@
+import SwiftUI
+
+@main struct BuddhaMailApp: App {
+    @StateObject private var store=InboxStore()
+    var body: some Scene {
+        WindowGroup {
+            RootView().environmentObject(store)
+                .tint(.accentColor)
+        }
+    }
+}
+
+struct RootView:View {
+    @EnvironmentObject private var store:InboxStore
+    @Environment(\.scenePhase) private var phase
+    @State private var settings=false
+    var body:some View {
+        let nextWake = store.nextSnoozeWake
+        Group {
+            if store.signedIn {
+                NavigationStack(path:$store.path){
+                    InboxView(showSettings:$settings)
+                        .navigationDestination(for:String.self){id in ReaderView(id:id)}
+                }
+            }else{ConnectView()}
+        }
+        .preferredColorScheme(store.prefs.appearance == .light ? .light : store.prefs.appearance == .dark ? .dark : nil)
+        .safeAreaInset(edge: .bottom) {
+            if let title = store.undoTitle {
+                HStack {
+                    Text(title)
+                    Spacer()
+                    Button("Undo") { store.undo() }.buttonStyle(.borderedProminent)
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 8)
+                .background(.bar)
+                .accessibilityElement(children: .contain)
+            }
+        }
+        .task{await store.start()}
+        .task(id: nextWake) {
+            guard let nextWake else { return }
+            do { try await Task.sleep(for: .seconds(max(0, nextWake.timeIntervalSinceNow))) }
+            catch { return }
+            store.objectWillChange.send()
+        }
+        .task(id:phase){
+            guard phase == .active else{return}
+            await store.refresh()
+            while !Task.isCancelled {
+                do{try await Task.sleep(nanoseconds:120_000_000_000)}catch{return}
+                await store.refresh()
+                if store.demo {store.objectWillChange.send()}
+            }
+        }
+        .sheet(isPresented:$settings){ SettingsView() }
+        .editor(item:$store.composer)
+        .alert("Buddha Mail",isPresented:Binding(get:{store.notice != nil},set:{if !$0{store.notice=nil}})){
+            Button("OK"){store.notice=nil}
+        }message:{Text(store.notice ?? "")}
+    }
+}
+
+extension View {
+    @ViewBuilder func editor(item:Binding<Draft?>)->some View {
+        #if os(iOS)
+        self.fullScreenCover(item:item){d in ComposeView(draft:d)}
+        #else
+        self.sheet(item:item){d in ComposeView(draft:d).frame(minWidth:540,minHeight:650)}
+        #endif
+    }
+    @ViewBuilder func addressInput()->some View {
+        #if os(iOS)
+        self.keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
+        #else
+        self.autocorrectionDisabled()
+        #endif
+    }
+    @ViewBuilder func compactTitle()->some View {
+        #if os(iOS)
+        self.navigationBarTitleDisplayMode(.inline)
+        #else
+        self
+        #endif
+    }
+}
+
+struct BrandMark:View {
+    var body:some View {
+        Image("BrandMark")
+            .resizable().scaledToFit()
+            .frame(width:88,height:88)
+            .clipShape(RoundedRectangle(cornerRadius:20,style:.continuous))
+            .shadow(color:Color.orange.opacity(0.18),radius:14,y:6)
+            .accessibilityHidden(true)
+    }
+}
+
+private struct InboxZeroView: View {
+    @EnvironmentObject private var store: InboxStore
+    @Environment(\.colorScheme) private var scheme
+    let scene: InboxZeroScene
+
+    var body: some View {
+        VStack(spacing: 10) {
+            Image("InboxZero-" + scene.rawValue)
+                .resizable()
+                .scaledToFit()
+                .brightness(scheme == .dark ? -0.13 : 0)
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .accessibilityLabel(Text(scene.description))
+                .padding(.bottom, 10)
+            Text("Inbox zero. Inner peace.")
+                .font(.system(.title2, design: .serif, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+            Text(scene == .stillness ? "Your inbox is clear. Take a breath." : "Your inbox is clear. Time for tea.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            if store.demo {
+                Button {
+                    store.switchPreviewScene()
+                } label: {
+                    Label(scene == .stillness ? "See the tea break" : "See the lotus pond",
+                          systemImage: "arrow.triangle.2.circlepath")
+                        .font(.subheadline.weight(.medium))
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.borderless)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: 480)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 20)
+    }
+}
+
+struct ConnectView:View {
+    @EnvironmentObject private var store:InboxStore
+    @State private var user=""
+    @State private var password=""
+    var body:some View {
+        ScrollView{
+            VStack(alignment:.leading,spacing:20){
+                VStack(spacing:8){
+                    BrandMark().padding(.bottom,8)
+                    Text("Buddha Mail").font(.system(.largeTitle, design: .serif, weight: .bold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text("Inbox zero. Inner peace.")
+                        .font(.system(.title3, design: .serif).italic()).foregroundStyle(Color.accentColor)
+                }.multilineTextAlignment(.center).frame(maxWidth:.infinity).padding(.bottom,8)
+                VStack(spacing:0){
+                    TextField("iCloud Mail address",text:$user).addressInput().textContentType(.username).padding()
+                    Divider().padding(.horizontal)
+                    SecureField("App-specific password",text:$password).textContentType(.password).padding()
+                }
+                .background(.quaternary.opacity(0.55),in:RoundedRectangle(cornerRadius:16))
+                Button {
+                    let details=Login(user:user.trimmed.lowercased(),password:password.trimmed)
+                    Task{await store.connect(details);password=""}
+                } label:{
+                    HStack{
+                        if store.busy {ProgressView().tint(.white)}
+                        Text(store.busy ? "Connecting…":"Connect iCloud Mail").font(.headline)
+                    }.frame(maxWidth:.infinity).padding(.vertical,9)
+                }.buttonStyle(.borderedProminent).disabled(store.busy || user.trimmed.isEmpty || password.trimmed.isEmpty)
+                Label("Your password stays in this device’s Keychain. Buddha Mail connects directly to Apple.",systemImage:"lock.shield")
+                    .font(.subheadline).foregroundStyle(.secondary)
+                Divider()
+                Text("Use Sign-In and Security → App-Specific Passwords in your Apple Account. Generate a password for Buddha Mail on this iPhone.")
+                    .font(.subheadline)
+                Link("Open Apple Account",destination:URL(string:"https://account.apple.com/")!).font(.headline)
+                Button("Explore with sample mail"){store.preview()}.disabled(store.busy).frame(maxWidth:.infinity).padding(.vertical,12)
+            }.frame(maxWidth:500).padding(.horizontal,26).padding(.vertical,32)
+        }
+        .background(LinearGradient(colors: [Color.orange.opacity(0.09), .clear],
+                                   startPoint: .top, endPoint: .center).ignoresSafeArea())
+    }
+}
+
+extension Grouping {
+    var color:Color {
+        switch self {case .people:return .teal;case .pinned:return .accentColor;case .alerts:return .purple;case .news:return .orange}
+    }
+}
+struct Avatar:View {
+    let name:String
+    private var color:Color {
+        let colors:[Color]=[.blue,.purple,.orange,.teal,.indigo,.pink,.cyan]
+        return colors[name.utf8.reduce(0){($0*31+Int($1))%colors.count}]
+    }
+    var body:some View {
+        let short=name.split(separator:"@").first ?? "?"
+        let initials=short.split(whereSeparator:{" ._-".contains($0)}).prefix(2).compactMap{$0.first}
+        Text(String(initials).uppercased()).font(.subheadline.bold()).foregroundStyle(color)
+            .frame(width:40,height:40).background(color.opacity(0.13),in:Circle())
+    }
+}
+struct MessageRow:View {
+    let m:Message
+    @EnvironmentObject var store:InboxStore
+    var body:some View {
+        HStack(alignment:.top,spacing:11){
+            Avatar(name:m.label)
+                .overlay(alignment:.topLeading){if !m.read{Circle().fill(Color.accentColor).frame(width:9,height:9).offset(x:-3,y:0)}}
+            VStack(alignment:.leading,spacing:4){
+                HStack(spacing:6){
+                    Text(m.label.isEmpty ? "Unknown sender":m.label).fontWeight(m.read ? .medium:.bold).lineLimit(1)
+                    Spacer(minLength:0)
+                    if store.pinned(m){Image(systemName:"pin.fill").foregroundStyle(Color.accentColor).font(.caption)}
+                    if !m.files.isEmpty{Image(systemName:"paperclip").font(.caption)}
+                    if let wake=store.snoozeWake(m),wake>Date() {
+                        Image(systemName:"clock").font(.caption)
+                        Text(wake,style:.relative).font(.caption)
+                    }else if m.date != .distantPast {
+                        Text(Calendar.current.isDateInToday(m.date) ? m.date.formatted(date:.omitted,time:.shortened):m.date.formatted(.dateTime.month(.abbreviated).day())).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Text(m.subject).font(.subheadline).fontWeight(m.read ? .regular:.semibold).lineLimit(1)
+                Text(m.summary.isEmpty ? (m.partial ? "Tap to load the message":"No message text"):m.summary)
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }.padding(.vertical,7)
+    }
+}
+
+struct InboxView:View {
+    @EnvironmentObject var store:InboxStore
+    @Binding var showSettings:Bool
+    @State private var collapsed=Set<Grouping>()
+    @State private var selecting = false
+    @State private var selected = Set<String>()
+    @State private var showReview = false
+    @State private var showReminders = false
+    private var selectedRows: [Message] { store.visible.filter { selected.contains($0.id) } }
+    private var grouped:Bool {store.folder == .inbox && store.customFolder == nil && store.prefs.smart && store.query.isEmpty && !selecting}
+    var body:some View {
+        VStack(spacing:0) {
+            if store.demo {
+                HStack{
+                    Label("Preview • Sample mail",systemImage:"sparkles")
+                    Spacer()
+                    Button("Exit"){store.disconnect()}
+                }.font(.subheadline.weight(.medium)).padding(.horizontal).padding(.vertical,8).background(Color.accentColor.opacity(0.09))
+            }
+            if store.folder == .inbox && store.customFolder == nil && store.query.isEmpty && !selecting {
+                Picker("Inbox view",selection:$store.prefs.smart){
+                    Text("Smart").tag(true)
+                    Text("All mail").tag(false)
+                }.pickerStyle(.segmented).padding(.horizontal).padding(.vertical,8)
+                    .onChange(of:store.prefs.smart){_,_ in store.save()}
+            }
+            if store.offline {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label(store.syncFailure == nil ? "Downloaded mail" : "Inbox refresh failed",
+                              systemImage: "icloud.slash")
+                        if let detail = store.syncFailure?.errorDescription {
+                            Text(detail).foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    Button("Retry") { Task { await store.refresh() } }.disabled(store.busy)
+                }.font(.footnote).padding(.horizontal).padding(.vertical, 8)
+            }
+            if store.busy || store.searching {ProgressView().progressViewStyle(.linear)}
+            if let notice = store.searchNotice, !store.query.isEmpty {
+                Text(notice).font(.footnote).foregroundStyle(.secondary).padding(6)
+            }
+            if selecting { selectionBar }
+            if store.folder == .drafts {draftList}
+            else {messages}
+        }
+        .navigationTitle(store.folderTitle)
+        .searchable(text: $store.query, prompt: store.demo ? "Search sample mail" : "Search iCloud Mail")
+        .task(id: store.query) { await store.searchServer() }
+        .onChange(of: store.folderTitle) { _, _ in finishSelection() }
+        .onChange(of: store.query) { _, _ in finishSelection() }
+        .sheet(isPresented: $showReview) { NavigationStack { DomainReviewView() } }
+        .sheet(isPresented: $showReminders) {
+            NavigationStack {
+                RemindersView().toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Done") { showReminders = false } }
+                }
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement:.navigation){
+                Menu{
+                    ForEach(Mailbox.allCases){box in
+                        Button{Task{await store.choose(box)}} label:{Label(box.rawValue,systemImage:box.systemName)}
+                    }
+                    ForEach(store.customFolders, id: \.self) { name in
+                        Button { Task { await store.choose(.inbox, custom: name) } } label: {
+                            Label(IMAP.folderName(name), systemImage: "folder")
+                        }
+                    }
+                    Divider()
+                    Button { showReview = true } label: { Label("Sender Review", systemImage: "person.crop.rectangle") }
+                    if !store.demo {
+                        Button { showReminders = true } label: { Label("Reminders", systemImage: "checklist") }
+                    }
+                    if store.folder != .drafts && !store.visible.isEmpty {
+                        Button(selecting ? "Done selecting" : "Select messages") {
+                            if selecting { finishSelection() } else { selecting = true }
+                        }
+                    }
+                    Button{showSettings=true} label:{Label("Settings",systemImage:"gearshape")}
+                }label:{Label("Mailboxes",systemImage:"line.3.horizontal")}
+                .disabled(store.busy)
+            }
+            ToolbarItemGroup(placement:.primaryAction){
+                if store.folder != .drafts && !selecting {
+                    Button{store.unread.toggle()} label:{Label(store.unread ? "Show all":"Unread only",systemImage:store.unread ? "line.3.horizontal.decrease.circle.fill":"line.3.horizontal.decrease.circle")}
+                }
+                Button{showSettings=true}label:{Label("Settings",systemImage:"slider.horizontal.3")}.disabled(store.busy)
+                Button{store.composer=Draft()}label:{Label("Compose",systemImage:"square.and.pencil")}.disabled(store.busy)
+            }
+        }
+    }
+    var draftList:some View {
+        List {
+            ForEach(store.prefs.drafts.filter{store.query.isEmpty || ($0.to+" "+$0.subject+" "+$0.body).localizedCaseInsensitiveContains(store.query)}){draft in
+                Button{store.composer=draft}label:{
+                    VStack(alignment:.leading,spacing:5) {
+                        Text(draft.to.isEmpty ? "New message":draft.to).bold()
+                        Text(draft.subject.isEmpty ? "(No subject)":draft.subject)
+                        Text(draft.body).foregroundStyle(.secondary).lineLimit(2)
+                    }.padding(.vertical,5)
+                }.buttonStyle(.plain)
+            }
+        }.listStyle(.plain).overlay{if store.prefs.drafts.isEmpty{ContentUnavailableView("No drafts",systemImage:"doc")}}
+    }
+    var messages:some View {
+        let visible=store.visible
+        return List {
+            if grouped {
+                ForEach(Grouping.allCases){g in
+                    let rows=visible.filter{store.group($0)==g}
+                    if !rows.isEmpty {
+                        Section{
+                            if !collapsed.contains(g){ForEach(rows){row($0)}}
+                        }header:{
+                            Button{
+                                if collapsed.contains(g){collapsed.remove(g)}else{collapsed.insert(g)}
+                            }label:{
+                                HStack{
+                                    Label(g.rawValue,systemImage:g.icon).foregroundStyle(g.color)
+                                    Text("\(rows.count)").foregroundStyle(.secondary)
+                                    Spacer()
+                                    Image(systemName:collapsed.contains(g) ? "chevron.right":"chevron.down").font(.caption)
+                                }.font(.subheadline.bold()).textCase(nil)
+                            }
+                        }
+                    }
+                }
+            }else{ForEach(visible){row($0)}}
+            if visible.isEmpty && store.showInboxZero, let scene = store.zeroScene {
+                InboxZeroView(scene: scene).listRowSeparator(.hidden)
+            } else if visible.isEmpty && !store.busy && !store.searching {
+                ContentUnavailableView(store.query.isEmpty ? "No messages":"No matches",systemImage:store.query.isEmpty ? "tray":"magnifyingglass",description:Text(store.searching ? "Searching iCloud Mail." : "Pull down to refresh or try another folder.")).listRowSeparator(.hidden)
+            }
+            if store.more && store.query.isEmpty {
+                Button("Load older messages"){Task{await store.refresh(older:true)}}.disabled(store.busy)
+            }
+        }.listStyle(.plain).refreshable{await store.refresh()}
+    }
+    private var selectionBar: some View {
+        HStack {
+            Button(selected.count == store.visible.count ? "Clear" : "Select all") {
+                selected = selected.count == store.visible.count ? [] : Set(store.visible.map(\.id))
+            }
+            Spacer()
+            Menu("\(selectedRows.count) selected") {
+                Button("Archive", systemImage: "archivebox") { bulk(.archive) }
+                Button("Move to Trash", systemImage: "trash", role: .destructive) { bulk(.trash) }
+                Button("Mark read", systemImage: "envelope.open") { bulk(.read, read: true) }
+                Button("Mark unread", systemImage: "envelope") { bulk(.read, read: false) }
+                Button("Toggle pins", systemImage: "pin") { bulk(.pin) }
+                Menu("Move to Folder", systemImage: "folder") {
+                    MoveTargets { box, name in
+                        store.move(selectedRows, to: box, custom: name)
+                        finishSelection()
+                    }
+                }
+            }.disabled(selectedRows.isEmpty || store.busy)
+            Spacer()
+            Button("Done") { finishSelection() }
+        }.padding(.horizontal).padding(.vertical, 8).background(.bar)
+    }
+    private func finishSelection() {
+        selecting = false
+        selected.removeAll()
+    }
+    private func bulk(_ action: Swipe, read: Bool? = nil) {
+        let rows = selectedRows
+        finishSelection()
+        Task { await store.apply(action, to: rows, markRead: read) }
+    }
+    @ViewBuilder func row(_ m:Message)->some View {
+        if selecting {
+            Button {
+                if !selected.insert(m.id).inserted { selected.remove(m.id) }
+            } label: {
+                HStack {
+                    Image(systemName: selected.contains(m.id) ? "checkmark.circle.fill" : "circle")
+                        .foregroundStyle(.tint)
+                    MessageRow(m: m)
+                }
+            }.buttonStyle(.plain)
+                .accessibilityAddTraits(selected.contains(m.id) ? .isSelected : [])
+        } else {
+            NavigationLink(value:m.id){MessageRow(m:m)}
+                .swipeActions(edge:.trailing,allowsFullSwipe:true){swipe(store.prefs.left,m)}
+                .swipeActions(edge:.leading,allowsFullSwipe:true){swipe(store.prefs.right,m)}
+                .contextMenu {
+                    Button("Select message", systemImage: "checkmark.circle") {
+                        selecting = true; selected = [m.id]
+                    }
+                    Menu("Move to Folder", systemImage: "folder") {
+                        MoveTargets { box, name in store.move([m], to: box, custom: name) }
+                    }
+                }
+        }
+    }
+    @ViewBuilder func swipe(_ action:Swipe,_ m:Message)->some View {
+        if action != .off && !(action == .archive && m.folder != .inbox) && !(action == .trash && m.folder == .trash) && !(action == .later && !m.isInbox) {
+            let label=action == .pin ? (store.pinned(m) ? "Unpin":"Pin") : action == .read ? (m.read ? "Unread":"Read") : action == .later ? (store.snoozed(m) ? "Unsnooze":"1 hour") : action.rawValue
+            Button{Task{await store.apply(action,to:m)}}label:{Label(label,systemImage:action.icon)}
+                .tint(action == .trash ? .red : action == .archive ? .teal : action == .later ? .orange : .accentColor).disabled(store.busy)
+        }
+    }
+}
+
+struct SettingsView:View {
+    @EnvironmentObject var store:InboxStore
+    @Environment(\.dismiss) var dismiss
+    @State private var confirm=false
+    @State private var alias = ""
+    @State private var updateSignIn = false
+    @State private var replacementPassword = ""
+    var body:some View {
+        NavigationStack {
+            Form {
+                Section("iCloud Mail"){
+                    Label(store.user,systemImage:"icloud")
+                    if !store.demo {
+                        Button("Update iCloud sign-in") { updateSignIn = true }.disabled(store.busy)
+                    }
+                    Text(store.demo ? "Preview mail is fictional. Leaving preview clears its drafts.":"Refresh with a pull in any mailbox. Buddha Mail also checks the open mailbox every two minutes while active.").font(.footnote).foregroundStyle(.secondary)
+                }
+                Section{
+                    Picker("Swipe left",selection:$store.prefs.left){ForEach(Swipe.allCases){Text($0.rawValue).tag($0)}}
+                    Picker("Swipe right",selection:$store.prefs.right){ForEach(Swipe.allCases){Text($0.rawValue).tag($0)}}
+                    Button("Restore defaults"){store.prefs.left = .archive;store.prefs.right = .trash}
+                }header:{Text("Swipe actions")}footer:{Text("Delete moves messages to Trash. Swipe to snooze for one hour. Snoozes sync through iCloud Mail. Pins and drafts stay on this iPhone.")}
+                Section("Appearance") {
+                    Picker("Theme", selection: $store.prefs.appearance) {
+                        Text("System").tag(Appearance.system)
+                        Text("Light").tag(Appearance.light)
+                        Text("Dark").tag(Appearance.dark)
+                    }
+                    Toggle("Mark archived mail as read", isOn: $store.prefs.archiveMarksRead)
+                }
+                if !store.demo {
+                    Section {
+                        Picker("Default From", selection: Binding(
+                            get: { store.defaultSender },
+                            set: { store.prefs.defaultFrom = $0; store.save() }
+                        )) {
+                            ForEach(store.senderAddresses, id: \.self) { Text(verbatim: $0).tag($0) }
+                        }
+                        ForEach(store.prefs.aliases, id: \.self) { address in
+                            HStack {
+                                Text(verbatim: address)
+                                Spacer()
+                                Button("Remove", role: .destructive) {
+                                    store.prefs.aliases.removeAll { $0 == address }
+                                    if store.prefs.defaultFrom == address { store.prefs.defaultFrom = nil }
+                                    store.save()
+                                }
+                            }
+                        }
+                        TextField("Email alias", text: $alias).addressInput()
+                        Button("Add alias") {
+                            if store.addAlias(alias) { alias = "" }
+                        }.disabled(alias.trimmed.isEmpty)
+                    } header: { Text("Sending addresses") } footer: {
+                        Text("Use addresses already authorised to send in iCloud Mail.")
+                    }
+                }
+                Section {
+                    Button(store.demo ? "Exit preview":"Disconnect iCloud",role:.destructive){confirm=true}
+                }
+            }.formStyle(.grouped)
+            .navigationTitle("Settings").compactTitle()
+            .toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}
+            .sheet(isPresented: $updateSignIn, onDismiss: { replacementPassword = "" }) {
+                NavigationStack {
+                    Form {
+                        Text(verbatim: store.user)
+                        SecureField("New app-specific password", text: $replacementPassword).textContentType(.password)
+                        Button("Verify and save") {
+                            let details = Login(user: store.user, password: replacementPassword.trimmed)
+                            Task {
+                                if await store.connect(details) { updateSignIn = false }
+                            }
+                        }.disabled(store.busy || replacementPassword.trimmed.isEmpty)
+                        if store.busy { ProgressView("Checking iCloud Mail…") }
+                    }
+                    .navigationTitle("Update iCloud sign-in")
+                    .toolbar { ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { updateSignIn = false }.disabled(store.busy)
+                    } }
+                    .alert("Couldn’t update sign-in", isPresented: Binding(
+                        get: { store.notice != nil }, set: { if !$0 { store.notice = nil } }
+                    )) { Button("OK") { store.notice = nil } } message: { Text(store.notice ?? "") }
+                }.interactiveDismissDisabled(store.busy)
+            }
+            .confirmationDialog("Remove the saved sign-in from this device?",isPresented:$confirm,titleVisibility:.visible){
+                Button("Disconnect",role:.destructive){dismiss();store.disconnect()}
+            }
+        }.onDisappear{store.save()}
+    }
+}

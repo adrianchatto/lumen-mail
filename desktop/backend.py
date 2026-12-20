@@ -1,4 +1,4 @@
-"""Synchronous, serial native-action adapter for the portable Lumen desktop UI."""
+"""Synchronous, serial native-action adapter for the portable Buddha Mail desktop UI."""
 import base64
 import copy
 import os
@@ -32,13 +32,16 @@ class Backend:
     def _password(self):
         return self._saved.get("password") or ""
 
-    def _mail(self, payload):
+    def _mail(self, payload, mode=None):
         if not self._user() or not self._password():
             raise BackendError("Connect to iCloud Mail to continue.")
         request = dict(payload)
-        request.update(user=self._user(), password=self._password())
+        request.update(user=self._user(), password=self._password(),
+                       imapUsernameMode=mode or self._saved.get("usernameMode", "full"))
         try:
             result = engine.request(request)
+        except engine.ConnectionProblem:
+            raise
         except engine.Problem as exc:
             raise BackendError(str(exc)) from exc
         return result
@@ -48,18 +51,36 @@ class Backend:
         self._saved = snapshot
 
     def handle(self, p):
+        try:
+            return self._dispatch(p)
+        except engine.ConnectionProblem as error:
+            # The shared UI pauses repeated sign-in attempts based on this code.
+            return {"connectionFailure": error.code, "phase": error.phase, "message": str(error)}
+
+    def _dispatch(self, p):
         if not isinstance(p, dict) or not isinstance(p.get("action"), str):
             raise BackendError("Invalid request.")
         action = p["action"]
         allowed = {"boot", "save", "connect", "disconnect", "pending", "organizer",
                    "link", "attach", "send", "page", "batch", "read", "star",
-                   "open", "file", "move"}
+                   "open", "file", "move", "accountLink", "tryUsername"}
         if action not in allowed:
             raise BackendError("Unknown request.")
         if action == "boot":
             result = copy.deepcopy(self._saved.get("state") or {})
             result["connected"] = bool(self._password())
+            result["usernameMode"] = self._saved.get("usernameMode", "full")
             return result
+        if action == "accountLink":
+            url = "https://account.apple.com/" if p.get("apple") is True else "https://www.icloud.com/mail/"
+            return bool(self.native.open_url(url))
+        if action == "tryUsername":
+            mode = p.get("mode")
+            if mode not in ("full", "short"):
+                raise BackendError("Invalid username format.")
+            page = self._mail({"action": "page", "box": "Inbox", "limit": 50}, mode)
+            self._persist(dict(self._saved, usernameMode=mode))
+            return dict(page, usernameMode=mode)
         if action == "save":
             state = p.get("state")
             if not isinstance(state, dict):
@@ -86,6 +107,8 @@ class Backend:
             try:
                 page = engine.request({"action": "page", "box": "Inbox", "limit": 50,
                                        "user": address, "password": password})
+            except engine.ConnectionProblem:
+                raise
             except engine.Problem as exc:
                 raise BackendError(str(exc)) from exc
             state = copy.deepcopy(self._saved.get("state") or {})

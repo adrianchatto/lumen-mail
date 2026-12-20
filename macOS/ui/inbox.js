@@ -73,9 +73,8 @@ function undoDomain(){
 // visible rows, which also depends on filters, collapsed groups and pending moves.
 let inboxTotal=null;
 const artwork=[
- ['cove.jpg','An orange sail on a calm Aegean bay at sunset'],
- ['meadow.jpg','A balloon drifting above an alpine meadow at sunrise'],
- ['lake.jpg','A lakeside cabin beneath the northern lights']
+ ['stillness.png','A smiling Buddha meditating by a lotus pond as an envelope floats into the morning sky.'],
+ ['tea.png','A smiling Buddha enjoying a cup of tea under a pine tree, with a sealed letter nearby.']
 ];
 function confirmedClear(){
  if(!connected||offline||busy||inboxTotal===null||state.pages.Inbox?.more)return false;
@@ -83,12 +82,15 @@ function confirmedClear(){
  return inbox.length===inboxTotal&&!inbox.some(activeInbox);
 }
 function updateGoal(){
- const prior=state.zeroArt;
+ // The previous version had three landscapes. Treat a missing or obsolete
+ // index as a fresh choice, including when the old Inbox was already clear.
+ const saved=state.zeroArt;
+ const prior=Number.isInteger(saved?.index)&&saved.index>=0&&saved.index<artwork.length?saved:null;
  if(state.rows.some(activeInbox)){
   if(prior?.clear)state.zeroArt={index:prior.index,clear:false};
   return
  }
- if(!confirmedClear()||prior?.clear&&artwork[prior.index])return;
+ if(!confirmedClear()||prior?.clear)return;
  const options=artwork.map((_,i)=>i).filter(i=>i!==prior?.index);
  state.zeroArt={index:options[Math.floor(Math.random()*options.length)],clear:true};
 }
@@ -102,7 +104,7 @@ function goalArtwork(){
  const waiting=count?action('nav-Review',count+(count===1?' new domain to review':' new domains to review'),'zero-review','review'):'';
  return '<section class="inbox-zero" aria-label="Inbox Zero"><div class="zero-content">'+
   '<img class="zero-art" src="'+image+'" alt="'+alt+'" width="1536" height="1024">'+
-  '<h2>Inbox Zero</h2><p>You’re all caught up.</p>'+waiting+'</div></section>';
+  '<h2>Inbox zero. <em>Inner peace.</em></h2><p>You’re all caught up.</p>'+waiting+'</div></section>';
 }
 function emptyList(zero){
  if(query())return empty('search','No matches','Try another search.');

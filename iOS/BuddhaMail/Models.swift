@@ -1,0 +1,373 @@
+import Foundation
+
+enum Mailbox:String,CaseIterable,Identifiable,Codable {
+    case inbox="Inbox", pins="Pinned", snoozed="Snoozed", drafts="Drafts", sent="Sent", archive="Archive", trash="Trash"
+    var id:String { rawValue }
+    var systemName:String {
+        switch self {
+        case .inbox:return "tray"
+        case .pins:return "pin"
+        case .snoozed:return "clock"
+        case .drafts:return "doc"
+        case .sent:return "paperplane"
+        case .archive:return "archivebox"
+        case .trash:return "trash"
+        }
+    }
+    var server:String {
+        switch self {
+        case .sent:return "Sent Messages"
+        case .trash:return "Deleted Messages"
+        case .archive:return "Archive"
+        default:return "INBOX"
+        }
+    }
+    var source:Mailbox { self == .pins || self == .snoozed ? .inbox : self }
+}
+
+enum Swipe:String,Codable,CaseIterable,Identifiable {
+    case archive="Archive",trash="Delete",read="Read / unread",pin="Pin / unpin",later="Snooze",off="Off"
+    var id:String {rawValue}
+    var icon:String {
+        switch self {
+        case .archive:return "archivebox"
+        case .trash:return "trash"
+        case .read:return "envelope"
+        case .pin:return "pin"
+        case .later:return "clock"
+        case .off:return "minus"
+        }
+    }
+}
+enum Grouping:String,CaseIterable,Identifiable,Codable {
+    case pinned="Pinned",people="People",alerts="Notifications",news="Newsletters"
+    var id:String {rawValue}
+    var icon:String {
+        switch self {
+        case .pinned:return "pin.fill"
+        case .people:return "person.2.fill"
+        case .alerts:return "bell.fill"
+        case .news:return "newspaper.fill"
+        }
+    }
+}
+
+struct Login:Codable,Equatable {
+    let user:String
+    let password:String
+    func validate() throws {
+        guard user.match(#"^[a-zA-Z0-9._+-]+@(icloud|me|mac)\.com$"#) != nil,
+              password.match(#"^[a-zA-Z0-9]{4}(-?[a-zA-Z0-9]{4}){3}$"#) != nil else {
+            throw MailProblem("Use your primary iCloud Mail address and a 16-character app-specific password from Apple.")
+        }
+    }
+}
+struct Enclosure:Identifiable, Codable {
+    var id=UUID()
+    let name:String
+    let bytes:Data
+}
+struct Draft:Identifiable,Codable {
+    var id=UUID()
+    var to="",cc="",bcc="",subject="",body="",original="",inReplyTo=""
+    var from:String?
+    var includeOriginal=true
+    var files:[Enclosure]=[]
+    var modified=Date()
+    var empty:Bool { to+cc+bcc+subject+body == "" && files.isEmpty }
+}
+enum ReplyMode {case reply,all,forward}
+struct Message:Identifiable, Codable {
+    var folder:Mailbox
+    var uid:Int,validity:Int
+    var id: String {
+        let location = serverFolder.map { "custom:" + Data($0.utf8).base64EncodedString() } ?? folder.rawValue
+        return "\(location)-\(validity)-\(uid)"
+    }
+    var subject:String
+    var sender:String
+    var address:String
+    var to:String
+    var cc:String=""
+    var replyTo:String=""
+    var deliveryAddress: String? = nil
+    var mid:String=""
+    var date:Date
+    var body:String
+    // Keep body as the plain-text fallback. HTML is an optional rendering input.
+    var htmlBody:String? = nil
+    var inlineImages:[String:Data] = [:]
+    // Server folder is retained separately from the UI mailbox so custom folders
+    // never collapse to a built-in folder or change the message identity.
+    var serverFolder:String? = nil
+    var sourceServerPath: String? = nil
+    var snoozeKeyword: String? = nil
+    var isInbox: Bool { folder == .inbox && serverFolder == nil }
+    var read=false, partial=false, bulk=false, flagged=false
+    var files:[Enclosure]=[]
+    var links:[URL]=[]
+    var label:String {folder == .sent ? to : (sender.isEmpty ? address : sender)}
+    var summary:String { String(body.prefix(250)).split(whereSeparator:{$0.isWhitespace}).joined(separator:" ") }
+    var group:Grouping {
+        let s=(address+" "+subject).lowercased()
+        if ["receipt","order","payment","invitation","statement","delivery","verification","password","notification","alert","linkedin.com","code "].contains(where:s.contains){return .alerts}
+        if bulk || ["newsletter","weekly","offer","sale","deals","digest","news@","@email."].contains(where:s.contains) || body.suffix(1000).lowercased().contains("unsubscribe"){return .news}
+        if ["noreply","no-reply","support@","account@"].contains(where:s.contains){return .alerts}
+        return .people
+    }
+    func respond(_ mode:ReplyMode,as user:String)->Draft {
+        var d=Draft()
+        let forward=mode == .forward
+        let prefix=forward ? "Fwd: " : "Re: "
+        d.subject=(subject.lowercased().hasPrefix(prefix.lowercased()) ? "" : prefix)+subject
+        if !forward {
+            d.to=folder == .sent ? to : (replyTo.isEmpty ? address : replyTo)
+            d.inReplyTo=mid
+            if mode == .all {
+                var skip=Set(MIME.addresses(d.to).map{$0.lowercased()}+[user.lowercased()])
+                d.cc=MIME.addresses(to+","+cc).filter{skip.insert($0.lowercased()).inserted}.joined(separator:", ")
+            }
+        }
+        if forward {
+            d.original="---------- Forwarded message ----------\nFrom: \(address)\nDate: \(date.formatted())\nTo: \(to)\nSubject: \(subject)\n\n\(body)"
+            d.files=files
+        } else {
+            d.original="On \(date.formatted()), \(address) wrote:\n"+body.components(separatedBy:"\n").map{"> "+$0}.joined(separator:"\n")
+        }
+        return d
+    }
+}
+struct SharedSnooze {
+    static let prefix = "$LumenSnooze-v1-"
+    let keyword: String
+    let revision: Int64
+    let wakeSeconds: Int64
+
+    var wake: Date? { wakeSeconds == 0 ? nil : Date(timeIntervalSince1970: Double(wakeSeconds)) }
+
+    init?(keyword: String) {
+        guard keyword.lowercased().hasPrefix(Self.prefix.lowercased()) else { return nil }
+        let parts = keyword.dropFirst(Self.prefix.count).split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 2, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0 >= "0" && $0 <= "9" } }),
+              let revision = Int64(parts[0]), (1...9_999_999_999_999).contains(revision),
+              let wake = Int64(parts[1]), (0...4_102_444_800).contains(wake) else { return nil }
+        self.init(revision: revision, wakeSeconds: wake)
+    }
+
+    init(revision: Int64, wakeSeconds: Int64) {
+        self.revision = revision
+        self.wakeSeconds = wakeSeconds
+        keyword = Self.prefix + "\(revision)-\(wakeSeconds)"
+    }
+
+    static func states(in flags: String) -> [Self] {
+        guard let flagList = flags.match(#"\bFLAGS[ ]*\(([^)]*)\)"#, 1) else { return [] }
+        return flagList.split(whereSeparator: \.isWhitespace).compactMap { Self(keyword: String($0)) }
+            .sorted { ($0.revision, $0.wakeSeconds) < ($1.revision, $1.wakeSeconds) }
+    }
+}
+
+struct Preferences:Codable {
+    var left:Swipe = .archive
+    var right:Swipe = .trash
+    var smart=true
+    var pins=[String:Bool]()
+    var snoozes=[String:Date]()
+    var categories=[String:Grouping]()
+    var drafts=[Draft]()
+    var archiveMarksRead=true
+    var aliases=[String]()
+    var defaultFrom:String?
+    var appearance:Appearance = .system
+    // Sender review is local profile state. Domains are normalized exact hosts;
+    // decisions are "allowed", "declined", or "pending".
+    var domainReview=DomainReview()
+
+    enum CodingKeys:String, CodingKey {
+        case left,right,smart,pins,snoozes,categories,drafts
+        case archiveMarksRead, aliases, defaultFrom, appearance
+        // Existing macOS-shaped names are accepted during migration.
+        case markReadOnArchive, theme, domainReview
+    }
+
+    init() {}
+
+    init(from decoder:Decoder) throws {
+        let c=try decoder.container(keyedBy:CodingKeys.self)
+        left=try c.decodeIfPresent(Swipe.self,forKey:.left) ?? .archive
+        right=try c.decodeIfPresent(Swipe.self,forKey:.right) ?? .trash
+        smart=try c.decodeIfPresent(Bool.self,forKey:.smart) ?? true
+        pins=try c.decodeIfPresent([String:Bool].self,forKey:.pins) ?? [:]
+        snoozes=try c.decodeIfPresent([String:Date].self,forKey:.snoozes) ?? [:]
+        categories=try c.decodeIfPresent([String:Grouping].self,forKey:.categories) ?? [:]
+        drafts=try c.decodeIfPresent([Draft].self,forKey:.drafts) ?? []
+        archiveMarksRead=try c.decodeIfPresent(Bool.self,forKey:.archiveMarksRead)
+            ?? c.decodeIfPresent(Bool.self,forKey:.markReadOnArchive) ?? true
+        aliases=(try c.decodeIfPresent([String].self,forKey:.aliases) ?? []).compactMap(Self.validAlias)
+        defaultFrom=Self.validAlias(try c.decodeIfPresent(String.self,forKey:.defaultFrom) ?? "")
+        if let value=try c.decodeIfPresent(Appearance.self,forKey:.appearance) { appearance=value }
+        else if let value=try c.decodeIfPresent(String.self,forKey:.theme), let parsed=Appearance(rawValue:value.lowercased()) { appearance=parsed }
+        else { appearance = .system }
+        if let value=try? c.decode(DomainReview.self,forKey:.domainReview) {
+            domainReview=value
+        } else if let legacy=try? c.decode(LegacyDomainReview.self,forKey:.domainReview) {
+            domainReview=DomainReview(decisions:legacy.decisions,known:Set(legacy.known.keys),seeded:legacy.seeded || legacy.seededInbox)
+        } else {
+            domainReview=DomainReview()
+        }
+    }
+
+    func encode(to encoder:Encoder) throws {
+        var c=encoder.container(keyedBy:CodingKeys.self)
+        try c.encode(left,forKey:.left); try c.encode(right,forKey:.right)
+        try c.encode(smart,forKey:.smart); try c.encode(pins,forKey:.pins)
+        try c.encode(snoozes,forKey:.snoozes); try c.encode(categories,forKey:.categories)
+        try c.encode(drafts,forKey:.drafts); try c.encode(archiveMarksRead,forKey:.archiveMarksRead)
+        try c.encode(aliases,forKey:.aliases); try c.encodeIfPresent(defaultFrom,forKey:.defaultFrom)
+        try c.encode(appearance,forKey:.appearance); try c.encode(domainReview,forKey:.domainReview)
+    }
+
+    private static func validAlias(_ raw:String?) -> String? {
+        guard let raw else { return nil }
+        let value=raw.trimmed.lowercased()
+        return ReviewAddress.isValid(value) ? value : nil
+    }
+}
+
+enum Appearance:String, Codable, CaseIterable, Identifiable {
+    case system, light, dark
+    var id:String { rawValue }
+}
+
+struct DomainReview:Codable, Equatable {
+    var decisions=[String:String]()
+    var known=Set<String>()
+    var seeded=false
+    var seededInbox=false
+    var cursorValidity=""
+    var cursorUID=0
+
+    func status(sender:String, ownAddresses:[String]=[]) -> String {
+        guard let host=ReviewAddress.domain(of:sender) else { return "allowed" }
+        let own=Set(ownAddresses.compactMap{ReviewAddress.validAddress($0)})
+        if own.contains(sender.trimmed.lowercased()) { return "allowed" }
+        if let value=decisions[host] { return value }
+        return known.contains(host) ? "allowed" : "pending"
+    }
+
+    mutating func decide(_ domain:String, _ decision:String) {
+        guard let host=ReviewAddress.normalizeDomain(domain), ["allowed","declined","pending"].contains(decision) else { return }
+        decisions[host] = decision
+    }
+
+    mutating func ingest(_ rows: [Message], box: String, customFolder: Bool = false,
+                         older: Bool = false, ownAddresses: [String] = [],
+                         validity: Int? = nil, priorRows: [Message] = []) {
+        let own = Set(ownAddresses.map { $0.trimmed.lowercased() })
+        func senderDomain(_ row: Message) -> String? {
+            guard !own.contains(row.address.trimmed.lowercased()) else { return nil }
+            return ReviewAddress.domain(of: row.address)
+        }
+        func historyEligible(_ name: String) -> Bool {
+            !["trash", "deleted messages", "junk", "spam", "sent", "sent messages", "drafts", "local"].contains(name.lowercased())
+        }
+
+        if !seeded {
+            for row in priorRows where historyEligible(row.serverFolder ?? row.folder.rawValue) {
+                if let domain = senderDomain(row) { known.insert(domain) }
+            }
+            seeded = true
+        }
+        guard !customFolder, box.caseInsensitiveCompare("Inbox") == .orderedSame else {
+            if historyEligible(box) {
+                for row in rows {
+                    if let domain = senderDomain(row), decisions[domain] == nil { known.insert(domain) }
+                }
+            }
+            return
+        }
+
+        let currentValidity = validity.map(String.init) ?? ""
+        let priorInbox = priorRows.filter { $0.folder == .inbox && $0.serverFolder == nil }
+        let fresh = !older && !seededInbox && cursorValidity.isEmpty && priorInbox.isEmpty
+        let sameValidity = currentValidity == cursorValidity
+        for row in rows {
+            guard let domain = senderDomain(row), decisions[domain] == nil else { continue }
+            if fresh || older {
+                known.insert(domain)
+            } else if (!sameValidity || row.uid > cursorUID) && !known.contains(domain) {
+                decisions[domain] = "pending"
+            }
+        }
+        let priorUID = priorInbox.filter { String($0.validity) == currentValidity }.map(\.uid).max() ?? 0
+        cursorUID = max(sameValidity ? cursorUID : 0, priorUID, rows.map(\.uid).max() ?? 0)
+        cursorValidity = currentValidity
+        seededInbox = true
+    }
+}
+
+private struct LegacyDomainReview:Codable {
+    var decisions=[String:String](), known=[String:Bool](), seeded=false, seededInbox=false
+    enum CodingKeys:String,CodingKey { case decisions,known,seeded,seededInbox }
+    init(from decoder:Decoder)throws {
+        let c=try decoder.container(keyedBy:CodingKeys.self)
+        decisions=try c.decodeIfPresent([String:String].self,forKey:.decisions) ?? [:]
+        known=try c.decodeIfPresent([String:Bool].self,forKey:.known) ?? [:]
+        seeded=try c.decodeIfPresent(Bool.self,forKey:.seeded) ?? false
+        seededInbox=try c.decodeIfPresent(Bool.self,forKey:.seededInbox) ?? false
+    }
+}
+
+enum ReviewAddress {
+    static func normalizeDomain(_ value: String) -> String? {
+        let candidate = value.lowercased()
+        let forbidden = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
+            .union(CharacterSet(charactersIn: "%/@\\:?#[ ]<>"))
+        guard !candidate.isEmpty, candidate.rangeOfCharacter(from: forbidden) == nil else { return nil }
+        let input = candidate.hasSuffix(".") ? String(candidate.dropLast()) : candidate
+        guard !input.contains(".."), !input.hasPrefix("."), !input.hasSuffix("."),
+              let host = URL(string: "http://" + input + "/")?.host?.lowercased(),
+              host.utf8.count <= 253, host.contains("."),
+              host.split(separator: ".").allSatisfy({
+                  String($0).match(#"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$"#) != nil
+              }) else { return nil }
+        return host
+    }
+    static func validAddress(_ value: String) -> String? { isValid(value) ? value.trimmed.lowercased() : nil }
+    static func domain(of address: String) -> String? {
+        let parts = address.trimmed.split(separator: "@", omittingEmptySubsequences: false)
+        guard parts.count == 2, !parts[0].isEmpty, !parts[0].contains(where: {
+            $0.isWhitespace || $0 == "<" || $0 == ">"
+        }) else { return nil }
+        return normalizeDomain(String(parts[1]))
+    }
+    static func isValid(_ address: String) -> Bool {
+        guard domain(of: address) != nil else { return false }
+        return address.trimmed.match(#"^[a-z0-9.!#$&'*+/=?^_`{|}~-]+@[a-z0-9.-]+$"#) != nil
+    }
+    static func validatedAliases(_ values:[String], limit:Int=20) -> [String] {
+        Array(values.map{$0.trimmed.lowercased()}.filter(isValid).reduce(into:[String]()) { result,value in
+            if !result.contains(where:{$0.caseInsensitiveCompare(value) == .orderedSame}) { result.append(value) }
+        }.prefix(limit))
+    }
+    static func receivingAddress(user:String, aliases:[String], preferred:String?=nil) -> String {
+        let available=validatedAliases(([user]+aliases))
+        if let preferred, let exact=available.first(where:{$0.caseInsensitiveCompare(preferred) == .orderedSame}) { return exact }
+        return available.first ?? user
+    }
+}
+struct Page { var rows:[Message];var before:Int?;var validity:Int }
+
+extension String {
+    func match(_ pattern:String, _ index:Int=0)->String? {
+        guard let exp=try? NSRegularExpression(pattern:pattern,options:.caseInsensitive),
+              let hit=exp.firstMatch(in:self,range:NSRange(startIndex...,in:self)),
+              index<hit.numberOfRanges,let range=Range(hit.range(at:index),in:self) else{return nil}
+        return String(self[range])
+    }
+    func replacing(_ pattern:String,_ value:String)->String {
+        replacingOccurrences(of:pattern,with:value,options:[.regularExpression,.caseInsensitive])
+    }
+    var trimmed:String {trimmingCharacters(in:.whitespacesAndNewlines)}
+    var plainLine:String {components(separatedBy:.newlines).joined(separator:" ").trimmed}
+}

@@ -1,0 +1,617 @@
+import SwiftUI
+import Security
+import CryptoKit
+
+enum PhoneStorage {
+    private static var query:[String:Any] {
+        [kSecClass as String:kSecClassGenericPassword,
+         kSecAttrService as String:(Bundle.main.bundleIdentifier ?? "Lumen")+".icloud",
+         kSecAttrAccount as String:"mail"]
+    }
+    static func loadLogin() throws -> Login? {
+        var q=query
+        q[kSecReturnData as String]=true
+        var item:CFTypeRef?
+        let code=SecItemCopyMatching(q as CFDictionary,&item)
+        if code==errSecItemNotFound{return nil}
+        guard code==errSecSuccess,let data=item as? Data else{throw MailProblem("Unlock your iPhone to use Keychain.")}
+        return try JSONDecoder().decode(Login.self,from:data)
+    }
+    static func setLogin(_ value:Login?) throws {
+        var q=query
+        if let value {
+            let data=try JSONEncoder().encode(value)
+            q[kSecValueData as String]=data
+            q[kSecAttrAccessible as String]=kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            var code=SecItemAdd(q as CFDictionary,nil)
+            if code==errSecDuplicateItem {
+                code=SecItemUpdate(query as CFDictionary,[kSecValueData as String:data] as CFDictionary)
+            }
+            guard code==errSecSuccess else{throw MailProblem("Unable to save the sign-in in Keychain.")}
+        }else{
+            let code=SecItemDelete(query as CFDictionary)
+            guard code==errSecSuccess || code==errSecItemNotFound else{throw MailProblem("Unable to remove the saved sign-in.")}
+        }
+    }
+    static func url(for user:String) throws -> URL {
+        let root=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+        let name=SHA256.hash(data:Data(user.utf8)).map{String(format:"%02x",$0)}.joined()
+        return root.appendingPathComponent(name+".json")
+    }
+    static func preferences(_ user:String)throws -> Preferences {
+        let file=try url(for:user)
+        if !FileManager.default.fileExists(atPath:file.path){return Preferences()}
+        return try JSONDecoder().decode(Preferences.self,from:Data(contentsOf:file))
+    }
+    static func save(_ data:Preferences,user:String) throws {
+        let file=try url(for:user)
+        try JSONEncoder().encode(data).write(to:file,options:[.atomic,.completeFileProtection])
+    }
+}
+
+enum DomainDecision: String { case pending, allowed, declined }
+
+enum InboxZeroScene: String {
+    case stillness, tea
+
+    var next: Self { self == .stillness ? .tea : .stillness }
+
+    var description: String {
+        switch self {
+        case .stillness:
+            return "A smiling Buddha meditates beside a lotus pond as an envelope floats away at sunrise."
+        case .tea:
+            return "A smiling Buddha enjoys a cup of tea beneath a pine tree, with a sealed letter by his side."
+        }
+    }
+}
+
+@MainActor final class InboxStore:ObservableObject {
+    @Published var prefs=Preferences()
+    @Published var demo=false
+    @Published var user=""
+    @Published var folder:Mailbox = .inbox
+    @Published var mail=[Message]()
+    @Published var query=""
+    @Published var unread=false
+    @Published var busy=false
+    @Published var notice:String?
+    @Published var composer:Draft?
+    @Published var path=[String]()
+    @Published var more=false
+    @Published private(set) var customFolders = [String]()
+    @Published private(set) var customFolder: String?
+    @Published private(set) var offline = false
+    @Published private(set) var syncFailure: InboxSyncError?
+    @Published private(set) var searchResults: [Message]?
+    @Published private(set) var searching = false
+    @Published private(set) var searchNotice: String?
+    @Published private(set) var zeroScene: InboxZeroScene?
+    @Published private(set) var undoTitle: String?
+    private var pendingMove: Task<Void, Never>?
+    private var undoReview: (() -> Void)?
+    private var searchRequest = UUID()
+    private var previous:Int?
+    private var validity:Int?
+    private var pagePath: String?
+    private var login:Login?
+    private var started=false
+    private var session=UUID()
+    private var nextUID=200
+    private var lastZeroScene: InboxZeroScene?
+    private let moveDelay: Double
+    init(moveDelay: Double = 4) { self.moveDelay = moveDelay }
+    var signedIn:Bool {demo || login != nil}
+    var folderTitle: String { customFolder.map(IMAP.folderName) ?? folder.rawValue }
+    var senderAddresses: [String] {
+        var seen = Set<String>()
+        return ([user] + prefs.aliases).filter { !$0.isEmpty && seen.insert($0.lowercased()).inserted }
+    }
+    var defaultSender: String {
+        senderAddresses.first { $0.caseInsensitiveCompare(prefs.defaultFrom ?? "") == .orderedSame } ?? user
+    }
+    var showInboxZero: Bool {
+        zeroScene != nil && folder == .inbox && customFolder == nil && query.trimmed.isEmpty
+            && !unread && !offline && undoTitle == nil && !more && !mail.contains(where: \.isInbox)
+    }
+    private func updateZeroScene(confirmedEmpty: Bool) {
+        guard confirmedEmpty else { zeroScene = nil; return }
+        guard zeroScene == nil else { return }
+        zeroScene = lastZeroScene?.next ?? .stillness
+        lastZeroScene = zeroScene
+    }
+    func switchPreviewScene() {
+        guard demo, showInboxZero, let scene = zeroScene else { return }
+        zeroScene = scene.next
+        lastZeroScene = zeroScene
+    }
+    var current: [Message] { mail.filter { $0.folder == folder.source && $0.serverFolder == customFolder } }
+    func message(_ id: String) -> Message? {
+        searchResults?.first { $0.id == id } ?? mail.first { $0.id == id }
+    }
+    var visible: [Message] {
+        let term = query.trimmed
+        let candidates = term.isEmpty ? current : Self.mergeSearch(local: mail, remote: searchResults ?? [], term: term)
+        return candidates.filter { message in
+            if term.isEmpty && folder == .pins && !pinned(message) { return false }
+            if term.isEmpty && folder == .snoozed && !snoozed(message) { return false }
+            if folder == .inbox && term.isEmpty && (snoozed(message) || reviewStatus(message) != .allowed) { return false }
+            return !unread || !message.read
+        }.sorted { $0.date > $1.date }
+    }
+    static func mergeSearch(local: [Message], remote: [Message], term: String) -> [Message] {
+        var matched = [String: Message]()
+        for message in local {
+            let text = [message.sender, message.address, message.to, message.subject, message.body] + message.files.map(\.name)
+            if text.contains(where: { $0.localizedCaseInsensitiveContains(term) }) {
+                matched[message.id] = message
+            }
+        }
+        let localByID = Dictionary(local.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for message in remote {
+            if message.partial, var cached = localByID[message.id], !cached.partial,
+               cached.sourceServerPath == message.sourceServerPath {
+                cached.read = message.read
+                cached.flagged = message.flagged
+                cached.snoozeKeyword = message.snoozeKeyword
+                matched[message.id] = cached
+            } else { matched[message.id] = message }
+        }
+        return Array(matched.values)
+    }
+    func searchServer() async {
+        let term = query.trimmed
+        let request = UUID()
+        searchRequest = request
+        searchResults = nil
+        searchNotice = nil
+        searching = false
+        guard !term.isEmpty, folder != .drafts, let login else { return }
+        searching = true
+        defer { if searchRequest == request { searching = false } }
+        do {
+            try await Task.sleep(for: .milliseconds(450))
+            let result = try await MailClient(login: login).imap { try await $0.searchResults(term) }
+            guard request == searchRequest, query.trimmed == term, !Task.isCancelled else { return }
+            searchResults = Self.mergeSearch(local: mail, remote: result.rows, term: term)
+            searchNotice = result.partial
+                ? "Some server searches failed. Showing available server matches and downloaded mail."
+                : nil
+        } catch {
+            guard request == searchRequest, !Task.isCancelled else { return }
+            searchNotice = "Server search unavailable. Showing downloaded messages."
+        }
+    }
+    func pinned(_ m:Message)->Bool {prefs.pins[m.id] ?? m.flagged}
+    func snoozeWake(_ message: Message) -> Date? {
+        guard message.isInbox else { return nil }
+        if let keyword = message.snoozeKeyword, let shared = SharedSnooze(keyword: keyword) { return shared.wake }
+        return prefs.snoozes[message.id]
+    }
+    func snoozed(_ message: Message) -> Bool { (snoozeWake(message) ?? .distantPast) > Date() }
+    var nextSnoozeWake: Date? { mail.compactMap(snoozeWake).filter { $0 > .now }.min() }
+    func group(_ m:Message)->Grouping {pinned(m) ? .pinned : (prefs.categories[m.address.lowercased()] ?? m.group)}
+    func save() {
+        guard login != nil && !demo else{return}
+        do{try PhoneStorage.save(prefs,user:user)}catch{notice="Changes could not be saved on this iPhone. \(error.localizedDescription)"}
+    }
+    func start() async {
+        guard !started else{return}
+        started=true
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--sample-mail") { preview(); return }
+        #endif
+        do{
+            if let value=try PhoneStorage.loadLogin(){
+                prefs=try PhoneStorage.preferences(value.user)
+                login=value;user=value.user
+                loadCache()
+                await refresh()
+            }
+        }catch{notice=error.localizedDescription}
+    }
+    @discardableResult func connect(_ value: Login) async -> Bool {
+        guard !busy else { return false }
+        busy=true;defer{busy=false}
+        do {
+            try value.validate()
+            try await MailClient(login: value).imap(discover: false) { imap in
+                let page = try await imap.page(.inbox)
+                let preferences = try PhoneStorage.preferences(value.user)
+                try PhoneStorage.setLogin(value)
+                session = UUID()
+                login = value
+                user = value.user
+                prefs = preferences
+                folder = .inbox
+                loadCache()
+                offline = false
+                syncFailure = nil
+                accept(page, box: .inbox, older: false, name: nil)
+                if (try? await imap.discoverFolders()) != nil { customFolders = imap.folders }
+            }
+            return true
+        } catch {
+            notice = error.localizedDescription
+            return false
+        }
+    }
+    func preview(){
+        guard !busy else{return}
+        resetNavigation()
+        session=UUID();demo=true;user="alex@example.com";folder = .inbox;prefs=Preferences()
+        let sample=[
+            ("Freya Wilson","Studio review on Thursday","Hi Alex,\n\nCan we review the new layouts on Thursday morning? I’ve set aside half an hour before our team meeting.\n\nThanks,\nFreya"),
+            ("Marcus Tan","A weekend by the coast","Sunday sounds great. I’ll meet you by the station at ten."),
+            ("Nina Bell","Feedback on your draft","The opening section reads really well. I added a few thoughts on the next chapter."),
+            ("Rail Club","Your ticket receipt","Your ticket is ready to download."),
+            ("Field Notes","The weekly edit","Three new routes to explore this weekend.")
+        ]
+        mail=sample.enumerated().map{ i,s in
+            Message(folder:.inbox,uid:i+1,validity:1,subject:s.1,sender:s.0,address:"preview\(i)@example.com",to:user,date:Date().addingTimeInterval(-Double(i+1)*1860),body:s.2,read:i==1)
+        }
+        ingestReview(Page(rows: mail, before: nil, validity: 1), box: .inbox, name: nil, older: false)
+    }
+    func disconnect(){
+        guard !busy else{return}
+        do{
+            if !demo{try PhoneStorage.setLogin(nil)}
+            session=UUID();login=nil;user="";demo=false;mail=[];prefs=Preferences();folder = .inbox
+            resetNavigation()
+            customFolders = []; composer=nil; notice=nil
+        }catch{notice=error.localizedDescription}
+    }
+    private func resetNavigation() {
+        pendingMove?.cancel()
+        pendingMove = nil
+        undoReview = nil
+        undoTitle = nil
+        customFolder = nil
+        zeroScene = nil
+        offline = false
+        syncFailure = nil
+        resetFolderFilters()
+    }
+    private func resetFolderFilters() {
+        searchRequest = UUID()
+        searchResults = nil
+        searchNotice = nil
+        searching = false
+        query = ""
+        path = []
+        unread = false
+        more = false
+        previous = nil
+        validity = nil
+        pagePath = nil
+    }
+    func choose(_ box: Mailbox, custom name: String? = nil) async {
+        guard !busy else { return }
+        folder = box
+        customFolder = name
+        resetFolderFilters()
+        await refresh()
+    }
+    private func accept(_ page: Page, box: Mailbox, older: Bool, name: String?) {
+        let cached = mail.filter { $0.folder == box && $0.serverFolder == name }
+        ingestReview(page, box: box, name: name, older: older)
+        let retained = Set(page.rows.map(\.id))
+        let firstUID = page.rows.map(\.uid).min()
+        let serverPath = page.rows.first?.sourceServerPath
+        mail.removeAll { message in
+            guard message.folder == box, message.serverFolder == name else { return false }
+            if message.validity != page.validity || retained.contains(message.id) { return true }
+            if let serverPath, message.sourceServerPath != serverPath { return true }
+            return !older && (firstUID.map { message.uid >= $0 } ?? true)
+        }
+        let oldByID = Dictionary(uniqueKeysWithValues: cached.map { ($0.id, $0) })
+        mail += page.rows.map { row in
+            guard row.partial, var existing = oldByID[row.id], !existing.partial,
+                  row.sourceServerPath == existing.sourceServerPath else { return row }
+            existing.read = row.read
+            existing.flagged = row.flagged
+            existing.snoozeKeyword = row.snoozeKeyword
+            return existing
+        }
+        previous = page.before
+        validity = page.validity
+        pagePath = serverPath ?? pagePath
+        more = previous != nil
+        if name == nil && box == .inbox && !older {
+            updateZeroScene(confirmedEmpty: page.rows.isEmpty && page.before == nil)
+        }
+        persistCache()
+    }
+    func refresh(older: Bool = false) async {
+        guard let login, !busy, folder != .drafts, path.isEmpty, composer == nil else { return }
+        let box = folder.source, name = customFolder, token = session
+        let limit = older ? previous : nil, expected = older ? validity : nil
+        let expectedPath = older ? pagePath : nil
+        busy = true
+        defer { busy = false }
+        let mainInbox = box == .inbox && name == nil
+        do {
+            try await MailClient(login: login).imap(discover: !mainInbox) { imap in
+                let page = try await imap.page(box, before: limit, expected: expected,
+                                               serverFolder: name, expectedPath: expectedPath)
+                guard token == session, !Task.isCancelled else { return }
+                offline = false
+                syncFailure = nil
+                accept(page, box: box, older: older, name: name)
+                if mainInbox { await migrateSnoozes(in: page.rows, using: imap) }
+                reportSync("success")
+                if mainInbox {
+                    if !older, (try? await imap.discoverFolders()) != nil { customFolders = imap.folders }
+                } else { customFolders = imap.folders }
+            }
+        } catch {
+            guard token == session, !Task.isCancelled, !(error is CancellationError) else { return }
+            offline = true
+            zeroScene = nil
+            let failure = error as? InboxSyncError ?? .inbox
+            syncFailure = failure
+            reportSync(String(describing: failure))
+        }
+    }
+
+    private func reportSync(_ stage: String) {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--sync-status") {
+            if stage == "success" {
+                let inbox = mail.filter(\.isInbox)
+                let shared = inbox.filter { $0.snoozeKeyword != nil && snoozed($0) }
+                print("BUDDHA_MAIL_SNOOZE inbox=\(inbox.count) shared=\(shared.count) visible=\(visible.count)")
+            }
+            print("BUDDHA_MAIL_SYNC \(stage)")
+            fflush(stdout)
+        }
+        #endif
+    }
+    func full(_ message: Message) async {
+        guard message.partial, let login, !offline else { return }
+        let token = session
+        do {
+            let result = try await MailClient(login: login).imap { try await $0.open(message) }
+            guard token == session, let current = self.message(message.id) else { return }
+            var full = result
+            full.read = current.read
+            update(full)
+            persistCache()
+        } catch {
+            if !Task.isCancelled { notice = error.localizedDescription }
+        }
+    }
+    private func update(_ message: Message) {
+        if let index = mail.firstIndex(where: { $0.id == message.id && $0.sourceServerPath == message.sourceServerPath }) { mail[index] = message }
+        if let index = searchResults?.firstIndex(where: { $0.id == message.id && $0.sourceServerPath == message.sourceServerPath }) { searchResults?[index] = message }
+    }
+    func apply(_ action: Swipe, to message: Message, restore: Bool = false, hours: Int = 1) async {
+        await apply(action, to: [message], restore: restore, hours: hours)
+    }
+    func apply(_ action: Swipe, to rows: [Message], restore: Bool = false, hours: Int = 1, markRead: Bool? = nil) async {
+        guard !busy, action != .off, !rows.isEmpty else { return }
+        if action == .pin {
+            for message in rows { prefs.pins[message.id] = !pinned(message) }
+            save()
+        } else if action == .later {
+            let inbox = rows.filter(\.isInbox)
+            guard !inbox.isEmpty else { return }
+            let wake = Date().addingTimeInterval(Double(hours) * 3_600)
+            if demo {
+                for message in inbox {
+                    prefs.snoozes[message.id] = snoozed(message) ? nil : wake
+                    if path.last == message.id { path.removeLast() }
+                }
+                return
+            }
+            guard let login, !offline else { notice = "Reconnect to iCloud Mail before updating a snooze."; return }
+            busy = true
+            defer { busy = false }
+            do {
+                try await MailClient(login: login).imap(discover: false) { imap in
+                    for message in inbox {
+                        let keyword = try await imap.setSnooze(message, wake: snoozed(message) ? nil : wake)
+                        applySharedSnooze(keyword, to: message)
+                        if path.last == message.id { path.removeLast() }
+                    }
+                }
+            } catch {
+                if !Task.isCancelled { notice = error.localizedDescription }
+            }
+        } else if action == .read {
+            await perform(rows, target: nil, name: nil, read: markRead)
+        } else {
+            move(rows, to: restore ? .inbox : action == .trash ? .trash : .archive)
+        }
+    }
+    private func applySharedSnooze(_ keyword: String, to message: Message) {
+        var fresh = self.message(message.id) ?? message
+        fresh.snoozeKeyword = keyword
+        update(fresh)
+        prefs.snoozes[message.id] = nil
+        save()
+        persistCache()
+    }
+    private func migrateSnoozes(in rows: [Message], using imap: IMAP) async {
+        for message in rows where message.isInbox {
+            guard let wake = prefs.snoozes[message.id] else { continue }
+            if let keyword = message.snoozeKeyword {
+                applySharedSnooze(keyword, to: message)
+            } else if wake > .now,
+                      let keyword = try? await imap.setSnooze(message, wake: wake, onlyIfUnset: true) {
+                applySharedSnooze(keyword, to: message)
+            }
+        }
+    }
+
+    func move(_ rows: [Message], to target: Mailbox, custom name: String? = nil) {
+        guard !busy else { return }
+        guard pendingMove == nil else {
+            notice = "Finish or undo the current move first."
+            return
+        }
+        guard !offline || demo else {
+            notice = "Reconnect to iCloud Mail before moving messages."
+            return
+        }
+        let eligible = rows.filter { $0.folder != target || $0.serverFolder != name }
+        guard !eligible.isEmpty else { return }
+        undoReview = nil
+        undoTitle = eligible.count == 1 ? "Move 1 message" : "Move \(eligible.count) messages"
+        pendingMove = Task {
+            do { try await Task.sleep(for: .seconds(moveDelay)) } catch { return }
+            while busy && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(150)) }
+            guard !Task.isCancelled else { return }
+            pendingMove = nil
+            undoTitle = nil
+            await perform(eligible, target: target, name: name, read: nil)
+            await refresh()
+        }
+    }
+    func undo() {
+        pendingMove?.cancel()
+        pendingMove = nil
+        undoReview?()
+        undoReview = nil
+        undoTitle = nil
+    }
+    private func perform(_ rows: [Message], target: Mailbox?, name: String?, read: Bool?) async {
+        guard !Task.isCancelled, signedIn else { return }
+        let latest = rows.map { row in
+            guard let current = message(row.id), current.sourceServerPath == row.sourceServerPath else { return row }
+            return current
+        }
+        let items = latest
+        guard !items.isEmpty else { return }
+        busy = true
+        defer { busy = false }
+        var succeeded = [Message]()
+        var failures = [String]()
+        var uncertain = [String]()
+        if let login {
+            do {
+                try await MailClient(login: login).imap { imap in
+                    for item in items {
+                        do {
+                            try await imap.apply(item, target: target, serverTarget: name,
+                                                 markRead: name == nil && target == .archive && prefs.archiveMarksRead,
+                                                 verifyExists: true, read: read)
+                            succeeded.append(item)
+                        } catch let error as UncertainMailMutation {
+                            uncertain.append(error.localizedDescription)
+                        } catch {
+                            failures.append(error.localizedDescription)
+                        }
+                    }
+                }
+            } catch { failures += Array(repeating: error.localizedDescription, count: items.count) }
+        } else if demo { succeeded = items }
+        for item in succeeded {
+            if let target {
+                mail.removeAll { $0.id == item.id && $0.sourceServerPath == item.sourceServerPath }
+                searchResults?.removeAll { $0.id == item.id && $0.sourceServerPath == item.sourceServerPath }
+                if demo {
+                    var copy = item
+                    copy.folder = target
+                    copy.serverFolder = name
+                    nextUID += 1
+                    copy.uid = nextUID
+                    if name == nil && target == .archive && prefs.archiveMarksRead { copy.read = true }
+                    mail.append(copy)
+                }
+                prefs.pins[item.id] = nil
+                prefs.snoozes[item.id] = nil
+                if path.last == item.id { path.removeLast() }
+            } else {
+                var changed = item
+                changed.read = read ?? !item.read
+                update(changed)
+            }
+        }
+        // Sample mail is the complete local mailbox. Real mail requires server confirmation.
+        if demo && target != nil {
+            updateZeroScene(confirmedEmpty: !mail.contains(where: \.isInbox))
+        }
+        save()
+        persistCache()
+        if let detail = uncertain.first {
+            notice = "\(uncertain.count) of \(items.count) updates need verification. \(detail)"
+        } else if let failure = failures.first {
+            notice = "\(failures.count) of \(items.count) messages could not be updated. \(failure)"
+        }
+    }
+    private func loadCache() {
+        mail = (try? RecentMessageCache.load(account: user)) ?? []
+        offline = !mail.isEmpty
+    }
+    private func persistCache() {
+        guard login != nil, !demo else { return }
+        try? RecentMessageCache.save(mail, account: user)
+    }
+    private func ingestReview(_ page: Page, box: Mailbox, name: String?, older: Bool) {
+        let previousReview = prefs.domainReview
+        let senders = senderAddresses
+        let priorRows = mail
+        prefs.domainReview.ingest(page.rows, box: name ?? box.rawValue, customFolder: name != nil,
+                                  older: older, ownAddresses: senders, validity: page.validity, priorRows: priorRows)
+        if previousReview != prefs.domainReview { save() }
+    }
+    func reviewStatus(_ message: Message) -> DomainDecision {
+        guard message.folder == .inbox, message.serverFolder == nil else { return .allowed }
+        return DomainDecision(rawValue: prefs.domainReview.status(sender: message.address, ownAddresses: senderAddresses)) ?? .allowed
+    }
+    func reviewDomains(_ decision: DomainDecision) -> [String] {
+        var domains = Set(prefs.domainReview.decisions.filter { $0.value == decision.rawValue }.keys)
+        if decision == .pending {
+            let pending = mail.filter { reviewStatus($0) == .pending }
+            domains.formUnion(pending.compactMap { ReviewAddress.domain(of: $0.address) })
+        }
+        return domains.sorted()
+    }
+    func reviewMessages(_ domain: String) -> [Message] {
+        mail.filter {
+            $0.folder == .inbox && $0.serverFolder == nil && ReviewAddress.domain(of: $0.address) == domain
+        }.sorted { $0.date > $1.date }
+    }
+    var canUndoReview: Bool { undoReview != nil }
+    func decide(_ domain: String, _ decision: DomainDecision) {
+        guard pendingMove == nil else { notice = "Finish or undo the current move first."; return }
+        let previous = prefs.domainReview.decisions[domain]
+        prefs.domainReview.decide(domain, decision.rawValue)
+        undoReview = { [weak self] in
+            self?.prefs.domainReview.decisions[domain] = previous
+            self?.save()
+        }
+        undoTitle = "Sender review updated"
+        save()
+    }
+    func addAlias(_ value: String) -> Bool {
+        guard let address = ReviewAddress.validAddress(value) else {
+            notice = "Enter a valid email address already enabled in iCloud Mail."
+            return false
+        }
+        guard !senderAddresses.contains(where: { $0.caseInsensitiveCompare(address) == .orderedSame }) else { return true }
+        guard prefs.aliases.count < 20 else { notice = "Remove an alias before adding another."; return false }
+        prefs.aliases.append(address)
+        save()
+        return true
+    }
+    func keep(_ d:Draft){
+        var draft=d;draft.modified=Date()
+        prefs.drafts.removeAll{$0.id==d.id}
+        if !draft.empty{prefs.drafts.insert(draft,at:0)}
+        save()
+    }
+    func discard(_ d:Draft){prefs.drafts.removeAll{$0.id==d.id};save();composer=nil}
+    func send(_ draft:Draft) async throws -> Bool {
+        guard !busy else{throw MailProblem("A mailbox update is in progress. Please try again shortly.")}
+        guard let login,!demo else{throw MailProblem("Preview mode keeps drafts on screen and cannot send email.")}
+        busy=true;defer{busy=false}
+        keep(draft)
+        var outgoing = draft
+        if outgoing.from == nil { outgoing.from = defaultSender }
+        let saved = try await MailClient(login: login).send(outgoing, aliases: prefs.aliases)
+        discard(draft)
+        return saved
+    }
+}

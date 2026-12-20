@@ -20,3 +20,7 @@ __pycache__/
 *.eml
 *.mbox
 *.sqlite*
+node_modules/
+site/dist/downloads/
+*.exe
+*.tar.gz
