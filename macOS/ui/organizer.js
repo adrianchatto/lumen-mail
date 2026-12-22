@@ -1,10 +1,11 @@
 'use strict';
 (()=>{
  const root=$('organizer'),find=s=>root.querySelector(s);
+ let showCompleted=false;
  let kind='Tasks',listId='',source=null,items=[],generation=0,editingItem=null,writing=false;
  const tasks=()=>kind==='Tasks';
  const status=text=>{const el=find('.orgStatus');if(el)el.textContent=text};
- const invoke=(op,fields={})=>api('organizer',{op,...fields});
+ const invoke=(op,fields={})=>window.lumenClient?.task && tasks()?window.lumenClient.task(op,fields):api('organizer',{op,...fields});
  const shortDate=iso=>iso?new Date(iso).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'}):'';
  function localDate(iso){
   if(!iso)return '';
@@ -19,39 +20,47 @@
   return '<button type="button" class="'+style+'" data-org="'+op+'">'+esc(title)+'</button>';
  }
  function show(name,m){
-  kind=name;source=m||null;listId='';editingItem=null;items=[];
+  showCompleted=false;kind=name;source=m||null;listId='';editingItem=null;items=[];
   root.hidden=false;root.className='organizerPane';
-  root.innerHTML='<header class="orgHead"><div><div class="orgEyebrow">'+(tasks()?'Apple Reminders':'Apple Notes')+'</div><h1>'+name+'</h1></div>'+
+  root.innerHTML='<header class="orgHead"><div><div class="orgEyebrow">'+(tasks()?(window.lumenClient?'On this computer · Alerts while open':'Apple Reminders'):'Apple Notes')+'</div><h1>'+name+'</h1></div>'+
    '<button data-org="close" aria-label="Back to mail" class="orgClose">'+icon('x',21)+'</button></header>'+
    (source?'<div class="orgSource">From mail &nbsp; <b>'+esc(source.subject||'(No subject)')+'</b>'+buttonHTML('openmail','Open message')+'</div>':'')+
    '<div class="orgTools"><select data-org="list" aria-label="'+(tasks()?'Reminder list':'Notes folder')+'"><option>Loading…</option></select>'+
    '<button class="icon" data-org="refresh" title="Refresh">'+icon('refresh')+'</button>'+
-   buttonHTML('add',tasks()?'+ New reminder':'+ New note','orgAdd')+
-   (tasks()?'':buttonHTML('openNotes','Open Apple Notes','orgNative'))+'</div>'+
+   '<div class="orgActions">'+buttonHTML('add',tasks()?'+ Task':'+ New note','orgAdd')+(tasks()?buttonHTML('schedule','+ Reminder','orgAdd'):'')+'</div>'+
+   (tasks()?(window.lumenClient?buttonHTML('cloudTasks','iCloud Reminders','orgNative'):''):buttonHTML('openNotes','Open Apple Notes','orgNative'))+'</div>'+
    '<form class="orgForm" hidden><input name="title" aria-label="Title" placeholder="'+(tasks()?'Reminder title':'Note title')+'" required>'+
    '<div class="orgOriginal" hidden></div><textarea name="body" aria-label="Note text"></textarea>'+
-   '<label class="orgDue">Due <input name="due" type="datetime-local"></label>'+
+   '<label class="orgDue">Remind me at <input name="due" type="datetime-local"></label>'+
    '<div class="flex"><button type="submit" class="orgSave">Save</button>'+buttonHTML('cancel','Cancel')+'</div></form>'+
-   '<div class="orgStatus" role="status"></div><div class="orgItems"></div>';
+   '<div class="orgSummary"><div class="orgStatus" role="status"></div><button type="button" data-org="history" hidden>Show completed</button></div><div class="orgItems"></div>';
   root.scrollTop=0;
   load(true,!!source);
  }
  function display(){
   if(tasks())items.sort((a,b)=>Number(a.completed)-Number(b.completed)||(Date.parse(a.due)||Infinity)-(Date.parse(b.due)||Infinity));
-  const noun=tasks()?'reminder':'note';
-  status(items.length+' '+noun+(items.length===1?'':'s'));
+  const noun=tasks()?'item':'note';
+  const active=tasks()?items.filter(item=>!item.completed).length:items.length;
+  const history=find('[data-org=history]');
+  history.hidden=!tasks()||active===items.length;
+  history.textContent=showCompleted?'Hide completed':'Show completed';
+  status(active+(tasks()?' active ':' ')+noun+(active===1?'':'s'));
   find('.orgItems').innerHTML=items.map((item,i)=>{
+   if(tasks()&&item.completed&&!showCompleted)return '';
    const title=esc(item.title||'Untitled');
    const toggle=tasks()?'<button class="orgCheck" data-org="complete" aria-label="'+(item.completed?'Reopen':'Complete')+' reminder">'+(item.completed?'✓':'')+'</button>':icon('draft',19);
    const due=item.due?'<small>'+esc(shortDate(item.due))+'</small>':'';
-   return '<article data-index="'+i+'" class="orgTask '+(item.completed?'done':'')+'">'+toggle+
+   const section=x=>x.completed?'Completed':x.due?'Scheduled reminders':'Tasks';
+   const heading=tasks()&&(!i||section(item)!==section(items[i-1]))?'<h3>'+section(item)+'</h3>':'';
+   return heading+'<article data-index="'+i+'" class="orgTask '+(item.completed?'done':'')+'">'+toggle+
     '<button class="orgTitle" data-org="edit"><strong>'+title+'</strong>'+due+'</button>'+
     buttonHTML('edit',tasks()?'Edit':'Read','orgNoteEdit')+'</article>'
-  }).join('')||'<div class="orgEmpty">No '+noun+'s here yet.</div>';
+  }).join('')||'<div class="orgEmpty">'+(tasks()?'No active tasks or reminders.':'No notes here yet.')+'</div>';
  }
  async function load(reloadLists=false,create=false){
   const g=++generation;
   const sel=find('[data-org=list]'),add=find('[data-org=add]');
+  find('[data-org=history]').hidden=true;
   add.disabled=true;sel.disabled=true;find('.orgItems').replaceChildren();
   status('Loading '+kind.toLowerCase()+'…');
   try{
@@ -86,7 +95,7 @@
   body.placeholder=item?'Append text to this note…':'Write a note…';
   if(!tasks()&&!item&&source)body.value=context()+'\n\n';
   find('.orgSave').disabled=false;
-  find('.orgSave').textContent=item?'Save changes':tasks()?'Add reminder':'Save note';
+  find('.orgSave').textContent=item?'Save changes':tasks()?'Save':'Save note';
   root.scrollTop=0;
   if(item&&!tasks()){
    original.hidden=false;original.textContent='Opening note…';find('.orgSave').disabled=true;
@@ -129,11 +138,16 @@
   const b=e.target.closest('button[data-org]');if(!b||writing)return;
   const op=b.dataset.org,item=items[Number(b.closest('article')?.dataset.index)];
   switch(op){
+   case 'history':showCompleted=!showCompleted;display();break;
    case 'close':showMail();break;
    case 'openmail':openLinkedMail(source?.mid||source?.id);break;
+   case 'cloudTasks':window.lumenClient.webOrganizer('Tasks');break;
    case 'openNotes':invoke('note.open').catch(fail);break;
    case 'refresh':load(true);break;
    case 'cancel':closeForm();break;
+   case 'schedule':
+    if(!find('[data-org=add]').disabled){edit(null);find('[name=due]').value=localDate(Date.now()+3600000)}
+    break;
    case 'add':edit(null);break;
    case 'edit':edit(item);break;
    case 'complete':if(item)write('task.complete',{listId,id:item.id,completed:!item.completed});break;

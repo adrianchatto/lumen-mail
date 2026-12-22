@@ -1,4 +1,4 @@
-BUDDHA MAIL FOR IPHONE    •    2.0.2 (build 13)
+BUDDHA MAIL FOR IPHONE    •    2.0.5 (build 16)
 Inbox zero. Inner peace.
 
 Archiving in this version
@@ -37,7 +37,7 @@ What syncs
 • Pull down to refresh. The open mailbox refreshes every minute while the app is active. Sender decisions have their own connection and check about every 15 seconds. There are no background push notifications.
 • Search checks saved mail first. When nothing visible matches, pause typing and Buddha Mail checks iCloud Archive for the same words in the headers and message text. Tap an Archive result to read it. Up to 35 recent matches are retrieved.
 • When you already have a match, tap Search iCloud Archive to check older mail too. Tap Search all iCloud folders for a wider search including attachment names. If Unread only hides a read result, tap Show all. A connection failure offers Retry.
-• Your app-specific password stays in your iPhone Keychain. Snoozes sync through iCloud Mail. Drafts, pins, swipe settings and sender groups stay on this iPhone.
+• Your app-specific password stays in your iPhone Keychain. Snoozes sync through iCloud Mail. New message pins use iCloud Mail flags. Drafts, swipe settings and sender groups stay on this iPhone.
 • The reader displays HTML and inline images. Remote images stay blocked until you choose to load them for the open message. Compose sends plain text and accepts files up to 14 MB total. Open unusually large incoming messages at iCloud.com.
 
 Sender review

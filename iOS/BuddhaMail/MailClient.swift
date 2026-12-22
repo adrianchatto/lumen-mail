@@ -220,10 +220,18 @@ final class IMAP {
         let scope = before.map { "UID 1:\($0 - 1) " } ?? ""
         let ids = try await inboxStage(.search) { searchIDs(try await command("UID SEARCH " + scope + "UNDELETED")) }
         let pick = Array(ids.suffix(35))
-        let rows = try await inboxStage(.fetch) {
+        var rows = try await inboxStage(.fetch) {
             try await readRows(pick, folder: folder, serverFolder: serverFolder, validity: validity)
         }
         guard ids.isEmpty || !rows.isEmpty else { throw InboxSyncError.fetch }
+        if folder == .inbox, serverFolder == nil, before == nil, ids.count > pick.count,
+           let response = try? await command("UID SEARCH UNDELETED FLAGGED") {
+            let extra = Array(searchIDs(response).filter { !pick.contains($0) }.suffix(100))
+            for start in stride(from: 0, to: extra.count, by: 20) {
+                let batch = Array(extra[start..<min(start+20, extra.count)])
+                rows += try await readRows(batch, folder: folder, serverFolder: nil, validity: validity)
+            }
+        }
         return Page(rows: rows, before: ids.count > pick.count ? pick.first : nil, validity: validity)
     }
 
@@ -390,6 +398,16 @@ final class IMAP {
             _ = try? await command("UID STORE \(message.uid) -FLAGS.SILENT (\(obsolete.joined(separator: " ")))")
         }
         return confirmed.keyword
+    }
+
+    func setPin(_ m: Message, on: Bool) async throws {
+        guard m.uid > 0, m.validity > 0 else { throw MailProblem("Refresh this mailbox first.") }
+        let source = try sourcePath(m)
+        _ = try await select(m.folder, write:true, expected:m.validity, serverFolder:m.serverFolder, expectedPath:source)
+        _ = try await command("UID STORE \(m.uid) " + (on ? "+" : "-") + "FLAGS.SILENT (\\Flagged)")
+        let result = try await command("UID FETCH \(m.uid) (UID FLAGS)")
+        guard let line = result.lines.first(where: { $0.match(#"\bUID (\d+)"#,1).flatMap(Int.init) == m.uid && $0.uppercased().contains("FLAGS (") }),
+              line.lowercased().contains("\\flagged") == on else { throw MailProblem("iCloud did not confirm the pin.") }
     }
 
     func apply(_ m:Message,target:Mailbox?,serverTarget:String?=nil,markRead:Bool=false,

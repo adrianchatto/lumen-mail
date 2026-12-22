@@ -208,7 +208,7 @@ No. On compatible Macs and iPhones, **Find next step** can use Apple’s on-devi
 
 Messages, sender decisions, snoozes, desktop hand-offs and Zen preferences sync between updated apps using the same iCloud Mail account. Existing explicit sender decisions sync from the device where you made them on its first successful sync. Changes made offline sync when you reconnect. Two folders called **Buddha Mail Decisions** and **Buddha Mail Settings** can appear in other mail apps. Leave them in place for syncing.
 
-Drafts, pins, VIP addresses, saved next steps and follow-up reminders stay on the device where you create them. Your credentials are protected by Apple Keychain, Windows DPAPI or the Linux desktop keyring.
+New message pins use iCloud Mail flags. Drafts, VIP addresses, saved next steps and follow-up reminders stay on the device where you create them. Your credentials are protected by Apple Keychain, Windows DPAPI or the Linux desktop keyring.
 
 ### How do I connect my iCloud account?
 

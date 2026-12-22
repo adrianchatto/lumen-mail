@@ -373,11 +373,19 @@ def page(im,folders,p):
     rows=[]
     for i in range(0,len(wanted),20):rows+=read_batch(im,box,wanted[i:i+20],valid)
     cursor=min(wanted) if wanted else None
+    if box=='Inbox' and not query and not p.get('before') and len(uids)>n:
+        # Include older flagged messages without altering the normal page cursor.
+        try:
+            flagged=set(map(int,guard(im.uid('SEARCH',None,'UNDELETED','FLAGGED'))[0].split()))
+            extra=sorted(flagged-set(wanted))[-100:]
+            for start in range(0,len(extra),20):
+                rows+=read_batch(im,box,extra[start:start+20],valid)
+        except (Problem,imaplib.IMAP4.error):pass
     if box=='Inbox' and p.get('desk') and not query and not p.get('before') and len(uids)>n:
         # Include older hand-offs without changing normal pagination.
         try:
             extra=set(map(int,guard(im.uid('SEARCH',None,'UNDELETED','KEYWORD',DESK_FLAG))[0].split()))-set(wanted)
-            if extra:rows+=read_batch(im,box,sorted(extra)[-20:],valid)
+            if extra:rows+=read_batch(im,box,sorted(extra-{r['uid'] for r in rows})[-20:],valid)
         except (Problem,imaplib.IMAP4.error):pass
     return dict(rows=sorted(rows,key=lambda a:a['uid'],reverse=True),more=len(uids)>n,boxes=display_boxes(folders),
                 total=count,matched=len(uids),cursor=cursor,valid=valid)
@@ -417,6 +425,12 @@ def modify(im,folders,p):
     else:
         flag={'read':'\\Seen','star':'\\Flagged'}[p['action']]
         guard(im.uid('STORE',uid,('+' if p['on'] else '-')+'FLAGS.SILENT','('+flag+')'))
+        if p['action']=='star':
+            data=guard(im.uid('FETCH',uid,'(UID FLAGS)'))
+            flags=next((imaplib.ParseFlags(line) for line in data if isinstance(line,bytes)
+                        and re.search(rb'\bUID '+uid.encode()+rb'\b',line) and b'FLAGS (' in line),None)
+            if flags is None or (b'\\flagged' in [f.lower() for f in flags])!=bool(p['on']):
+                raise Problem('iCloud did not confirm the pin.')
     return dict(ok=True)
 
 def batch(im,folders,p):

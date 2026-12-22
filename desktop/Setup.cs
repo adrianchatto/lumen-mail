@@ -10,7 +10,7 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("Inbox zero. Inner peace.")]
 
 static class Setup {
-    internal const string Version = "1.5.6";
+    internal const string Version = "1.5.9";
 
     [STAThread]
     static int Main(string[] args) {

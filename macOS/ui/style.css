@@ -98,7 +98,7 @@ body.wide #composer{grid-column:2/-1}
 #toast{background:#38251f}#toast button{color:#ffb38c}
 .app-mark{flex:none;display:block;border-radius:24%;box-shadow:0 1px 3px #9c400d27}
 .brand{margin-inline:3px;letter-spacing:-.85px;gap:8px;white-space:nowrap}
-.brand span,.welcome strong{font:600 19px/1.1 Georgia,serif;letter-spacing:-.8px}
+.brand span,.welcome strong{font:600 18px/1.1 system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:-.45px}
 .brand .icon{width:25px}
 .welcome{gap:13px;padding-bottom:20px;margin-bottom:18px;border-bottom:1px solid var(--line)}
 .welcome strong{font-size:24px}

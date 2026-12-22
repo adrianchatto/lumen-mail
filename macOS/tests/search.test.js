@@ -214,3 +214,32 @@ test('offline and sender-review views skip automatic Archive requests; errors ca
  assert.equal(h.searches().length,2);
  await settle();
 });
+
+test('Inbox pin icon and Pins survive stale page, header reparse, reload and verified unpin',async()=>{
+ const row=message('Order confirmation',{box:'Inbox',uid:71,valid:'12',flagged:false});
+ const h=mailbox(request=>request.action==='star'?{ok:true}:undefined);
+ h.context.sample=row;
+ h.run('state.rows=[sample];domainGate.initialize(state);render()');
+ await h.run("change(sample,'pin')");
+ assert.equal(h.requests.filter(r=>r.action==='star'&&r.on).length,1);
+ h.run("box='Pins';render()");
+ assert.equal(h.run('shown.length'),1);
+ for(const flagged of [false,true]){
+  h.context.pageData=page({...row,id:'different-header-hash',flagged});
+  h.run("integrate('Inbox',pageData);state=JSON.parse(JSON.stringify(state));render()");
+  assert.equal(h.run('shown.length'),1);
+  assert.match(h.element('list').innerHTML,/class="pin"/);
+ }
+ await h.run("change(current(),'pin')");
+ assert.equal(h.run('shown.length'),0);
+ assert.equal(h.requests.filter(r=>r.action==='star'&&!r.on).length,1);
+});
+
+test('Unconfirmed server pin remains local with an explicit warning',async()=>{
+ const h=mailbox(request=>request.action==='star'?{ok:false}:undefined);
+ h.context.sample=message('Order',{box:'Inbox',flagged:false});
+ h.run('state.rows=[sample];domainGate.initialize(state);render()');
+ await h.run("change(sample,'pin')");
+ assert.equal(h.run('isPin(sample)'),true);
+ assert.match(h.element('toast').innerHTML,/iCloud did not confirm/);
+});

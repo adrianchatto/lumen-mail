@@ -183,6 +183,7 @@ struct RemindersView: View {
     @State private var error: String?
     @State private var loading = false
     @State private var requesting = false
+    @State private var showCompleted = false
     @State private var revision = 0
 
     init() { source = nil }
@@ -208,7 +209,7 @@ struct RemindersView: View {
                 permissionView
             }
         }
-        .navigationTitle(source == nil ? "Reminders" : "Add reminder")
+        .navigationTitle(source == nil ? "Tasks & Reminders" : "Add reminder")
         .toolbar {
             if source != nil {
                 ToolbarItem(placement: .cancellationAction) {
@@ -313,7 +314,23 @@ struct RemindersView: View {
                 } else if rows.isEmpty {
                     Text("This list has no reminders.").foregroundStyle(.secondary)
                 } else {
-                    ForEach(rows, content: rowView)
+                    Section("Scheduled reminders") {
+                        ForEach(rows.filter { $0.due != nil && !$0.completed }, content: rowView)
+                    }
+                    Section("Tasks") {
+                        ForEach(rows.filter { $0.due == nil && !$0.completed }, content: rowView)
+                    }
+                    if rows.allSatisfy({ $0.completed }) {
+                        Text("No active tasks or reminders.").foregroundStyle(.secondary)
+                    }
+                    if rows.contains(where: { $0.completed }) {
+                        Button(showCompleted ? "Hide completed" : "Show completed") { showCompleted.toggle() }
+                        if showCompleted {
+                            Section("Completed") {
+                                ForEach(rows.filter { $0.completed }, content: rowView)
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -325,11 +342,14 @@ struct RemindersView: View {
                 }
                 if let destination = access.writableLists.first(where: { $0.calendarIdentifier == listID })
                     ?? access.writableLists.first {
-                    Button {
-                        draft = ReminderDraft(listID: destination.calendarIdentifier)
-                    } label: {
-                        Label("Add reminder", systemImage: "plus")
-                    }
+                    Menu {
+                        Button("New task") { draft = ReminderDraft(listID: destination.calendarIdentifier) }
+                        Button("New reminder") {
+                            var value = ReminderDraft(listID: destination.calendarIdentifier)
+                            value.useDueDate = true
+                            draft = value
+                        }
+                    } label: { Label("Add", systemImage: "plus") }
                 }
             }
         }

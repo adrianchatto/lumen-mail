@@ -168,7 +168,7 @@ struct ReaderView:View {
                         }
                     }
                 }
-                .task(id:id){if m.partial{await expand(m)}}
+                .task(id:id){store.opened(m);if m.partial{await expand(m)}}
             } else {
                 ContentUnavailableView("Message unavailable", systemImage: "envelope",
                                        description: Text("The message may have moved."))

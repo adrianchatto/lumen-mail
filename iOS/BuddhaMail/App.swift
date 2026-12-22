@@ -43,7 +43,7 @@ struct RootView:View {
             guard phase == .active else{return}
             await store.refreshWhileActive()
             while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(60)) } catch { return }
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
                 await store.refreshWhileActive()
                 if store.demo {store.objectWillChange.send()}
             }
@@ -267,7 +267,7 @@ struct ConnectView:View {
             VStack(alignment:.leading,spacing:20){
                 VStack(spacing:8){
                     BrandMark().padding(.bottom,8)
-                    Text("Buddha Mail").font(.system(.largeTitle, design: .serif, weight: .bold))
+                    Text("Buddha Mail").font(.system(.largeTitle, design: .rounded, weight: .semibold))
                         .accessibilityAddTraits(.isHeader)
                     Text("Inbox zero. Inner peace.")
                         .font(.system(.title3, design: .serif).italic()).foregroundStyle(Color.accentColor)
@@ -409,7 +409,7 @@ struct InboxView:View {
                     Button("Retry") { Task { await store.refresh() } }.disabled(store.busy)
                 }.font(.footnote).padding(.horizontal).padding(.vertical, 8)
             }
-            if store.busy { ProgressView().progressViewStyle(.linear) }
+            if store.busy && !store.quietRefresh { ProgressView().progressViewStyle(.linear) }
             if selecting { selectionBar }
             if store.folder == .drafts {draftList}
             else {messages}
@@ -436,16 +436,11 @@ struct InboxView:View {
                     ForEach(Mailbox.allCases){box in
                         Button{Task{await store.choose(box)}} label:{Label(box.rawValue,systemImage:box.systemName)}
                     }
-                    ForEach(store.customFolders, id: \.self) { name in
-                        Button { Task { await store.choose(.inbox, custom: name) } } label: {
-                            Label(IMAP.folderName(name), systemImage: "folder")
-                        }
-                    }
                     Divider()
                     Button("Files", systemImage: "folder") { showFiles = true }
                     Button { showReview = true } label: { Label("Sender Review", systemImage: "person.crop.rectangle") }
                     if !store.demo {
-                        Button { showReminders = true } label: { Label("Reminders", systemImage: "checklist") }
+                        Button { showReminders = true } label: { Label("Tasks & Reminders", systemImage: "checklist") }
                     }
                     if store.folder != .drafts && !store.visible.isEmpty {
                         Button(selecting ? "Done selecting" : "Select messages") {
@@ -754,7 +749,7 @@ struct SettingsView:View {
                         store.save()
                     }
                 } header: { Text("Swipe actions") } footer: {
-                    Text("A full right swipe archives from the Inbox when Archive is selected. Other swipe actions require a tap. Snoozes sync through iCloud Mail. Pins and drafts stay on this iPhone.")
+                    Text("A full right swipe archives from the Inbox when Archive is selected. Other swipe actions require a tap. Snoozes sync through iCloud Mail. New pins use iCloud flags. Drafts stay on this iPhone.")
                 }
                 Section("Appearance") {
                     Picker("Theme", selection: $store.prefs.appearance) {

@@ -98,7 +98,16 @@ let queuedBox=null;
 let state={rows:[],rules:{},snooze:{},pins:{},drafts:[],pages:{},aliases:[],theme:'system',markReadOnArchive:true,smart:true,synced:0}, connected=false,box='Inbox',filter='All',shown=[],selected='',collapsed=new Set(),editing=null,attachments=[],syncing=false,busy=false,loaded=false,offline=false;
 const key=m=>m.box+'/'+m.id+'/'+(m.uid||m.snapshotID||'');
 const current=()=>shown.find(m=>key(m)===selected);
-const isPin=m=>state.pins[key(m)]??m.flagged;
+// IMAP identity survives a change in the parsed header or cached body.
+const pinKey=m=>m.uid&&m.valid?JSON.stringify([state.user||'',m.box,String(m.valid),String(m.uid)]):key(m);
+const isPin=m=>state.pins[pinKey(m)]??state.pins[key(m)]??m.flagged;
+function migratePin(m){
+ const old=key(m),id=pinKey(m);
+ if(old!==id && Object.hasOwn(state.pins,old)){
+  if(!Object.hasOwn(state.pins,id))state.pins[id]=state.pins[old];
+  delete state.pins[old];
+ }
+}
 const snoozeWake = m => {
  if(m.box !== 'Inbox') return 0;
  const shared = /^\$LumenSnooze-v1-[0-9]{1,13}-([0-9]{1,10})$/i.exec(m.snoozeKeyword || '');
@@ -139,12 +148,10 @@ function sidebar(){
    el.classList.toggle('waiting',pending.size>0);
   }
  }
- const custom=mailFolders().filter(k=>!standardFolders.includes(k));
- if(custom.length)$('folders').insertAdjacentHTML('beforeend','<div class="cap">Folders</div>'+custom.map(k=>'<button class="nav '+(box==='folder:'+k&&!query()?'active':'')+'" data-do="folder" data-folder="'+esc(k)+'" title="'+esc(k)+'">'+icon('folder')+'<span class="cut">'+esc(k)+'</span></button>').join(''));
- $('account').innerHTML='<button class="person" data-do="account"><div class="cloud">'+icon('cloud',21)+'</div><div><b>iCloud Mail</b><small class="cut">'+esc(state.user||'Set up your account')+'</small></div>'+icon('more',16)+'</button>'+(connected?'<div class="connected"><span class="dot" style="'+(offline?'background:#f29c47':'')+'"></span>'+(busy?'Saving changes…':syncing?'Updating…':offline?(connectionLabels[connectionIssue?.code]||'Refresh needed'):'Synced '+when(state.synced))+'</div>':action('account','Connect for live mail','connect'));
+ $('account').innerHTML='<button class="person" data-do="account"><div class="cloud">'+icon('cloud',21)+'</div><div><b>iCloud Mail</b><small class="cut">'+esc(state.user||'Set up your account')+'</small></div>'+icon('more',16)+'</button>'+(connected?'<div class="connected"><span class="dot" style="'+(offline?'background:#f29c47':'')+'"></span>'+(offline?(connectionLabels[connectionIssue?.code]||'Refresh needed'):'Connected')+'</div>':action('account','Connect for live mail','connect'));
 }
 function matchesFilter(m){
- if(filter==='Unread')return !m.read;
+ if(filter==='Unread')return !m.read||key(m)===selected;
  if(filter==='Attachments')return m.files.length>0;
  if(filter==='Pinned')return isPin(m);
  return true;
@@ -275,7 +282,7 @@ function chooseRows(){
  if(screening){ /* Already scoped by domain status. */ }
  else if(box==='Pins')rows=visible.filter(isPin);
  else if(box==='Snoozed')rows=rows.filter(sleepy);
- else if(box==='Unread')rows=visible.filter(m=>!m.read);
+ else if(box==='Unread')rows=visible.filter(m=>!m.read||key(m)===selected);
  else if(box==='Attachments')rows=visible.filter(m=>m.files.length);
  else {rows=rows.filter(m=>m.box===(box.startsWith('folder:')?realBox():box)&&(box!=='Inbox'||(!sleepy(m)&&!zen.held(m))));if(box==='Drafts')rows=state.drafts.map(localDraft).concat(rows)}
  if(filter!=='All')rows=rows.filter(matchesFilter);
@@ -324,7 +331,7 @@ function render(refreshReader=true){
  $('list').innerHTML=(rows.length?list:searching?emptySearch(searching,saved):emptyList(zero))+
   (loadMore&&connected&&state.pages[realBox()]?.more?action('older','Load older messages','more'):loadMore&&!connected&&rows.length?action('account','Connect for more mail','more','cloud'):'');
  $('list').scrollTop=y;window.selection?.refresh();
- document.querySelector('[data-do="refresh"]').classList.toggle('loading',syncing);
+ if(!syncing)document.querySelector('[data-do="refresh"]').classList.remove('loading');
  if(refreshReader||!current()||screening)reader();
  zen.paint();
 }
@@ -372,7 +379,7 @@ function modal(content){$('overlay').innerHTML='<div class="dialog">'+content+'<
 function account(msg=connectionIssue?.message||''){
  const choice=canTryUsername()?action('tryUsername',alternateUsername()==='short'?'Try short username':'Try full email address','stroke'):'';
  modal('<div class="flex welcome"><img src="icon.png" class="app-mark" width="52" height="52" alt=""><div><strong>Buddha Mail</strong><small>Inbox zero. Inner peace.</small></div><div class="space"></div>'+button('close','x','Close')+'</div><h3>'+(connected?'iCloud Mail':reconnectMode?'Reconnect iCloud Mail':'Connect iCloud Mail')+'</h3>'+(state.user?'<div class="address">'+esc(state.user)+'</div>':'')+(msg?'<div class="source">'+esc(msg)+'</div>':'')+
- (connected?'<p>Last sync '+when(state.synced,true)+'. Buddha Mail checks your inbox every two minutes while open. Snoozes and sender decisions sync through iCloud Mail. Pins, smart groups and new drafts stay on this Mac.</p>'+choice+action('reconnect','Update sign-in','stroke')+action('disconnect','Disconnect this Mac','stroke'):
+ (connected?'<p>Last sync '+when(state.synced,true)+'. Buddha Mail checks your inbox every 30 seconds while active. New pins use iCloud flags. Snoozes and sender decisions sync through iCloud Mail. Smart groups and new drafts stay on this Mac.</p>'+choice+action('reconnect','Update sign-in','stroke')+action('disconnect','Disconnect this Mac','stroke'):
  '<p>'+(state.rows.length?'Saved on this Mac · '+when(state.synced||state.snapshot,true)+'. ':'')+'Use an app-specific password to read and send mail. Keep your regular Apple Account password private.</p><ol><li>Open your Apple Account and go to <b>Sign-In and Security</b>.</li><li>Choose <b>App-Specific Passwords</b> and generate one for Buddha Mail.</li><li>Enter it in the secure Mac dialog. Your login Keychain stores it.</li></ol>'+action('apple','Open Apple Account','stroke','link')+action(reconnectMode?'reconnect':'login','Enter app-specific password','primary','cloud'))+
  action('icloud','Open iCloud Mail online','more'))
 }
@@ -398,15 +405,33 @@ function integrate(folder,page,older=false){
  if(Array.isArray(page.boxes))state.boxes=page.boxes;
  let now=state.rows.filter(m=>m.box===folder);
  let others=state.rows.filter(m=>m.box!==folder);
+ now.forEach(migratePin);
  const updated=page.rows.map(m=>{
+  const identity=pinKey(m),receipt=state.pinReceipts?.[identity];
+  if(receipt && (receipt.on===m.flagged || Date.now()-receipt.at>120000)){
+   delete state.pinReceipts[identity];
+   delete state.pins[identity];
+  }
   const last=now.find(o=>o.uid===m.uid&&o.valid===m.valid&&!o.partial);
   return (last&&m.partial)?{...last,read:m.read,flagged:m.flagged,desk:m.desk,replyIDs:m.replyIDs,snoozeKeyword:m.snoozeKeyword}:m
  });
  let same=now.filter(m=>m.valid===page.valid&&m.uid);
  for(let m of updated){
-  const copy=now.find(v=>v.snapshotID&&v.id===m.id);
-  if(copy)for(let map of [state.pins,state.snooze]){
-   if(key(copy) in map){map[key(m)]=map[key(copy)];delete map[key(copy)]}
+  // A refresh can replace an imported row or reassign a UID. Only transfer
+  // a choice when a single old and new row identify the same message.
+  const prior=now.filter(v=>v.id===m.id);
+  const copy=prior.length===1?prior[0]:null;
+  if(!copy||key(copy)===key(m)||updated.filter(v=>v.id===m.id).length!==1)continue;
+  if(!copy.snapshotID&&(!m.mid||m.mid!==copy.mid||copy.fromAddr!==m.fromAddr))continue;
+  if(older&&!copy.snapshotID)continue;
+  if(String(copy.valid)===String(m.valid)||copy.snapshotID){
+   const from=pinKey(copy),to=pinKey(m);
+   if(from!==to && Object.hasOwn(state.pins,from)&&!Object.hasOwn(state.pins,to)){
+    state.pins[to]=state.pins[from];delete state.pins[from];
+   }
+  }
+  if(copy)for(let map of [state.snooze]){
+   if(key(copy) in map){if(!(key(m) in map))map[key(m)]=map[key(copy)];delete map[key(copy)]}
   }
  }
  let rows=older?merge(same,updated):merge(updated,page.more?same.filter(m=>m.uid<page.cursor):[]);
@@ -434,7 +459,7 @@ async function sync(folder=realBox(),mode='',quiet=false){
  if(busy){queuedBox=folder;if(!quiet)toast('Refreshing after your mail changes.');return}
  if(syncing){if(!quiet)toast('Mail is updating. Please try again in a moment.');return}
  if(forSender)senderInboxRefresh=false;
- syncing=true;sidebar();document.querySelector('[data-do="refresh"]').classList.add('loading');
+ syncing=true;if(!quiet)document.querySelector('[data-do="refresh"]').classList.add('loading');
  const epoch=changeEpoch,param={box:folder,limit:50,desk:zen.on('desk')};
  if(mode==='older'){param.before=state.pages[folder].cursor;param.valid=state.pages[folder].valid}
  let previous=current();
@@ -478,9 +503,20 @@ async function change(m,op){
  if(op==='read'&&m.read)op='unread';
  return window.performMail([m],op);
 }
+function markDisplayedRead(){
+ const opened=current();
+ if(connected && opened && !opened.read && opened.uid && opened.valid && opened.box!=='Local' && !isReviewView()){
+  window.performMail([opened],'read').catch(fail);
+ }
+}
+$('reader').addEventListener('pointerdown',e=>{
+ if(!e.target.closest('button,a,input,textarea'))markDisplayedRead();
+});
+$('reader').addEventListener('wheel',markDisplayedRead,{passive:true});
 function select(id,withScroll=false){
  if(editing)finish();
  selected=id;render();
+ markDisplayedRead();
  if(withScroll)document.querySelector('.chosen')?.scrollIntoView({block:'nearest'})
 }
 let nextSnoozeWake = 0;
@@ -785,7 +821,7 @@ document.addEventListener('keydown',e=>{
 async function boot(){
  const {connected:configured,usernameMode:mode,reconnectMode:repair,...data}=await api('boot');
  connected=!!configured;reconnectMode=!!repair;rememberUsername({usernameMode:mode});
- Object.assign(state,data);state.pages=Object.assign(Object.create(null),state.pages);
+ Object.assign(state,data);state.pins={...(state.pins||{})};state.rows.forEach(migratePin);state.pages=Object.assign(Object.create(null),state.pages);
  // Drop cached metadata that an older app might have indexed as ordinary mail.
  state.rows=state.rows.filter(m=>m.box?.toLowerCase()!=='buddha mail decisions');
  domainGate.initialize(state);
@@ -793,7 +829,7 @@ async function boot(){
  if(connected){sync('Inbox','',true);syncDomains()}
  else if(reconnectMode)login(true);
  else if(!state.rows.length)account();
- setInterval(()=>resumeMailbox(true),120000);
+ setInterval(()=>{if(!document.hidden)resumeMailbox(true)},30000);
  window.addEventListener('online',()=>{resumeMailbox(true);resumeSenderSync(true)});
  window.addEventListener('focus',()=>{resumeMailbox();resumeSenderSync()});
  document.addEventListener('visibilitychange',()=>{

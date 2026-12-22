@@ -67,7 +67,38 @@ window.lumenClient=(()=>{
   return transport({action:'link',url}).catch(fail);
  }
  // Only the native Mac shell has the privacy-filtered remote image loader.
- return {postMessage,webOrganizer,remoteImages:false,ready(){
+ function localTasks(){
+  return (state.localTasks||[]).filter(t=>t.account===state.user);
+ }
+ async function task(op,fields={}){
+  if(!state.user)throw new Error('Connect a mail account to use tasks.');
+  if(op==='task.lists')return [{id:'device',title:'On this computer'}];
+  if(op==='task.list')return {items:localTasks()};
+  const before=state.localTasks||[];
+  const item=localTasks().find(t=>t.id===fields.id);
+  let next;
+  if(op==='task.create'){
+   next={id:Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'),account:state.user,
+    title:fields.title,due:fields.due||'',completed:false};
+  }else if(!item)throw new Error('Refresh your tasks and try again.');
+  else if(op==='task.update'){
+   next={...item,title:fields.title};
+   if(fields.due!==undefined){next.due=fields.due;next.alerted=false}
+  }else if(op==='task.complete')next={...item,completed:fields.completed};
+  else throw new Error('Unknown task operation.');
+  state.localTasks=item?before.map(t=>t===item?next:t):[...before,next];
+  try{await save()}catch(error){state.localTasks=before;throw error}
+  return true;
+ }
+ setInterval(()=>{
+  if(!loaded||!connected||document.hidden||!$('toast').hidden)return;
+  const due=localTasks().find(t=>!t.completed&&!t.alerted&&Date.parse(t.due)<=Date.now());
+  if(!due)return;
+  toast('Reminder: '+due.title,'Tasks','View tasks');
+  due.alerted=true;
+  save().catch(()=>{due.alerted=false});
+ },10000);
+ return {postMessage,webOrganizer,task,remoteImages:false,ready(){
   if(document.querySelector('[data-do=login]')&&typeof inboxGoal==='function'&&window.senderReview&&window.domainGate)
    transport({action:'checkReady'}).catch(()=>{});
  }};

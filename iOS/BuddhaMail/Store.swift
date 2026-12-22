@@ -164,6 +164,7 @@ enum MailSearchOutcome {
         }
     }
     @Published var unread=false
+    @Published private(set) var quietRefresh = false
     @Published var busy=false
     @Published var notice:String?
     @Published var composer:Draft?
@@ -523,7 +524,7 @@ enum MailSearchOutcome {
         let cached = mail.filter { $0.folder == box && $0.serverFolder == name }
         ingestReview(page, box: box, name: name, older: older)
         let retained = Set(page.rows.map(\.id))
-        let firstUID = page.rows.map(\.uid).min()
+        let firstUID = page.before ?? page.rows.map(\.uid).min()
         let serverPath = page.rows.first?.sourceServerPath
         var retainedMail = mail
         retainedMail.removeAll { message in
@@ -533,7 +534,9 @@ enum MailSearchOutcome {
             return !older && (page.before == nil || (firstUID.map { message.uid >= $0 } ?? true))
         }
         let oldByID = Dictionary(uniqueKeysWithValues: cached.map { ($0.id, $0) })
-        retainedMail += page.rows.map { row in
+        retainedMail += page.rows.map { incoming in
+            var row = incoming
+            if openingReads[row.id] == session { row.read = true }
             guard row.partial, var existing = oldByID[row.id], !existing.partial,
                   row.sourceServerPath == existing.sourceServerPath else { return row }
             existing.read = row.read
@@ -563,8 +566,9 @@ enum MailSearchOutcome {
         let acknowledged = Set(archiveJournal?.entries.values.filter { $0.phase == .confirmed }.map(\.id) ?? [])
         let limit = older ? previous : nil, expected = older ? validity : nil
         let expectedPath = older ? pagePath : nil
+        quietRefresh = quiet
         busy = true
-        defer { busy = false }
+        defer { busy = false; quietRefresh = false }
         let mainInbox = box == .inbox && name == nil
         do {
             try await MailClient(login: login).imap(discover: !mainInbox) { imap in
@@ -611,6 +615,34 @@ enum MailSearchOutcome {
         }
         #endif
     }
+    private var openingReads = [String: UUID]()
+    func opened(_ row: Message) {
+        guard !row.read, signedIn, row.folder != .drafts else { return }
+        var seen = row
+        seen.read = true
+        update(seen)
+        guard let login else { return }
+        let token = session
+        openingReads[row.id] = token
+        Task {
+            defer { if openingReads[row.id] == token { openingReads[row.id] = nil } }
+            do {
+                try await MailClient(login: login).imap { imap in
+                    try await imap.apply(row, target: nil, verifyExists: true, read: true)
+                }
+                guard token == session else { return }
+                persistCache()
+            } catch {
+                guard token == session, var latest = message(row.id),
+                      latest.sourceServerPath == row.sourceServerPath, latest.read else { return }
+                latest.read = false
+                update(latest)
+                persistCache()
+                recordFailure(error as? InboxSyncError ?? .inbox)
+            }
+        }
+    }
+
     func full(_ message: Message) async {
         guard message.partial, let login, canLoadMessage(message) else { return }
         let token = session
@@ -620,6 +652,7 @@ enum MailSearchOutcome {
                   current.sourceServerPath == message.sourceServerPath else { return }
             var full = result
             full.read = current.read
+            full.flagged = current.flagged
             update(full)
             persistCache()
         } catch {
@@ -640,8 +673,31 @@ enum MailSearchOutcome {
         }
         guard !busy, action != .off, !rows.isEmpty, !rows.contains(where: archiveHidden) else { return }
         if action == .pin {
-            for message in rows { prefs.pins[message.id] = !pinned(message) }
+            let changes = rows.map { ($0, !pinned($0)) }
+            for (message, on) in changes { prefs.pins[message.id] = on }
             save()
+            guard let login, !demo else { return }
+            let token = session
+            busy = true
+            defer { busy = false }
+            do {
+                try await MailClient(login: login).imap { imap in
+                    for (message, on) in changes {
+                        guard token == session else { return }
+                        try await imap.setPin(message, on: on)
+                        guard token == session else { return }
+                        var latest = self.message(message.id) ?? message
+                        latest.flagged = on
+                        if !mail.contains(where: { $0.id == latest.id }) { mail.append(latest) }
+                        update(latest)
+                        prefs.pins[message.id] = nil
+                        persistCache()
+                        save()
+                    }
+                }
+            } catch {
+                if token == session { notice = "Pin change kept on this device. iCloud did not confirm it." }
+            }
         } else if action == .later {
             let inbox = rows.filter(\.isInbox)
             guard !inbox.isEmpty else { return }
@@ -1327,7 +1383,7 @@ extension InboxStore {
     private func retireReceipts(_ acknowledged: Set<String>, page: Page) {
         guard !acknowledged.isEmpty, let journal = archiveJournal else { return }
         let received = Set(page.rows.map(\.id))
-        let minimum = page.rows.map(\.uid).min()
+        let minimum = page.before ?? page.rows.map(\.uid).min()
         let expired = journal.entries.values.filter { entry in
             entry.phase == .confirmed && acknowledged.contains(entry.id) && !received.contains(entry.id) &&
             (page.before == nil || entry.uid >= (minimum ?? Int.max) || entry.deadline < Date().addingTimeInterval(-604800))

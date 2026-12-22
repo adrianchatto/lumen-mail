@@ -8,7 +8,7 @@ OUT = Path(os.environ.get('BUDDHA_MAIL_BUILD', os.environ.get('LUMEN_BUILD', HER
 OUT.mkdir(parents=True, exist_ok=True)
 ASSETS = OUT / 'artifacts'
 ASSETS.mkdir(exist_ok=True)
-VERSION = '1.5.6'
+VERSION = '1.5.9'
 PREFIX = 'Buddha-Mail-' + VERSION
 
 
@@ -45,16 +45,16 @@ def shared(root):
                           'Enter it in Buddha Mail. Your encrypted profile is saved on this computer.')
         if source.name=='index.html':
             text=text.replace('<script defer src="app.js">','<link rel="stylesheet" href="desktop.css"><script defer src="desktop.js"></script><script defer src="app.js">')
-            for label in ('Tasks','Notes'):
+            for label in ('Notes',):
                 text=text.replace('data-do="'+label+'"','data-do="'+label+'" title="Open in iCloud on the web"')
         if source.name=='app.js':
             text=text.replace('bridge=window.webkit.messageHandlers.lumen','bridge=window.lumenClient')
             text=text.replace('else if(!state.rows.length)account();','else if(!state.rows.length){account();window.lumenClient.ready()}')
-            text=text.replace("showOrganizer(op);return","return window.lumenClient.webOrganizer(op)")
+            text=text.replace("showOrganizer(op);return","if(op==='Notes')return window.lumenClient.webOrganizer(op);showOrganizer(op);return")
             text=text.replace("if(e.metaKey&&e.key==='Enter'", "if((e.metaKey||e.ctrlKey)&&e.key==='Enter'")
-            text=text.replace('Move, create reminder or save note','Move to a folder')
+            text=text.replace('Move, create reminder or save note','Move or create reminder')
         if source.name=='workspace.js':
-            text=text.replace("action('createTask','Create reminder…','','tasks')+action('createNote','Save to Notes…','','draft')+","")
+            text=text.replace("action('createNote','Save to Notes…','','draft')+","")
         target.write_text(text, encoding='utf-8', newline='\n')
     for file in ('desktop.js','desktop.css'):
         shutil.copyfile(HERE/file,ui/file)
@@ -65,7 +65,7 @@ def shared(root):
     assert 'desktop.js' in (ui/'index.html').read_text(encoding='utf-8')
     assert 'bridge=window.lumenClient' in (ui/'app.js').read_text(encoding='utf-8')
     assert 'lumenClient.ready()' in (ui/'app.js').read_text(encoding='utf-8')
-    assert 'createTask' not in (ui/'workspace.js').read_text(encoding='utf-8')
+    assert 'createTask' in (ui/'workspace.js').read_text(encoding='utf-8')
 
 
 def worker(folder):

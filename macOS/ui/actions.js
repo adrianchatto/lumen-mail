@@ -16,7 +16,7 @@ function paintQueue(){
 }
 function releaseJob(job){
  clearTimeout(job.timer);
- job.rows.forEach(m=>pendingRows.delete(key(m)));
+ job.rows.forEach(m=>{if(pendingRows.get(key(m))===job)pendingRows.delete(key(m))});
  paintQueue();
 }
 function undoMove(){
@@ -45,6 +45,7 @@ async function commitMail(job){
  }catch(e){errors=rows.map(()=>e.message||String(e))}
  if(op==='move'){
   zen.moved(rows.filter(m=>success.has(key(m))),target,job.completeTask);
+  for(const row of rows)if(success.has(key(row)))delete state.pins[pinKey(row)];
   for(const id of success){delete state.snooze[id];delete state.pins[id]}
   state.rows=state.rows.filter(m=>!success.has(key(m)));
   removeSearchRows(success);
@@ -54,7 +55,8 @@ async function commitMail(job){
   }
   if(realBox()===target&&success.size)queuedBox=target;
  }else{
-  for(const m of [...state.rows,...searchRows()])if(success.has(key(m)))m.read=on;
+  for(const m of [...state.rows,...searchRows()])if(pendingRows.get(key(m))===job)
+   m.read=success.has(key(m))?on:job.previous.get(key(m));
  }
  if(errors.length){
   offline=true;
@@ -63,7 +65,7 @@ async function commitMail(job){
  changeEpoch++;
  if(success.size)await save().catch(()=>{});
  releaseJob(job);
- if(!success.size&&job.selected&&job.box===box)selected=job.selected;
+ if(op==='move'&&!success.size&&job.selected&&job.box===box)selected=job.selected;
  render();resumeSync();
 }
 function drain(){
@@ -81,14 +83,47 @@ async function flushMoves(){
  paintQueue();
  do{await drain()}while(outbox[0]?.ready)
 }
+// Serialize toggles so a slow acknowledgement cannot undo the most recent click.
+let pinWrites=Promise.resolve();
+const latestPinWrite=new Map();
+function queuePin(row,on){
+ const id=pinKey(row),account=state.user,token={};
+ latestPinWrite.set(id,token);
+ pinWrites=pinWrites.then(async()=>{
+  if(account!==state.user||latestPinWrite.get(id)!==token)return;
+  try{
+   const reply=await api('star',{...refs(row),on});
+   if(!reply?.ok)throw Error('Unconfirmed pin');
+   if(account!==state.user||latestPinWrite.get(id)!==token)return;
+   changeEpoch++;
+   for(const m of [...state.rows,...searchRows()])if(pinKey(m)===id)m.flagged=on;
+   // Keep the local choice until a subsequent page also observes the write.
+   (state.pinReceipts??={})[id]={on,at:Date.now()};
+   await save();
+  }catch(error){
+   if(account===state.user&&latestPinWrite.get(id)===token)
+    toast('Pin change kept on this device. iCloud did not confirm it.');
+  }finally{if(latestPinWrite.get(id)===token)latestPinWrite.delete(id)}
+ });
+ return pinWrites;
+}
 async function performMail(messages,actionName,target,completeTask=false){
  const unique=new Map(messages.filter(m=>m&&m.box!=='Local'&&mailVisible(m)).map(m=>[key(m),m]));
  let rows=[...unique.values()];
  if(!rows.length){toast('Select a message in a mailbox.');return}
  if(actionName==='pin'){
   const on=rows.some(m=>!isPin(m));
-  rows.forEach(m=>state.pins[key(m)]=on);
-  render();await save();return
+  for(const m of rows){
+   migratePin(m);
+   if(state.pinReceipts)delete state.pinReceipts[pinKey(m)];
+   state.pins[pinKey(m)]=on;
+   if(on&&!state.rows.some(row=>pinKey(row)===pinKey(m)))state.rows.push({...m});
+  }
+  changeEpoch++;
+  render();
+  const local=save();
+  const writes=rows.filter(m=>connected&&m.uid&&m.valid).map(m=>queuePin(m,on));
+  await Promise.all([local,...writes]);return
  }
  if(!connected){account('Connect to change these messages on iCloud.');return}
  if(rows.some(m=>!m.uid||!m.valid)){toast('Refresh this mailbox to load current messages.');await sync(rows.find(m=>!m.uid||!m.valid).box);return}
@@ -101,6 +136,10 @@ async function performMail(messages,actionName,target,completeTask=false){
   if(!rows.length){toast('Already in '+target+'.');return}
  }
  const job={rows,box,selected,op,completeTask,on,target:target||'',markRead:target==='Archive'&&state.markReadOnArchive!==false,ready:op==='read'};
+ if(op==='read'){
+  job.previous=new Map(rows.map(m=>[key(m),m.read]));
+  for(const m of [...state.rows,...searchRows()])if(job.previous.has(key(m)))m.read=on;
+ }
  rows.forEach(m=>pendingRows.set(key(m),job));
  changeEpoch++;
  outbox.push(job);paintQueue();
@@ -114,6 +153,9 @@ async function performMail(messages,actionName,target,completeTask=false){
   render();
  }else{
   sidebar();
+  for(const row of document.querySelectorAll('.row[data-key]')){
+   if(job.previous.has(row.dataset.key))row.classList.toggle('unread',!on);
+  }
   return drain();
  }
 }
