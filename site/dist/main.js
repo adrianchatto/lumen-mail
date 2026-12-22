@@ -414,7 +414,7 @@ selectPlatform(/iPhone|iPad/.test(navigator.userAgent)?'iPhone':/Windows/.test(n
   const figure=document.createElement('figure');
   figure.className='guideSwitch';
   const embed=location.hostname==='adrianchatto.github.io'||location.protocol==='file:';
-  figure.innerHTML='<div role="group" aria-label="Visual guide device"><button type="button">Desktop</button><button type="button">iPhone</button></div><ol><li></li><li></li><li></li></ol><a target="_blank" rel="noopener">'+(embed?'<span><img loading="lazy" alt=""><i aria-hidden="true"></i></span>':'')+'View full-size sample screen ↗</a>';
+  figure.innerHTML='<div role="group" aria-label="Visual guide device"><button type="button">Desktop</button><button type="button">iPhone</button></div><ol><li></li><li></li><li></li></ol><a target="_blank" rel="noopener">'+(embed?'<span><img alt=""><i aria-hidden="true"></i></span>':'')+'View full-size sample screen ↗</a>';
   figure.querySelectorAll('button').forEach((el,i)=>el.onclick=()=>show(i===1));
   target.prepend(figure); figures.push([figure,pair]);
  }
