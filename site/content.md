@@ -170,12 +170,19 @@ For Ubuntu 24.04 or Debian 12 with a graphical desktop and an unlocked keyring.
    sudo apt-get update && sudo apt-get install -y python3 python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-poppler-0.18 python3-gi-cairo python3-cryptography libsecret-tools gnome-keyring
    ```
 
-2. Save the package and checksums together in a fresh folder. Quit the previous version and run these commands as your regular user.
+2. Quit Buddha Mail and paste this entire block into Terminal as your regular user. It downloads and verifies a fresh copy automatically. If verification fails, installation stops.
 
    ```sh
-   grep "  Buddha-Mail-{{desktop}}-linux.tar.gz$" SHA256SUMS.txt | sha256sum -c - &&
-   tar -xzf Buddha-Mail-{{desktop}}-linux.tar.gz &&
-   sh Buddha-Mail-{{desktop}}/install.sh
+   (
+     set -e
+     work=$(mktemp -d)
+     cd "$work"
+     file=Buddha-Mail-1.5.9-linux.tar.gz
+     python3 -c 'import sys, urllib.request; urllib.request.urlretrieve("https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.9/" + sys.argv[1], sys.argv[1])' "$file"
+     printf '%s  %s\n' ea885868f01b68c7538467399a2fc7ca1ae9ac9ad5e9cc544cd17b8a1ee50043 "$file" | sha256sum -c -
+     tar -xzf "$file"
+     sh Buddha-Mail-1.5.9/install.sh
+   )
    ```
 
 3. Open Buddha Mail from Applications. If you just installed a desktop keyring, you may need to sign out and back in.

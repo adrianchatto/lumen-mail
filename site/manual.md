@@ -6,7 +6,7 @@ Buddha Mail connects to **iCloud Mail**. If you are new to the app, try **Explor
 
 - **Mac** — Open the [downloads](#downloads), choose Mac and open the disk image. Drag Buddha Mail into Applications. If you have a ZIP instead, double-click it and drag the extracted app into Applications. To update, quit with **⌘Q**, replace the existing app and reopen it from Applications. Choose **Buddha Mail → About Buddha Mail** to check the running version.
 - **Windows** — Download the x64 installer, check its checksum against the release manifest, run it under your usual account and open Buddha Mail from Start.
-- **Linux** — Choose Linux in Downloads for the package and dependency list. Extract the archive and run the included install script as your regular user. Open Buddha Mail from your desktop app menu.
+- **Linux** — Choose Linux in Downloads for the package and dependency list. After installing dependencies, paste the full block in step 2 as your regular user. It downloads, checks and installs the package in one go. Open Buddha Mail from your desktop app menu.
 - **iPhone** — The public ZIP contains an Xcode project. On a Mac, extract it, open the project, select your signing team and connected iPhone, then run it. Keep the same team and bundle identifier for updates. If the signing profile expires, rebuild with Xcode. See the [iPhone walkthrough](https://github.com/adrianchatto/lumen-mail/blob/main/iOS/Start%20Here.txt).
 
 The Mac app is locally signed without Apple notarisation. The Windows installer is unsigned. Review the [installation guide and checksum instructions](https://github.com/adrianchatto/lumen-mail/blob/main/INSTALL.md) before opening a download.

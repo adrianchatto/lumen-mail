@@ -30,14 +30,21 @@ Run the verified installer for your Windows account and open **Buddha Mail** fro
 
 ## Linux
 
-Use Ubuntu 24.04 or Debian 12 with a graphical desktop and an unlocked desktop keyring. Install the dependencies, then run the remaining commands as your regular user in a fresh download directory.
+Use Ubuntu 24.04 or Debian 12 with a graphical desktop and an unlocked desktop keyring. Install the dependencies, then run the remaining commands as your regular user to download, verify and install the package automatically.
 
 ```sh
 sudo apt-get update
 sudo apt-get install -y python3 python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-poppler-0.18 python3-gi-cairo python3-cryptography libsecret-tools gnome-keyring
-grep '  Buddha-Mail-1.5.9-linux.tar.gz$' SHA256SUMS.txt | sha256sum -c - &&
-tar -xzf Buddha-Mail-1.5.9-linux.tar.gz &&
-sh Buddha-Mail-1.5.9/install.sh
+(
+  set -e
+  work=$(mktemp -d)
+  cd "$work"
+  file=Buddha-Mail-1.5.9-linux.tar.gz
+  python3 -c 'import sys, urllib.request; urllib.request.urlretrieve("https://github.com/adrianchatto/lumen-mail/releases/download/v1.5.9/" + sys.argv[1], sys.argv[1])' "$file"
+  printf '%s  %s\n' ea885868f01b68c7538467399a2fc7ca1ae9ac9ad5e9cc544cd17b8a1ee50043 "$file" | sha256sum -c -
+  tar -xzf "$file"
+  sh Buddha-Mail-1.5.9/install.sh
+)
 ```
 
 Launch **Buddha Mail** from the desktop menu or run `"$HOME/.local/bin/buddha-mail"`. The installer honours `XDG_DATA_HOME` and `XDG_BIN_HOME`. If you installed a new keyring, you may need to sign out and back in.

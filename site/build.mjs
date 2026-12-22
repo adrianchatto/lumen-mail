@@ -43,6 +43,7 @@ function columns(items, icons, level) {
 
 export function render(source, template = read('template.html')) {
   const blocks = new Map();
+  if (source.includes('sha256sum -c -') && !source.includes('file='+files.Linux)) throw Error('Refresh Linux install command and digest for this release');
   const chunks = source.replace(/\r\n?/g,'\n').replaceAll('{{desktop}}',desktop)
     .split(/^<!-- ([a-z-]+) -->[ \t]*$/m);
   if (chunks[0].replace(/<!--[^]*?-->/g,'').trim()) throw new Error('Unexpected text before the first section');
