@@ -369,3 +369,40 @@ footer>a{gap:6px}
  .toolPanel .columns svg{width:30px;height:30px}
 }
 @media(max-width:380px){.toolTabs button{font-size:.84rem}.toolPanel .columns{padding:0 4px}}
+
+/* Reader's guide */
+.handbook{display:grid;grid-template-columns:minmax(228px, .8fr) minmax(0,1.65fr);align-items:start;gap:clamp(36px,6vw,100px);padding:88px 0;border-bottom:1px solid var(--line)}
+.bookIntro{position:sticky;top:36px}
+.bookIntro h2{font-size:clamp(2.35rem,3.65vw,3.75rem);line-height:1.04;margin:0 0 20px}
+.bookIntro h2 em{display:block;color:var(--rust)}
+.bookIntro p,.bookTools label{font-size:.91rem;color:var(--secondary)}
+.bookTools{margin-top:30px}
+.bookTools label{font-weight:650;display:block;margin-bottom:7px}
+#bookSearch{display:block;width:100%;min-width:0;font:inherit;border:1px solid #aca998;background:#fffdf8;color:var(--ink);border-radius:12px;padding:12px 14px}
+.bookTools>div,.chapterLinks{display:flex;flex-wrap:wrap;gap:8px 20px;justify-content:space-between}
+.bookTools button,.chapterLinks a{background:none;color:var(--rust);line-height:1.5;font-size:.91rem;font-weight:600;padding:12px 0;border:0;text-decoration:underline;text-underline-offset:4px;cursor:pointer}
+.bookTools button:disabled{opacity:.55}
+.bookContent{border-top:1px solid var(--line)}
+.bookContent .chapter{align-items:baseline;gap:15px;line-height:1.4;padding:19px 0}
+.chapter>span{font-size:.8rem;color:var(--rust);font-variant-numeric:tabular-nums;letter-spacing:.05em}
+.chapter strong{flex:1;font-weight:580}
+.bookContent details[open] summary{color:var(--rust)}
+.chapterText{line-height:1.7;max-width:72ch;overflow-wrap:anywhere;padding:0 12px 16px 32px}
+.chapterText h3{font:600 1.15rem/1.35 system-ui,sans-serif;margin:26px 0 10px;letter-spacing:-.02em}
+.chapterText p,.chapterText ul,.chapterText ol{margin:0 0 16px}
+.chapterText li{margin:0 0 10px;padding-left:3px}
+.chapterText ol,.chapterText ul{padding-left:1.25em}
+.chapterText a{color:var(--rust);text-underline-offset:3px}
+.chapterText li::marker{color:var(--rust)}
+@media(max-width:1150px) and (min-width:761px){header nav{gap:16px}.navlinks{gap:14px;font-size:.9rem}header .brand{font-size:1.55rem}header .button{padding:13px 16px}}
+@media(max-width:850px),(max-height:580px){.bookIntro{position:static}}
+@media(max-width:760px){.handbook{display:block;padding:58px 0}.bookTools{margin:18px 0}.chapterText{padding:0 0 14px}.bookContent .chapter{gap:10px;font-size:1rem}.bookIntro h2 em{display:inline}.bookContent{margin-top:20px}}
+@media print{
+ body.printManual{background:white;color:#111}
+ .printManual>header,.printManual>footer,.printManual .skip,.printManual main>:not(#manual),.printManual .bookTools,.printManual .chapterLinks,.printManual .chapter:after{display:none!important}
+ .printManual .handbook{display:block;width:100%;max-width:none;padding:0;font-size:10.5pt}
+ .printManual .bookIntro{position:static}
+ .printManual .chapterText{padding:0;max-width:none}
+ .printManual .chapter,.printManual h3{break-after:avoid}
+ .printManual details{break-inside:auto}
+}

@@ -308,3 +308,59 @@ selectPlatform(/iPhone|iPad/.test(navigator.userAgent)?'iPhone':/Windows/.test(n
   }));
   paint();
 })();
+
+// Keep the manual readable as ordinary disclosure panels without JavaScript.
+{
+  const book = document.querySelector('#manual');
+  const topics = Array.from(book.querySelectorAll('details'));
+  const input = book.querySelector('#bookSearch');
+  const expand = book.querySelector('#bookExpand');
+  const count = book.querySelector('#bookCount');
+  const visible = () => topics.filter(t => !t.hidden);
+  const label = () => {
+    expand.textContent = visible().every(t => t.open) ? 'Collapse all' : 'Expand all';
+  };
+  const filterBook = () => {
+    const words = input.value.trim().toLowerCase().split(/\s+/);
+    for (const item of topics) {
+      const text = item.textContent.toLowerCase();
+      item.hidden = !words.every(word => text.includes(word));
+    }
+    const n = visible().length;
+    count.textContent = n ? n + (n === 1 ? ' chapter' : ' chapters') : 'No matches. Try a shorter search.';
+    expand.disabled = !n;
+    label();
+  };
+  input.addEventListener('input',filterBook);
+  expand.addEventListener('click',()=>{
+    const next = !visible().every(item => item.open);
+    visible().forEach(item => { item.open = next; });
+    label();
+  });
+  topics.forEach(t => t.addEventListener('toggle',label));
+  const openBookmark = () => {
+    const topic = topics.find(t => '#'+t.id === location.hash);
+    if (!topic) return;
+    input.value = '';
+    filterBook();
+    topic.open = true;
+    topic.scrollIntoView({block:'start'});
+  };
+  window.addEventListener('hashchange',openBookmark);
+  let beforePrint;
+  book.querySelector('#bookPrint').addEventListener('click',()=>{
+    beforePrint = topics.map(t => [t.open,t.hidden]);
+    document.body.classList.add('printManual');
+    topics.forEach(t => { t.hidden=false; t.open=true; });
+    window.print();
+  });
+  window.addEventListener('afterprint',()=>{
+    if(!beforePrint)return;
+    document.body.classList.remove('printManual');
+    topics.forEach((t,i)=>{[t.open,t.hidden]=beforePrint[i]});
+    beforePrint=null;
+  });
+  book.querySelector('.bookTools').hidden=false;
+  filterBook();
+  openBookmark();
+}

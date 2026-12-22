@@ -20,7 +20,7 @@
   <nav aria-label="Main">
     <a class="brand" href="#top"><img src="icon.png" width="46" height="46" alt="">Buddha Mail</a>
     <div class="navlinks" id="links">
-      <a href="#zen">Zen Mode</a><a href="#features">Features</a><a href="#preview" data-zero>Inbox Zero</a><a href="#help">FAQ</a>
+      <a href="#zen">Zen Mode</a><a href="#features">Features</a><a href="#preview" data-zero>Inbox Zero</a><a href="#manual">Manual</a><a href="#help">FAQ</a>
     </div>
     <a href="#downloads" class="button dark"><span data-icon="download"></span>Download</a>
     <button class="menu" aria-expanded="false" aria-controls="links" aria-label="Menu"><span data-icon="menu"></span></button>
@@ -144,6 +144,20 @@
         <div id="how" aria-live="polite"></div>
       </div>
     </div>
+  </section>
+  <section class="wrap handbook" id="manual" aria-labelledby="manual-title">
+    <div class="bookIntro">
+      <span class="zenKicker">Buddha Mail · User manual</span>
+      <h2 id="manual-title">How to use <em>Buddha Mail</em></h2>
+      <p>{{manualVersions}}</p>
+      <div class="bookTools" hidden>
+        <label for="bookSearch">Find a topic</label>
+        <input id="bookSearch" type="search" placeholder="Try At Desk, pins or PDF" autocomplete="off">
+        <div><button type="button" id="bookExpand">Expand all</button><button type="button" id="bookPrint">Print manual</button></div>
+        <p role="status" id="bookCount"></p>
+      </div>
+    </div>
+    <div class="bookContent">{{manual}}</div>
   </section>
   <section class="wrap faq" id="help" aria-labelledby="questions">
     {{faq}}

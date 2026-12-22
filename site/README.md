@@ -2,6 +2,10 @@
 
 [Edit website copy](https://github.com/adrianchatto/lumen-mail/edit/main/site/content.md) · [See publishing status](https://github.com/adrianchatto/lumen-mail/actions/workflows/website.yml) · [Visit the site](https://adrianchatto.github.io/lumen-mail/)
 
+## User manual
+
+Edit [manual.md](manual.md) for the [searchable manual](https://buddhamail.chattoweb.com/#manual). Keep the level-two headings in order with the chapter IDs in build.mjs so bookmarks stay valid. Add subtopics as level-three headings. The manual publishes inside the homepage, including on the custom domain.
+
 ## Change the words
 
 1. Open [content.md](content.md) in GitHub and select the pencil. The **Edit** view shows the section markers.

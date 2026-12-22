@@ -37,6 +37,21 @@ try {
     await page.keyboard.press('End');
     assert.equal(await tools.last().getAttribute('aria-selected'),'true');
     await page.keyboard.press('Home');
+    const book=page.locator('#manual');
+    assert.equal(await book.locator('details').count(),16);
+    await book.locator('input').fill('computer hand-off');
+    assert.ok(await book.locator('#manual-at-desk').isVisible());
+    await book.locator('input').fill('nonsense-no-such-topic');
+    assert.equal(await book.locator('details:visible').count(),0);
+    await book.locator('input').fill('');
+    await book.locator('#bookExpand').click();
+    assert.equal(await book.locator('details[open]').count(),16);
+    await fits('expanded user manual');
+    await book.locator('#bookExpand').click();
+    await page.evaluate(()=>{location.hash='manual-at-desk'});
+    await page.waitForSelector('#manual-at-desk[open] .chapterText');
+    await book.locator('#manual-at-desk summary').click();
+    await page.evaluate(()=>{location.hash='top'});
     const faq=page.locator('#help details');
     assert.ok(await faq.count());
     for(const item of await faq.all()){

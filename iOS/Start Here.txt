@@ -33,8 +33,8 @@ With a free Personal Team, provisioning expires after seven days. Connect the ph
 
 What syncs
 
-• Buddha Mail uses Apple’s IMAP and SMTP servers directly. Archive, Trash and read status change your iCloud mailbox. Reading alone leaves mail unread.
-• Pull down to refresh. The open mailbox refreshes every minute while the app is active. Sender decisions have their own connection and check about every 15 seconds. There are no background push notifications.
+• Buddha Mail uses Apple’s IMAP and SMTP servers directly. Archive, Trash and read status change your iCloud mailbox. Opening a message marks it read. Use Mark unread to reverse this.
+• Pull down to refresh. The open mailbox refreshes about every 30 seconds while the list is active. Sender decisions have their own connection and check about every 15 seconds. There are no background push notifications.
 • Search checks saved mail first. When nothing visible matches, pause typing and Buddha Mail checks iCloud Archive for the same words in the headers and message text. Tap an Archive result to read it. Up to 35 recent matches are retrieved.
 • When you already have a match, tap Search iCloud Archive to check older mail too. Tap Search all iCloud folders for a wider search including attachment names. If Unread only hides a read result, tap Show all. A connection failure offers Retry.
 • Your app-specific password stays in your iPhone Keychain. Snoozes sync through iCloud Mail. New message pins use iCloud Mail flags. Drafts, swipe settings and sender groups stay on this iPhone.
@@ -58,7 +58,7 @@ Files and attachments
 
 Desktop features on iPhone
 
-• Open Mailboxes to browse custom server folders, select messages for bulk actions, review sender domains, or open Reminders. Archive marks messages as read by default. Settings lets you turn that off.
+• Open Mailboxes to select messages for bulk actions, review sender domains, or open Tasks & Reminders. Custom folders remain in the move menu. Archive marks messages as read by default. Settings lets you turn that off.
 • Use Undo within four seconds to cancel a move. Archive, Trash and moves leave messages recoverable from their destination.
 • Settings lets you choose System, Light or Dark and add sending aliases already authorised in iCloud Mail. Use the From picker when composing.
 • Downloaded recent mail stays available offline. A fully loaded Inbox with no messages needing attention alternates between two illustrations of the Buddha meditating by a lotus pond and enjoying tea under a pine tree. Snoozed and review-held messages stay in their own views. Searches, unread-only filters and offline views do not trigger Inbox Zero.

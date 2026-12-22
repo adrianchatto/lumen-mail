@@ -6,7 +6,7 @@ Buddha Mail is an independent iCloud Mail client for Mac, Windows, Linux and iPh
 
 [Try Zen Mode in the interactive demo](https://adrianchatto.github.io/lumen-mail/#zen)
 
-[Download Buddha Mail](https://github.com/adrianchatto/lumen-mail/releases/tag/v1.5.9) · [Installation and upgrades](INSTALL.md) · [What changed](releases/v1.5.9.md)
+[Download Buddha Mail](https://github.com/adrianchatto/lumen-mail/releases/tag/v1.5.9) · [User manual](https://buddhamail.chattoweb.com/#manual) · [Installation and upgrades](INSTALL.md) · [What changed](releases/v1.5.9.md)
 
 ![Buddha Mail for Mac with the Stillness illustration at Inbox Zero](Previews/Mac-Stillness.png)
 

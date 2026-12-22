@@ -65,7 +65,16 @@ export function render(source, template = read('template.html')) {
     ['pin','inbox','clock'], ['tea','review','lotus'],
     ['check','clock','steps'], ['desk','draft','cloud']
   ];
+  const chapters=parts(read('manual.md').trim(),2,'manual').items;
+  const ids=['install','inbox','senders','pins','at-desk','archive','search','compose','files','snooze','my-day','focus','tasks','shortcuts','sync','troubleshooting'];
+  if(chapters.length!==ids.length)throw Error('Every manual chapter needs a stable link');
   const values = {
+    manualVersions:'Mac, Windows and Linux '+desktop+' · iPhone '+iphone,
+    manual:chapters.map(({title,body},i)=>{
+      const id='manual-'+ids[i];
+      return '<details id="'+id+'"><summary class="chapter"><span aria-hidden="true">'+String(i+1).padStart(2,'0')+'</span><strong>'+escape(title)+'</strong></summary>'+
+        '<div class="chapterText">'+md.render(body)+'<div class="chapterLinks"><a href="#'+id+'">Link to this chapter</a><a href="#manual">Back to topics ↑</a></div></div></details>';
+    }).join('\n'),
     title: plain('title'), description: plain('description'), label: plain('label'),
     hero: heading(take('hero'),1,'headline').replace(' <em>',' <br><em>'),
     primary: plain('primary'), secondary: plain('secondary'),
