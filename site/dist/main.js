@@ -368,6 +368,7 @@ selectPlatform(/iPhone|iPad/.test(navigator.userAgent)?'iPhone':/Windows/.test(n
 // Each route pairs the visible controls with a sample-mail screen.
 {
  const routes = {
+ install:[['login-desktop','Install Buddha Mail','Click Connect for live mail','Use an app-specific password',9,94],['login','Enter your iCloud Mail address','Paste an app-specific password','Tap Connect iCloud Mail',50,44]],
  inbox:[['desktop','Select Inbox','Choose Smart or All mail','Open a message',10,52],['day','Open Inbox','Choose Smart or All mail','Tap a message',47,31]],
  senders:[['nav-Review','Open Review','Choose Review or Declined','Select a domain',12,43],['review','Open Sender Review','Choose Pending or Declined','Select a domain',49,26]],
  pins:[['nav-Pins','Pin the message','Open Pins','Check the subject',10,47],['pins','Pin the message','Open Pinned','Check the subject',76,36]],
@@ -386,6 +387,22 @@ selectPlatform(/iPhone|iPad/.test(navigator.userAgent)?'iPhone':/Windows/.test(n
  };
  const host='https://adrianchatto.github.io/lumen-mail/guide/';
  const figures=[];
+ const bundled=document.querySelector('#screen-desktop');
+ const screens=new Map();
+ function paint(canvas,file){
+  canvas.dataset.screen=file;
+  if(!screens.has(file)){
+   const data=document.getElementById('screen-'+file).content.textContent.trim();
+   const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
+   screens.set(file,createImageBitmap(new Blob([bytes],{type:'image/webp'})));
+  }
+  screens.get(file).then(bitmap=>{
+   if(canvas.dataset.screen!==file)return;
+   canvas.width=bitmap.width;
+   canvas.height=bitmap.height;
+   canvas.getContext('2d').drawImage(bitmap,0,0);
+  }).catch(()=>{canvas.closest('span').hidden=true});
+ }
  function show(phone){
   for(const [figure,pair] of figures){
    const [file,a,b,c,x,y]=pair[Number(phone)];
@@ -395,14 +412,11 @@ selectPlatform(/iPhone|iPad/.test(navigator.userAgent)?'iPhone':/Windows/.test(n
    figure.querySelectorAll('li').forEach((el,i)=>el.textContent=[a,b,c][i]);
    const link=figure.querySelector('a');
    link.href=src;
-   if(!figure.querySelector('img')){
-    link.href=host.replace('guide/','')+'?device='+(phone?'iphone':'desktop')+'#'+figure.closest('details').id;
-    link.textContent='See the highlighted screen ↗';
-   }
-   if(location.hostname==='adrianchatto.github.io'||location.protocol==='file:'){
-    const img=figure.querySelector('img');
-    img.alt=(phone?'iPhone':'Desktop')+' sample screen · '+[a,b,c].join(' → ');
-    img.src=location.protocol==='file:'?'../guide/'+file+'.webp':src;
+   const canvas=figure.querySelector('canvas');
+   if(canvas){
+    canvas.setAttribute('aria-label',(phone?'iPhone':'Desktop')+' sample screen · '+[a,b,c].join(' → '));
+    canvas.dataset.screen=file;
+    if(canvas.closest('details').open)paint(canvas,file);
     const mark=figure.querySelector('i');
     mark.style.left=x+'%'; mark.style.top=y+'%';
    }
@@ -413,9 +427,13 @@ selectPlatform(/iPhone|iPad/.test(navigator.userAgent)?'iPhone':/Windows/.test(n
   if(!target)continue;
   const figure=document.createElement('figure');
   figure.className='guideSwitch';
-  const embed=location.hostname==='adrianchatto.github.io'||location.protocol==='file:';
-  figure.innerHTML='<div role="group" aria-label="Visual guide device"><button type="button">Desktop</button><button type="button">iPhone</button></div><ol><li></li><li></li><li></li></ol><a target="_blank" rel="noopener">'+(embed?'<span><img alt=""><i aria-hidden="true"></i></span>':'')+'View full-size sample screen ↗</a>';
+  const embed=bundled && typeof createImageBitmap==='function';
+  figure.innerHTML='<div role="group" aria-label="Visual guide device"><button type="button">Desktop</button><button type="button">iPhone</button></div><ol><li></li><li></li><li></li></ol><a target="_blank" rel="noopener">'+(embed?'<span><canvas role="img"></canvas><i aria-hidden="true"></i></span>':'')+'View full-size sample screen ↗</a>';
   figure.querySelectorAll('button').forEach((el,i)=>el.onclick=()=>show(i===1));
+  target.closest('details').addEventListener('toggle',e=>{
+   const canvas=figure.querySelector('canvas');
+   if(canvas && e.target.open)paint(canvas,canvas.dataset.screen);
+  });
   target.prepend(figure); figures.push([figure,pair]);
  }
  const device=new URLSearchParams(location.search).get('device');

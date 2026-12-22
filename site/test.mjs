@@ -50,6 +50,10 @@ try {
     await book.locator('#bookExpand').click();
     await page.evaluate(()=>{location.hash='manual-at-desk'});
     await page.waitForSelector('#manual-at-desk[open] .chapterText');
+    for(const [device,w] of [['iPhone',1206],['Desktop',1180]]){
+      await book.locator('#manual-at-desk .guideSwitch').getByText(device,{exact:true}).click();
+      await page.waitForFunction(width=>document.querySelector('#manual-at-desk canvas')?.width===width,w);
+    }
     await book.locator('#manual-at-desk summary').click();
     await page.evaluate(()=>{location.hash='top'});
     const faq=page.locator('#help details');

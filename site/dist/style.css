@@ -418,3 +418,4 @@ footer>a{gap:6px}
 .guideSwitch i{position:absolute;transform:translate(-50%,-50%);width:9%;aspect-ratio:1;border:3px solid #c2440a;box-shadow:0 0 0 2px white;border-radius:50%}
 .phoneGuide span{max-width:240px}.phoneGuide i{width:18%}
 @media(max-width:560px){.guideSwitch ol{display:grid}.guideSwitch li{display:flex;align-items:center;gap:9px}.guideSwitch li:before{flex-shrink:0;margin:0}}
+.guideSwitch canvas{display:block;width:100%;height:auto;border-radius:12px}.guideSwitch span[hidden]{display:none}

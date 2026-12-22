@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import MarkdownIt from 'markdown-it';
 import { desktop, iphone, iphoneBuild, files } from './platforms.mjs';
@@ -113,7 +113,12 @@ export function render(source, template = read('template.html')) {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
-  const page=render(read('content.md'));
+  const guide=new URL('guide/',import.meta.url);
+  const screens=readdirSync(guide).filter(name=>/^[a-zA-Z-]+[.]webp$/.test(name)).sort().map(name=>{
+    const bytes=readFileSync(new URL(name,guide)).toString('base64');
+    return '<template id="screen-'+name.slice(0,-5)+'">'+bytes+'</template>';
+  });
+  const page=render(read('content.md')).replace('</body>',screens.join('\n')+'</body>');
   mkdirSync(new URL('dist/',import.meta.url),{recursive:true});
   writeFileSync(new URL('dist/index.html',import.meta.url),page);
   console.log('Built site/dist/index.html from site/content.md');
