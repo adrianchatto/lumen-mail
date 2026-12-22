@@ -44,6 +44,7 @@ jobs:
           docker compose up -d --build --wait --wait-timeout 90
           base=http://127.0.0.1:18765
           mkdir public
+          cp -R guide public/guide
           for file in index.html main.js style.css packages.js icon.png stillness.png tea.png mist.png bonsai.png; do
             curl -fsS "$base/$file" | cmp "dist/$file" -
             cp "dist/$file" public/

@@ -364,3 +364,60 @@ selectPlatform(/iPhone|iPad/.test(navigator.userAgent)?'iPhone':/Windows/.test(n
   filterBook();
   openBookmark();
 }
+
+// Each route pairs the visible controls with a sample-mail screen.
+{
+ const routes = {
+ inbox:[['desktop','Select Inbox','Choose Smart or All mail','Open a message',10,52],['day','Open Inbox','Choose Smart or All mail','Tap a message',47,31]],
+ senders:[['nav-Review','Open Review','Choose Review or Declined','Select a domain',12,43],['review','Open Sender Review','Choose Pending or Declined','Select a domain',49,26]],
+ pins:[['nav-Pins','Pin the message','Open Pins','Check the subject',10,47],['pins','Pin the message','Open Pinned','Check the subject',76,36]],
+ 'at-desk':[['zenHome','Refresh Inbox','Open My day','Select the message under Back at my desk',31,49],['day','Swipe left on a message','Tap At desk','Look for the computer icon',71,65]],
+ archive:[['desktop','Select a message','Choose Archive','Check Archive in the sidebar',50,5],['day','Find the Inbox row','Swipe right with default gestures','Check Archive in Mailboxes',43,65]],
+ search:[['desktop','Click Search mail','Enter a sender or subject','Check the matching messages',29,5],['day','Tap Search mail','Enter a sender or subject','Check the matching messages',46,94]],
+ compose:[['compose','Choose Compose','Add recipients and subject','Attach files before sending',35,5],['day','Tap the pencil','Add recipients and subject','Check attachments before sending',90,10]],
+ files:[['desktop','Open Files','Choose Pinned files','Select a saved copy',15,14],['day','Tap Files','Choose Pinned files','Select a saved copy',88,31]],
+ snooze:[['desktop','Select a message','Click the clock','Choose a return time',60,5],['day','Find an Inbox message','Choose Snooze','Check Snoozed',41,68]],
+ 'my-day':[['zenHome','Open My day','Find Today','Choose a priority',41,58],['day','Enable Zen Mode','Tap My day','Choose a priority',17,25]],
+ focus:[['zenHome','Open My day','Choose Five-minute clear','Work through one message at a time',59,39],['day','Enable Zen Mode','Tap Five-minute clear','Work through one message at a time',74,25]],
+ tasks:[['desktop','Open Tasks','Choose a task or reminder','Set a time for reminders',7,15],['day','Open Mailboxes','Choose Tasks & Reminders','Tap +',10,10]],
+ shortcuts:[['desktop','Open Settings','Find swipe controls','Review each direction',16,8],['day','Open Settings','Find swipe controls','Review each direction',76,10]],
+ sync:[['desktop','Check the account','Refresh Inbox','Compare the same message',41,11],['day','Open Inbox','Pull down to refresh','Compare the same message',18,16]],
+ troubleshooting:[['desktop','Open Inbox','Switch to All mail','Check Review for held mail',39,17],['day','Open Inbox','Switch to All mail','Check Sender Review',55,31]]
+ };
+ const host='https://adrianchatto.github.io/lumen-mail/guide/';
+ const figures=[];
+ function show(phone){
+  for(const [figure,pair] of figures){
+   const [file,a,b,c,x,y]=pair[Number(phone)];
+   const src=host+file+'.webp';
+   figure.classList.toggle('phoneGuide',phone);
+   figure.querySelectorAll('button').forEach((el,i)=>el.setAttribute('aria-pressed',String(i===Number(phone))));
+   figure.querySelectorAll('li').forEach((el,i)=>el.textContent=[a,b,c][i]);
+   const link=figure.querySelector('a');
+   link.href=src;
+   if(!figure.querySelector('img')){
+    link.href=host.replace('guide/','')+'?device='+(phone?'iphone':'desktop')+'#'+figure.closest('details').id;
+    link.textContent='See the highlighted screen ↗';
+   }
+   if(location.hostname==='adrianchatto.github.io'||location.protocol==='file:'){
+    const img=figure.querySelector('img');
+    img.alt=(phone?'iPhone':'Desktop')+' sample screen · '+[a,b,c].join(' → ');
+    img.src=location.protocol==='file:'?'../guide/'+file+'.webp':src;
+    const mark=figure.querySelector('i');
+    mark.style.left=x+'%'; mark.style.top=y+'%';
+   }
+  }
+ }
+ for(const [id,pair] of Object.entries(routes)){
+  const target=document.querySelector('#manual-'+id+' .chapterText');
+  if(!target)continue;
+  const figure=document.createElement('figure');
+  figure.className='guideSwitch';
+  const embed=location.hostname==='adrianchatto.github.io'||location.protocol==='file:';
+  figure.innerHTML='<div role="group" aria-label="Visual guide device"><button type="button">Desktop</button><button type="button">iPhone</button></div><ol><li></li><li></li><li></li></ol><a target="_blank" rel="noopener">'+(embed?'<span><img loading="lazy" alt=""><i aria-hidden="true"></i></span>':'')+'View full-size sample screen ↗</a>';
+  figure.querySelectorAll('button').forEach((el,i)=>el.onclick=()=>show(i===1));
+  target.prepend(figure); figures.push([figure,pair]);
+ }
+ const device=new URLSearchParams(location.search).get('device');
+ show(device ? device==='iphone' : matchMedia('(max-width: 650px)').matches);
+}
