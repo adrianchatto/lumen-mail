@@ -66,7 +66,6 @@ window.lumenClient=(()=>{
   const url=kind==='Tasks'?'https://www.icloud.com/reminders/':'https://www.icloud.com/notes/';
   return transport({action:'link',url}).catch(fail);
  }
- // Only the native Mac shell has the privacy-filtered remote image loader.
  function localTasks(){
   return (state.localTasks||[]).filter(t=>t.account===state.user);
  }
@@ -98,7 +97,7 @@ window.lumenClient=(()=>{
   due.alerted=true;
   save().catch(()=>{due.alerted=false});
  },10000);
- return {postMessage,webOrganizer,task,remoteImages:false,ready(){
+ return {postMessage,webOrganizer,task,ready(){
   if(document.querySelector('[data-do=login]')&&typeof inboxGoal==='function'&&window.senderReview&&window.domainGate)
    transport({action:'checkReady'}).catch(()=>{});
  }};

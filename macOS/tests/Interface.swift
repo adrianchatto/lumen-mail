@@ -589,6 +589,8 @@ extension App {
           throw Error('Unexpected bridge request '+action)
         };
         connected=false;offline=false;busy=false;box='Inbox';filter='All';
+        const senderHost=domainGate.domain(m);
+        state.domainReview.decisions[senderHost]='pending';
         state.rows=[m,other];selected=key(m);connected=true;liveMailReady=true;render();
         const frame=()=>$('mail-content');
         const doc=()=>frame()?.contentDocument;
@@ -618,6 +620,12 @@ extension App {
         ok(!frame()&&document.querySelector('.message').textContent==='Separate plain message','Plain-only message');
         select(key(m));await wait(ready,'Return to formatted message');
         ok(!image().hasAttribute('src')&&calls.filter(op=>op==='mailImages').length===1,'Selection resets remote image permission');
+        state.domainReview.decisions[senderHost]='allowed';render();
+        await wait(()=>image()?.src?.startsWith('data:image/png'),'Approved sender images load automatically');
+        ok(calls.filter(op=>op==='mailImages').length===2,'Domain approval refreshes the open message and fetches existing images');
+        state.domainReview.decisions[senderHost]='declined';render();
+        await wait(()=>image()&&!image().hasAttribute('src'),'Declining a sender removes previously approved remote images');
+        ok(!document.querySelector('[data-do="mailImages"]'),'Declined sender cannot manually load remote images');
         let pageCalls=0;
         api=async(action)=>{if(action==='page')pageCalls++;throw Error('Mock refresh failure')};
         for(const code of ['auth-rejected','password-expired','imap-throttled']){

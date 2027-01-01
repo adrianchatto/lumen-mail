@@ -47,7 +47,8 @@ enum MailImages {
               url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
               url.port == nil || url.port == 443, let host = url.host,
               host.range(of: hostPattern, options: .regularExpression) != nil,
-              !host.lowercased().hasSuffix(".local") else { return "" }
+              ![".local", ".localhost", ".internal", ".lan", ".home.arpa"].contains(where: { host.lowercased().hasSuffix($0) }),
+              host.lowercased() != "localhost" else { return "" }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue("image/png,image/jpeg,image/gif,image/webp", forHTTPHeaderField: "Accept")
         do {

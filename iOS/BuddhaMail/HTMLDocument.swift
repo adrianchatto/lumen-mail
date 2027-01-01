@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import Network
 import UniformTypeIdentifiers
 
 enum HTMLDocument {
@@ -13,6 +14,40 @@ enum HTMLDocument {
               !url.absoluteString.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
         else { return nil }
         return url
+    }
+
+    static func safeRemoteImageURL(_ value: String) -> URL? {
+        guard value.utf8.count <= 8_192,
+              let url = URL(string: value), externalURL(url) != nil,
+              url.scheme?.lowercased() == "https", url.port == nil || url.port == 443,
+              let host = url.host?.lowercased(), !host.hasSuffix("."), host.contains("."),
+              !host.hasSuffix(".local"), !host.hasSuffix(".internal"), !host.hasSuffix(".lan"), !host.hasSuffix(".home.arpa"),
+              host != "localhost", host != "localhost.localdomain", !host.hasSuffix(".localhost"),
+              !isPrivateLiteralHost(host) else { return nil }
+        return url
+    }
+
+    private static func isPrivateLiteralHost(_ host: String) -> Bool {
+        let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        if let address = IPv4Address(bare) {
+            let b = Array(address.rawValue)
+            return b[0] == 0 || b[0] == 10 || b[0] == 127 ||
+                (b[0] == 169 && b[1] == 254) ||
+                (b[0] == 172 && (16...31).contains(b[1])) ||
+                (b[0] == 192 && b[1] == 168) || b[0] >= 224
+        }
+        guard let address = IPv6Address(bare) else { return false }
+        let b = Array(address.rawValue)
+        let mappedV4 = b.prefix(10).allSatisfy { $0 == 0 } && b[10] == 0xff && b[11] == 0xff
+        if mappedV4 {
+            let v4 = Array(b.suffix(4))
+            return v4[0] == 0 || v4[0] == 10 || v4[0] == 127 ||
+                (v4[0] == 169 && v4[1] == 254) ||
+                (v4[0] == 172 && (16...31).contains(v4[1])) ||
+                (v4[0] == 192 && v4[1] == 168) || v4[0] >= 224
+        }
+        return b.allSatisfy { $0 == 0 } || (b.dropLast().allSatisfy { $0 == 0 } && b[15] == 1) ||
+            b[0] & 0xfe == 0xfc || (b[0] == 0xfe && b[1] & 0xc0 == 0x80) || b[0] == 0xff
     }
 
     static func imageSources(_ images: [String: Data]) -> [String: [String: String]] {
@@ -82,6 +117,23 @@ enum HTMLDocument {
         return null;
     }
 
+    function safeImageHost(host) {
+        if (host.endsWith('.')) return false;
+        host = host.toLowerCase().replace(/^\[|\]$/g, '');
+        if (host === 'localhost' || host === 'localhost.localdomain' || host.endsWith('.localhost') ||
+            host.endsWith('.local') || host.endsWith('.internal') || host.endsWith('.lan') || host.endsWith('.home.arpa')) return false;
+        if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)) {
+            const octets = host.split('.').map(Number);
+            if (octets.some(n => n > 255)) return false;
+            return !(octets[0] === 0 || octets[0] === 10 || octets[0] === 127 ||
+                (octets[0] === 169 && octets[1] === 254) ||
+                (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) ||
+                (octets[0] === 192 && octets[1] === 168) || octets[0] >= 224);
+        }
+        if (host.includes(':')) return false;
+        return host.includes('.');
+    }
+
     function imageURL(value) {
         if (!value) return null;
         if (/^cid:/i.test(value)) {
@@ -97,14 +149,17 @@ enum HTMLDocument {
             return blobs.get(id);
         }
         const url = webURL(value.startsWith('//') ? 'https:' + value : value);
-        if (url?.protocol !== 'https:') return null;
+        if (url?.protocol !== 'https:' || !safeImageHost(url.hostname) || (url.port && url.port !== '443')) return null;
         remote = true;
         return allowRemoteImages ? url.href : null;
     }
 
     function styleText(value) {
-        if (/url\s*\(/i.test(value)) remote = true;
-        return value;
+        if (value.includes('\\')) return '';
+        return value.replace(/url\s*\(\s*(['"]?)(.*?)\1\s*\)/ig, (match, quote, address) => {
+            const source = imageURL(address.trim());
+            return source ? 'url(' + JSON.stringify(source) + ')' : 'none';
+        });
     }
 
     function append(node, parent, depth) {

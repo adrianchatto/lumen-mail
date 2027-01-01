@@ -6,6 +6,8 @@ struct HTMLMessageBody: View {
     let inlineImages: [String: Data]
     let plain: String
     let canLoadRemoteImages: Bool
+    var senderDomainApproved = false
+    var senderDomainDeclined = false
     let openLink: (URL) -> Void
 
     @ScaledMetric(relativeTo: .body) private var textScale = 1.0
@@ -14,6 +16,10 @@ struct HTMLMessageBody: View {
     @State private var hasRemoteImages = false
     @State private var failed = false
     @State private var height: CGFloat = 0
+
+    private var remoteImagesAllowed: Bool {
+        canLoadRemoteImages && !senderDomainDeclined && (senderDomainApproved || allowRemoteImages)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -31,14 +37,14 @@ struct HTMLMessageBody: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 HTMLWebView(
-                    html: html, inlineImages: inlineImages, allowRemoteImages: allowRemoteImages && canLoadRemoteImages,
+                    html: html, inlineImages: inlineImages, allowRemoteImages: remoteImagesAllowed,
                     textScale: min(3, max(0.85, textScale)),
                     openLink: openLink,
                     updateHeight: { height = $0 },
                     updateRemoteImages: { hasRemoteImages = $0 },
                     onFailure: { failed = true }
                 )
-                .id(allowRemoteImages && canLoadRemoteImages)
+                .id(remoteImagesAllowed)
                 .frame(height: max(1, height))
                 .opacity(height > 0 ? 1 : 0)
                 .accessibilityHidden(height <= 0)
@@ -58,7 +64,7 @@ struct HTMLMessageBody: View {
                 height = 0
             }
         }
-        if canLoadRemoteImages && hasRemoteImages && !showText && !failed {
+        if canLoadRemoteImages && !senderDomainApproved && !senderDomainDeclined && hasRemoteImages && !showText && !failed {
             Button(allowRemoteImages ? "Hide remote images" : "Load remote images") {
                 height = 0
                 allowRemoteImages.toggle()

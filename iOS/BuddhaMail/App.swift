@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main struct BuddhaMailApp: App {
     @StateObject private var store=InboxStore()
@@ -19,7 +20,9 @@ struct RootView:View {
         Group {
             if store.signedIn {
                 if let session=store.zenSession,store.zen(.focus) { ZenSessionView(session:session) }
-                else { NavigationStack(path:$store.path){
+                else if UIDevice.current.userInterfaceIdiom == .pad {
+                    NavigationStack { IPadMailView(showSettings: $settings) }
+                } else { NavigationStack(path:$store.path){
                     InboxView(showSettings:$settings)
                         .navigationDestination(for:String.self){id in ReaderView(id:id)}
                 } }
@@ -60,6 +63,159 @@ struct RootView:View {
         .alert("Buddha Mail",isPresented:Binding(get:{store.notice != nil},set:{if !$0{store.notice=nil}})){
             Button("OK"){store.notice=nil}
         }message:{Text(store.notice ?? "")}
+    }
+}
+
+private struct IPadMailView: View {
+    @EnvironmentObject private var store: InboxStore
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Binding var showSettings: Bool
+    @State private var selectedID: String?
+    @State private var foldersVisible = true
+    @State private var showFolders = false
+    @State private var zenFocus = false
+    @State private var showReview = false
+    @State private var showFiles = false
+
+    private var wide: Bool { sizeClass == .regular }
+    private var showFolderPane: Bool { wide && foldersVisible && !zenFocus }
+
+    var body: some View {
+        GeometryReader { geometry in
+            let landscapeColumns = geometry.size.width >= 1050
+            HStack(spacing: 0) {
+                if showFolderPane {
+                    folderPane.frame(width: landscapeColumns ? 220 : 250)
+                    Divider()
+                }
+                if !zenFocus {
+                    messagePane.frame(width: landscapeColumns ? 330 : min(360, geometry.size.width * 0.42))
+                    if landscapeColumns { Divider() }
+                }
+                if landscapeColumns || selectedID != nil || zenFocus {
+                    readerPane.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .background(Color(uiColor: .systemBackground))
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        if landscapeColumns { withAnimation(.snappy) { foldersVisible.toggle() } }
+                        else { showFolders = true }
+                    } label: {
+                        Image(systemName: landscapeColumns ? "sidebar.left" : "folder")
+                    }
+                    .accessibilityLabel(landscapeColumns ? (foldersVisible ? "Hide folders" : "Show folders") : "Choose folder")
+                    .keyboardShortcut("1", modifiers: [.command, .option])
+                }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button { store.composer = Draft() } label: { Label("Compose", systemImage: "square.and.pencil") }
+                        .keyboardShortcut("n", modifiers: .command)
+                        .disabled(store.busy)
+                    Button { zenFocus.toggle() } label: {
+                        Label(zenFocus ? "Exit Zen focus" : "Zen focus", systemImage: "leaf")
+                    }
+                    .keyboardShortcut(.escape, modifiers: [])
+                    Menu {
+                        Button("Sender Review", systemImage: "person.crop.rectangle") { showReview = true }
+                        Button("Files", systemImage: "folder") { showFiles = true }
+                        Button("Settings", systemImage: "gearshape") { showSettings = true }
+                    } label: { Label("More", systemImage: "ellipsis.circle") }
+                }
+            }
+            .sheet(isPresented: $showReview) { NavigationStack { DomainReviewView() } }
+            .sheet(isPresented: $showFiles) { MailFilesView() }
+            .sheet(isPresented: $showFolders) {
+                NavigationStack {
+                    folderPane
+                        .navigationTitle("Mailboxes")
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showFolders = false } } }
+                }
+            }
+            .onChange(of: store.folderTitle) { _, _ in selectedID = nil }
+            .onChange(of: store.visible.map(\.id)) { _, ids in
+                if let selectedID, !ids.contains(selectedID) { self.selectedID = nil }
+            }
+            .onChange(of: store.zenSession?.index) { _, index in
+                if index != nil { zenFocus = true }
+            }
+        }
+        .navigationTitle("")
+    }
+
+    private var folderPane: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                BrandMark().frame(width: 42, height: 42)
+                Text("Buddha Mail").font(.title3.weight(.semibold))
+            }.padding(.horizontal, 16).padding(.top, 16)
+            List {
+                ForEach(Mailbox.allCases) { box in
+                    Button {
+                        showFolders = false
+                        Task { await store.choose(box) }
+                    } label: {
+                        Label(box.rawValue, systemImage: box.systemName)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 5)
+                    }
+                    .listRowBackground(store.folder == box && store.customFolder == nil ? Color.accentColor.opacity(0.14) : Color.clear)
+                    .accessibilityAddTraits(store.folder == box && store.customFolder == nil ? .isSelected : [])
+                }
+                ForEach(store.customFolders, id: \.self) { name in
+                    Button { showFolders = false; Task { await store.choose(.inbox, custom: name) } } label: {
+                        Label(IMAP.folderName(name), systemImage: "folder")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            }
+            .listStyle(.plain)
+            Button { store.updateZen { $0.enabled.toggle() }; Task { await store.uploadZen() } } label: {
+                Label(store.prefs.zen.options.enabled ? "Zen Mode on" : "Zen Mode", systemImage: "leaf")
+                    .frame(maxWidth: .infinity, minHeight: 48)
+            }
+            .buttonStyle(.bordered)
+            .padding(12)
+        }
+        .background(Color(uiColor: .secondarySystemBackground))
+    }
+
+    private var messagePane: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text(store.folderTitle).font(.largeTitle.bold()).lineLimit(1)
+                Spacer()
+                Button { store.composer = Draft() } label: { Image(systemName: "square.and.pencil") }
+                    .accessibilityLabel("Compose message")
+            }.padding(.horizontal, 18).padding(.vertical, 12)
+            TextField("Search mail", text: $store.query)
+                .textFieldStyle(.roundedBorder).padding(.horizontal, 14).padding(.bottom, 8)
+            List(selection: $selectedID) {
+                ForEach(store.visible) { message in
+                    Button { selectedID = message.id } label: { MessageRow(m: message) }
+                        .buttonStyle(.plain)
+                        .tag(message.id)
+                        .contextMenu {
+                            if message.isInbox { Button("Archive", systemImage: "archivebox") { store.move([message], to: .archive) } }
+                            Button("Pin", systemImage: "pin") { Task { await store.apply(.pin, to: message) } }
+                        }
+                }
+            }
+            .listStyle(.plain)
+            .refreshable { await store.refresh() }
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    @ViewBuilder private var readerPane: some View {
+        if zenFocus {
+            if let id = selectedID { ReaderView(id: id).id(id) }
+            else { ContentUnavailableView("Zen focus", systemImage: "leaf", description: Text("Choose a message, or press Escape to return to your mail.")) }
+        } else if let id = selectedID {
+            ReaderView(id: id).id(id)
+        } else {
+            ContentUnavailableView("Select a message", systemImage: "envelope", description: Text("Your selected message will open here."))
+        }
     }
 }
 

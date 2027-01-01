@@ -15,7 +15,7 @@ Run `bash Checks/verify.sh` from the iPhone project with full Xcode. The shared 
 | Attachment reminder | Check authored text and subject, excluded requests, negations, quoted replies, inherited subjects and attached files with the automated fixtures. Confirm that Attach a file, Send anyway and Cancel appear only for missing attachments. |
 | Inbox Zero | Confirm an empty Inbox from a successful unfiltered refresh. Snooze or hold the remaining senders for review and verify the scene appears. Undo and confirm the working inbox returns. Clear it again after receiving a sample message and confirm the artwork alternates between the lotus pond and tea. Check both descriptions with VoiceOver and review Light, Dark and large type. Search, Unread only, empty folders and network errors must not trigger the artwork. |
 | Reminders and Notes | On a test device, check permission denial, list selection, message-seeded creation, editing, completion and opening the share sheet from a sample message. |
-| HTML reader | Read multipart and HTML-only synthetic mail. Verify local inline images, receipt layout, text fallback, remote images blocked by default, and explicit opt-in. |
+| HTML reader | Read multipart and HTML-only synthetic mail. Verify local inline images, receipt layout, text fallback, safe CDN URLs for allowed domains, private/local URL rejection, and automatic refresh on sender decisions. |
 | Upgrade | On a test device with an existing build, install with the original team and bundle ID. Check the saved sign-in, draft, pin, snooze and swipe settings. |
 
 iCloud compatibility and the physical-device upgrade, Reminders permission flow, and share destination need a device test. The automated build uses code signing disabled and does not install the app.

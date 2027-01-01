@@ -99,7 +99,7 @@ private func verify(_ condition: Bool, _ description: String) throws {
         let probe = try LoopbackProbe()
         let port = try await probe.port()
         let remote = "http://127.0.0.1:\(port)/"
-        let secureRemote = "https://127.0.0.1:\(port)"
+        let secureRemote = "https://cdn.example.test"
         let page = try await TestPage(allowRemoteImages: false)
         let shellURL = try await page.load(HTMLDocument.shell(allowRemoteImages: false))
         try verify(shellURL == "about:blank", "WebKit identifies the local shell as about:blank")
@@ -179,16 +179,15 @@ private func verify(_ condition: Bool, _ description: String) throws {
 
         let optIn = try await TestPage(allowRemoteImages: true)
         _ = try await optIn.load(HTMLDocument.shell(allowRemoteImages: true))
-        let beforeOptIn = probe.connections
         _ = try await optIn.render(html: """
             <img alt="Secure image" src="\(secureRemote)/opt-in">
+            <img alt="Private image" src="https://127.0.0.1/private">
+            <img alt="Local image" src="https://printer.local/image">
             <img alt="Insecure image" src="\(remote)insecure">
             <link rel="stylesheet" href="\(secureRemote)/stylesheet">
             """, images: [:], allowRemoteImages: true)
-        let optSource = try await optIn.view.evaluateJavaScript("document.images.length === 1 ? document.images[0].src : ''") as? String
-        try verify(optSource == secureRemote + "/opt-in", "Opt-in restores HTTPS image URLs only")
-        for _ in 0..<20 where probe.connections == beforeOptIn { try await Task.sleep(for: .milliseconds(100)) }
-        try verify(probe.connections > beforeOptIn, "Explicit opt-in permits the HTTPS image connection")
+        let optSources = try await optIn.view.evaluateJavaScript("Array.from(document.images, image => image.src)") as? [String]
+        try verify(optSources == [secureRemote + "/opt-in"], "Approved HTTPS image URLs include CDN hosts and reject private, local and insecure hosts")
         let darkPage = try await TestPage(allowRemoteImages: false)
         darkPage.view.appearance = NSAppearance(named: .darkAqua)
         _ = try await darkPage.load(HTMLDocument.shell(allowRemoteImages: false))
@@ -201,6 +200,12 @@ private func verify(_ condition: Bool, _ description: String) throws {
         try verify(HTMLDocument.externalURL(URL(string: "https://example.test/path")) != nil
                    && HTMLDocument.externalURL(URL(string: "https://user@example.test/path")) == nil
                    && HTMLDocument.externalURL(URL(string: "file:///etc/passwd")) == nil, "Native link validation rejects credentials and non-web schemes")
+        try verify(HTMLDocument.safeRemoteImageURL("https://cdn.example.test/image.webp") != nil
+                   && HTMLDocument.safeRemoteImageURL("http://cdn.example.test/image.webp") == nil
+                   && HTMLDocument.safeRemoteImageURL("https://127.0.0.1/image.png") == nil
+                   && HTMLDocument.safeRemoteImageURL("https://[::1]/image.png") == nil
+                   && HTMLDocument.safeRemoteImageURL("https://printer.local/image.png") == nil,
+                   "Remote image URL validation accepts HTTPS CDN hosts and rejects local and private addresses")
     }
 }
 

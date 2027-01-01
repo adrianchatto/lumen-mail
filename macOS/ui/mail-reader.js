@@ -1,7 +1,13 @@
 const mailReader = (() => {
  const formats = new Map(), pending = new Set(), failures = new Map();
- let active = '', plain = false, images = null, loading = false, imageError = false;
+ let active = '', plain = false, images = null, loading = false, imageError = false, autoTried = false, lastPolicy = null;
  const id = m => domainEpoch + '/' + key(m) + '/' + (m.valid ?? '');
+ const senderDecision = m => {
+  const host = m && domainGate.domain(m);
+  if (!host) return 'unapproved';
+  if (m.box === 'Inbox') return domainGate.status(state, m);
+  return state.domainReview?.decisions?.[host] || 'unapproved';
+ };
  const opening = m => connected && m.uid && (m.partial || m.htmlAvailable !== false) &&
   !formats.has(id(m)) && ((liveMailReady && !offline) || searchSession()?.pages.get(m.box)?.rows?.includes(m));
 
@@ -13,6 +19,8 @@ const mailReader = (() => {
   images = null;
   loading = false;
   imageError = false;
+  autoTried = false;
+  lastPolicy = null;
   failures.delete(next);
  }
 
@@ -49,8 +57,18 @@ const mailReader = (() => {
    : m.partial
     ? '<div class="source">' + (opening(m) ? 'Loading the full message…' : 'This saved copy is incomplete. ' + action('account', 'Connect to load the rest')) + '</div>'
     : '';
-  const canLoad = show && window.lumenClient?.remoteImages !== false && format.remote.length && !images && !loading && !imageError;
-  const remote = canLoad ? '<button class="stroke" data-do="mailImages" title="Loading images may tell the sender you opened this message">Load remote images</button>' : '';
+  const policy = senderDecision(m);
+  if (active === id(m) && lastPolicy !== policy) {
+   images = null;
+   loading = false;
+   imageError = false;
+   autoTried = false;
+   lastPolicy = policy;
+  }
+  const approved = policy === 'allowed';
+  const declined = policy === 'declined';
+  const canLoad = show && !declined && window.lumenClient?.remoteImages !== false && format.remote.length && !images && !loading && !imageError;
+  const remote = canLoad && !approved ? '<button class="stroke" data-do="mailImages" title="Loading images may tell the sender you opened this message">Load remote images</button>' : '';
   const controls = format ? '<div class="format-controls">' +
    action('mailFormat', plain ? 'Show formatted' : 'Show plain text', 'stroke') + remote +
    (show && (loading || imageError) ? '<span role="status">' + (loading ? 'Loading images…' : 'Some remote images could not be loaded.') + '</span>' : '') +
@@ -64,6 +82,11 @@ const mailReader = (() => {
   const identity = id(m);
   const frame = $('mail-content');
   const format = formats.get(identity);
+  const approved = senderDecision(m) === 'allowed';
+  if (approved && format?.remote.length && !images && !loading && !autoTried && !plain) {
+   autoTried = true;
+   queueMicrotask(() => handle('mailImages', m));
+  }
   if (opening(m) && !failures.has(identity)) open(m);
   if (!frame || !format) return;
   frame.addEventListener('load', () => {

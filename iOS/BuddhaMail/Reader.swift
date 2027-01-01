@@ -1,5 +1,6 @@
 import SwiftUI
 import UniformTypeIdentifiers
+import UIKit
 
 struct SavedAttachment:FileDocument {
     static var readableContentTypes:[UTType]{[.data]}
@@ -47,6 +48,7 @@ struct ReaderView:View {
     @EnvironmentObject var store:InboxStore
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @State private var details=false
     @State private var link:URL?
     @State private var loading=false
@@ -91,7 +93,14 @@ struct ReaderView:View {
                             else{Button("Load full message"){Task{await expand(m)}}}
                         }
                         if !m.partial, let html = m.htmlBody {
-                            HTMLMessageBody(html: html, inlineImages: m.inlineImages, plain: m.body, canLoadRemoteImages: !store.offline) { url in
+                            HTMLMessageBody(
+                                html: html,
+                                inlineImages: m.inlineImages,
+                                plain: m.body,
+                                canLoadRemoteImages: !store.offline,
+                                senderDomainApproved: store.remoteImagesApproved(for: m),
+                                senderDomainDeclined: store.remoteImagesDeclined(for: m)
+                            ) { url in
                                 link = url
                             }
                             .id(m.id)
@@ -120,14 +129,18 @@ struct ReaderView:View {
                     }.padding(20)
                 }
                 .safeAreaInset(edge:.bottom) {
-                    HStack {
-                        Button{respond(.reply,m)}label:{Label("Reply",systemImage:"arrowshape.turn.up.left.fill")}.buttonStyle(.borderedProminent)
-                        Spacer()
-                        Button("Reply all"){respond(.all,m)}
-                        Spacer()
-                        Button("Forward"){respond(.forward,m)}
-                    }.font(.subheadline.weight(.semibold)).disabled(m.partial || store.busy)
-                        .padding(.horizontal,20).padding(.vertical,12).background(.bar)
+                    if UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular {
+                        IPadInlineReply(message: m)
+                    } else {
+                        HStack {
+                            Button{respond(.reply,m)}label:{Label("Reply",systemImage:"arrowshape.turn.up.left.fill")}.buttonStyle(.borderedProminent)
+                            Spacer()
+                            Button("Reply all"){respond(.all,m)}
+                            Spacer()
+                            Button("Forward"){respond(.forward,m)}
+                        }.font(.subheadline.weight(.semibold)).disabled(m.partial || store.busy)
+                            .padding(.horizontal,20).padding(.vertical,12).background(.bar)
+                    }
                 }
                 .toolbar {
                     ToolbarItemGroup(placement:.primaryAction){
@@ -208,6 +221,115 @@ struct ReaderView:View {
             }
             Button("Automatic"){store.prefs.categories[m.address.lowercased()]=nil;store.save()}
         }label:{Label(group.rawValue,systemImage:group.icon).font(.subheadline.bold()).foregroundStyle(group.color).padding(.horizontal,11).padding(.vertical,6).background(group.color.opacity(0.12),in:Capsule())}
+    }
+}
+
+private struct IPadInlineReply: View {
+    @EnvironmentObject private var store: InboxStore
+    let message: Message
+    @State private var expanded = false
+    @State private var sending = false
+    @State private var draft: Draft
+    @State private var error: String?
+    @State private var attachmentReminder = false
+
+    init(message: Message) {
+        self.message = message
+        _draft = State(initialValue: Self.replyDraft(message, store: nil))
+    }
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if expanded {
+                TextField("To", text: $draft.to).addressInput().font(.footnote)
+                    .textFieldStyle(.roundedBorder)
+                TextField("Subject", text: $draft.subject).font(.footnote)
+                    .textFieldStyle(.roundedBorder)
+                TextEditor(text: $draft.body)
+                    .frame(minHeight: 92, maxHeight: 180)
+                    .padding(6)
+                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                    .accessibilityLabel("Reply message")
+            }
+            HStack(spacing: 12) {
+                Image(systemName: "arrowshape.turn.up.left").foregroundStyle(.secondary)
+                if expanded {
+                    Text("Reply to \(message.sender.isEmpty ? message.address : message.sender)")
+                        .lineLimit(1).foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button("Cancel") { expanded = false }
+                        .buttonStyle(.plain)
+                } else {
+                    TextField("Reply to \(message.sender.isEmpty ? message.address : message.sender)…", text: $draft.body, axis: .vertical)
+                        .lineLimit(1...3)
+                        .onTapGesture { expanded = true }
+                        .accessibilityHint("Opens the inline reply editor")
+                    Button("Reply") { expanded = true }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut("r", modifiers: .command)
+                    Button { expanded = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
+                        .buttonStyle(.plain).accessibilityLabel("Expand reply")
+                }
+                if expanded {
+                    Button { send() } label: {
+                        if sending { ProgressView() } else { Image(systemName: "arrow.up.circle.fill").font(.title2) }
+                    }
+                    .disabled(sending || store.busy || store.demo || draft.body.trimmed.isEmpty)
+                    .accessibilityLabel("Send reply")
+                    .keyboardShortcut(.return, modifiers: .command)
+                } else {
+                    Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }
+                        .disabled(sending || store.busy || store.demo || draft.body.trimmed.isEmpty)
+                        .accessibilityLabel("Send reply")
+                        .keyboardShortcut(.return, modifiers: .command)
+                }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 11)
+            .background(.regularMaterial, in: Capsule())
+        }
+        .padding(.horizontal, 20).padding(.vertical, 10).background(.bar)
+        .onAppear { draft = Self.replyDraft(message, store: store) }
+        .onChange(of: draft.body) { _, _ in if !sending { store.keep(draft) } }
+        .alert("Forgot an attachment?", isPresented: $attachmentReminder) {
+            Button("Send anyway") { send(ignoreReminder: true) }
+            Button("Cancel", role: .cancel) { }
+        } message: { Text("You mentioned an attachment, but no files are attached.") }
+        .alert("Couldn’t send reply", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK") { error = nil }
+        } message: { Text(error ?? "") }
+    }
+
+    private func send(ignoreReminder: Bool = false) {
+        guard !sending, !store.busy, !store.demo else { return }
+        if !ignoreReminder && draft.needsAttachmentReminder {
+            do { _ = try Outgoing(draft, from: draft.from ?? store.defaultSender); attachmentReminder = true }
+            catch { self.error = error.localizedDescription }
+            return
+        }
+        do { _ = try Outgoing(draft, from: draft.from ?? store.defaultSender) }
+        catch { self.error = error.localizedDescription; return }
+        sending = true
+        Task {
+            do {
+                let copied = try await store.send(draft)
+                if !copied { store.notice = "The message was accepted, but the copy in Sent could not be confirmed." }
+                expanded = false
+                draft = Self.replyDraft(message, store: store)
+            } catch { self.error = error.localizedDescription }
+            sending = false
+        }
+    }
+
+    private static func replyDraft(_ message: Message, store: InboxStore?) -> Draft {
+        guard let store else { return message.respond(.reply, as: message.deliveryAddress ?? message.address) }
+        let recipients = Set(MIME.addresses(message.to + "," + message.cc).map { $0.lowercased() })
+        let delivery = message.deliveryAddress.flatMap { address in
+            store.senderAddresses.first { $0.caseInsensitiveCompare(address) == .orderedSame }
+        }
+        let receiving = delivery ?? store.senderAddresses.first { recipients.contains($0.lowercased()) }
+        var draft = message.respond(.reply, as: receiving ?? store.user)
+        draft.from = message.folder == .sent ? store.defaultSender : receiving ?? store.defaultSender
+        return draft
     }
 }
 

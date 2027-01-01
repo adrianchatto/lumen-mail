@@ -896,6 +896,14 @@ enum MailSearchOutcome {
         guard message.folder == .inbox, message.serverFolder == nil else { return .allowed }
         return DomainDecision(rawValue: prefs.domainReview.status(sender: message.address, ownAddresses: senderAddresses)) ?? .allowed
     }
+    func remoteImagesApproved(for message: Message) -> Bool {
+        guard message.isInbox, ReviewAddress.domain(of: message.address) != nil else { return false }
+        return reviewStatus(message) == .allowed
+    }
+    func remoteImagesDeclined(for message: Message) -> Bool {
+        guard message.isInbox, ReviewAddress.domain(of: message.address) != nil else { return false }
+        return reviewStatus(message) == .declined
+    }
     func reviewDomain(of message: Message) -> String? {
         guard message.isInbox, !senderAddresses.contains(where: {
             $0.caseInsensitiveCompare(message.address.trimmed) == .orderedSame

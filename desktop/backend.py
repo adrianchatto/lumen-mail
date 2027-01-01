@@ -2,10 +2,14 @@
 import base64
 import copy
 import imaplib
+import ipaddress
 import json
 import os
 import re
+import socket
 import sys
+import urllib.error
+import urllib.request
 from urllib.parse import urlparse
 from documents import DocumentError, MAX_SEND, PinnedFiles, display_name, preview_type, read_local
 
@@ -18,6 +22,51 @@ except ImportError:  # Development from the repository root.
 
 class BackendError(Exception):
     """Friendly error safe to show in the UI."""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _remote_image(address):
+    """Fetch one public HTTPS image without cookies, redirects, or unbounded data."""
+    if not isinstance(address, str) or len(address.encode("utf-8")) > 6000:
+        return ""
+    try:
+        parsed = urlparse(address)
+        host = parsed.hostname or ""
+        if (parsed.scheme.lower() != "https" or parsed.username or parsed.password or
+                (parsed.port not in (None, 443)) or not host or host.endswith(".") or
+                host.lower() == "localhost" or host.lower().endswith((".local", ".localhost", ".internal", ".lan", ".home.arpa"))):
+            return ""
+        if ":" in host:
+            return ""
+        # Reject private, loopback, link-local, reserved and mixed public/private DNS answers.
+        answers = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+        if not answers or any(not ipaddress.ip_address(answer[4][0]).is_global for answer in answers):
+            return ""
+        request = urllib.request.Request(address, headers={"Accept": "image/png,image/jpeg,image/gif,image/webp"})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+        with opener.open(request, timeout=8) as response:
+            if response.status != 200:
+                return ""
+            mime = response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+            if mime not in {"image/png", "image/jpeg", "image/gif", "image/webp"}:
+                return ""
+            length = response.headers.get("Content-Length")
+            if length and int(length) > 768 * 1024:
+                return ""
+            data = response.read(768 * 1024 + 1)
+            if len(data) > 768 * 1024:
+                return ""
+        valid = ((mime == "image/png" and data.startswith(b"\x89PNG\r\n\x1a\n")) or
+                 (mime == "image/jpeg" and data.startswith(b"\xff\xd8\xff")) or
+                 (mime == "image/gif" and data.startswith((b"GIF87a", b"GIF89a"))) or
+                 (mime == "image/webp" and data.startswith(b"RIFF") and data[8:12] == b"WEBP"))
+        return "data:" + mime + ";base64," + base64.b64encode(data).decode("ascii") if valid else ""
+    except (ValueError, OSError, urllib.error.URLError, urllib.error.HTTPError):
+        return ""
 
 
 class Backend:
@@ -125,7 +174,7 @@ class Backend:
             raise BackendError("Only sender sync is available.")
         allowed = {"boot", "save", "connect", "disconnect", "pending", "organizer",
                    "zenPreferences", "link", "attach", "send", "page", "batch", "read", "star",
-                   "open", "file", "move", "accountLink", "tryUsername", "pinnedFiles", "domainSync"}
+                   "open", "file", "move", "accountLink", "tryUsername", "pinnedFiles", "domainSync", "mailImages"}
         if action not in allowed:
             raise BackendError("Unknown request.")
         if action == "boot":
@@ -137,6 +186,11 @@ class Backend:
             return result
         if action == "domainSync":
             return self._sync_domains(p)
+        if action == "mailImages":
+            urls = p.get("urls")
+            if not isinstance(urls, list) or len(urls) > 40:
+                raise BackendError("Remote images could not be loaded.")
+            return [_remote_image(url) for url in urls]
         if action == "accountLink":
             url = "https://account.apple.com/" if p.get("apple") is True else "https://www.icloud.com/mail/"
             return bool(self.native.open_url(url))

@@ -96,6 +96,49 @@ class BackendTests(unittest.TestCase):
         self.subject.handle({"action": "accountLink", "apple": False})
         self.assertEqual(self.native.opened, ["https://account.apple.com/", "https://www.icloud.com/mail/"])
 
+    def test_remote_images_accept_safe_public_image_and_reject_private_dns(self):
+        png = b"\x89PNG\r\n\x1a\n" + b"image"
+
+        class Response:
+            status = 200
+            headers = {"Content-Type": "image/png", "Content-Length": str(len(png))}
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def read(self, limit): return png
+
+        class Opener:
+            def open(self, request, timeout):
+                self.request = request
+                self.timeout = timeout
+                return Response()
+
+        opener = Opener()
+        with patch.object(backend.socket, "getaddrinfo", return_value=[(None, None, None, None, ("93.184.216.34", 443))]), \
+             patch.object(backend.urllib.request, "build_opener", return_value=opener):
+            result = backend._remote_image("https://cdn.example.org/pixel.png")
+        self.assertEqual(result, "data:image/png;base64," + base64.b64encode(png).decode())
+        self.assertEqual(opener.timeout, 8)
+        with patch.object(backend.socket, "getaddrinfo", return_value=[(None, None, None, None, ("192.168.1.2", 443))]), \
+             patch.object(backend.urllib.request, "build_opener") as build:
+            self.assertEqual(backend._remote_image("https://cdn.example.org/pixel.png"), "")
+            build.assert_not_called()
+
+    def test_remote_images_reject_non_image_and_redirects(self):
+        class Response:
+            status = 200
+            headers = {"Content-Type": "text/html"}
+            def __enter__(self): return self
+            def __exit__(self, *args): pass
+            def read(self, limit): return b"<html>"
+
+        class Opener:
+            def open(self, request, timeout): return Response()
+
+        with patch.object(backend.socket, "getaddrinfo", return_value=[(None, None, None, None, ("93.184.216.34", 443))]), \
+             patch.object(backend.urllib.request, "build_opener", return_value=Opener()):
+            self.assertEqual(backend._remote_image("https://cdn.example.org/pixel.png"), "")
+        self.assertEqual(backend._remote_image("http://cdn.example.org/pixel.png"), "")
+
     def test_connection_failure_does_not_replace_profile(self):
         self.connected()
         self.request.side_effect = backend.engine.ConnectionProblem("auth-rejected", "login")

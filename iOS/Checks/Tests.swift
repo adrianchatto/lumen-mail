@@ -334,6 +334,15 @@ final class ScriptedWire:MailWire {
         phone.accept(Page(rows: [read], before: nil, validity: read.validity), box: .inbox, older: false, name: nil)
         try check(phone.pendingReviewCount == 1 && phone.showInboxZero && phone.reviewMessages(domain).first?.id == read.id,
                   "Open a held read message from the pending count at Inbox Zero")
+        try check(!phone.remoteImagesApproved(for: read) && !phone.remoteImagesDeclined(for: read),
+                  "Pending sender domains do not load remote images automatically")
+        phone.decide(domain, .allowed)
+        try check(phone.remoteImagesApproved(for: read) && !phone.remoteImagesDeclined(for: read),
+                  "An approved Inbox sender domain enables safe remote image loading")
+        phone.decide(domain, .declined)
+        try check(!phone.remoteImagesApproved(for: read) && phone.remoteImagesDeclined(for: read),
+                  "A sender decline disables automatic and manual remote image loading")
+        phone.decide(domain, .allowed)
         phone.unread = true
         let reply = phone.mergeSenderDecisions(oldUploads)
         try check(reply.isEmpty && phone.pendingReviewCount == 0 && phone.visible.isEmpty &&
