@@ -590,7 +590,10 @@ enum MailSearchOutcome {
             }
         } catch {
             guard token == session, !Task.isCancelled, !(error is CancellationError) else { return }
-            if quiet {
+            let failure = error as? InboxSyncError ?? .inbox
+            if quiet, case .signIn = failure {
+                recordFailure(failure)
+            } else if quiet {
                 // Keep the last downloaded mail usable and retry on the normal
                 // cadence. The inbox still shows its quiet "Downloaded mail"
                 // status with a manual Retry control.
@@ -600,7 +603,7 @@ enum MailSearchOutcome {
                 syncFailure = nil
                 reportSync("background-refresh-failed")
             } else {
-                recordFailure(error as? InboxSyncError ?? .inbox)
+                recordFailure(failure)
             }
         }
     }
