@@ -2,6 +2,8 @@ import SwiftUI
 import WebKit
 
 struct HTMLMessageBody: View {
+    @EnvironmentObject private var store: InboxStore
+    let messageID: String
     let html: String
     let inlineImages: [String: Data]
     let plain: String
@@ -11,14 +13,13 @@ struct HTMLMessageBody: View {
     @ScaledMetric(relativeTo: .body) private var textScale = 1.0
     @State private var showText = false
     @State private var grantedForPolicy: RemoteImagePolicy?
-    @State private var hideRemoteImages = false
     @State private var confirmLoad = false
     @State private var hasRemoteImages = false
     @State private var failed = false
     @State private var height: CGFloat = 0
 
     private var remoteImagesAllowed: Bool {
-        let override: Bool? = hideRemoteImages ? false : grantedForPolicy == remoteImagePolicy ? true : nil
+        let override: Bool? = store.hiddenRemoteImages.contains(messageID) ? false : grantedForPolicy == remoteImagePolicy ? true : nil
         return remoteImagePolicy.allows(override)
     }
 
@@ -58,7 +59,7 @@ struct HTMLMessageBody: View {
             Button("Load images") {
                 guard remoteImagePolicy == .manual || remoteImagePolicy == .automatic else { return }
                 height = 0
-                hideRemoteImages = false
+                store.setRemoteImagesHidden(false, for: messageID)
                 grantedForPolicy = remoteImagePolicy
             }
             Button("Cancel", role: .cancel) { }
@@ -81,7 +82,7 @@ struct HTMLMessageBody: View {
             Button(remoteImagesAllowed ? "Hide remote images" : "Load remote images") {
                 if remoteImagesAllowed {
                     height = 0
-                    hideRemoteImages = true
+                    store.setRemoteImagesHidden(true, for: messageID)
                     grantedForPolicy = nil
                 } else {
                     confirmLoad = true

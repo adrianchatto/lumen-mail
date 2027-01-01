@@ -71,13 +71,19 @@ const fileShelf=(()=>{
   pending=true;
   const draft=editing;
   const row=el?.closest('.file-row');
+  const nativeDialog=['pickFiles','file','saveFile','openPin','savePin'].includes(cmd);
+  const focusScope=nativeDialog&&(root.contains(el)?root:$('reader'));
+  const message=focusScope===$('reader')?current():null;
+  if(nativeDialog)el?.focus({preventScroll:true});
+  const opener=focusScope&&rememberFocus(focusScope);
   if(row)row.setAttribute('aria-busy','true');
   try{
    if(cmd==='attachPin')return await pickPin();
    if(cmd==='Files')return await open();
    if(cmd==='pickFiles'){
     const result=await invoke('pick');
-    if(visible()){generation++;pins=result;root.querySelector('input').value='';draw()}
+    const changed=result.length!==pins.length||result.some((file,i)=>file.id!==pins[i].id);
+    if(visible()&&changed){generation++;pins=result;root.querySelector('input').value='';draw()}
     return;
    }
    if(['file','saveFile','pinFile'].includes(cmd)){
@@ -112,7 +118,10 @@ const fileShelf=(()=>{
     else {if(!el.isConnected||$('overlay').hidden)return;closeDialog()}
     attachments.push(f);showAttachments();await persist();
    }
-  }finally{pending=false;row?.removeAttribute('aria-busy')}
+  }finally{
+   pending=false;row?.removeAttribute('aria-busy');
+   if(opener&&document.activeElement===document.body&&(!message||current()&&key(current())===key(message)))restoreFocus(opener);
+  }
  }
  const actions=new Set(['Files','file','saveFile','pinFile','pickFiles','openPin','savePin','mailPin','removePin','confirmUnpin','attachPin','choosePin']);
  return {markup,handle,actions,visible};

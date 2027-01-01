@@ -9,26 +9,31 @@
 <script defer src="review.js"></script><script defer src="inbox.js"></script>
 <script defer src="gestures.js"></script><script defer src="selection.js"></script><script defer src="organizer.js"></script><script defer src="files.js"></script><link rel="stylesheet" href="zen.css"><script defer src="zen.js"></script></head>
 <body>
-<aside>
-<div class="drag"></div>
-<div class="brand"><img class="app-mark" src="icon.png" width="34" height="34" alt=""><span>Buddha Mail</span><button data-do="settings" class="icon" aria-label="Settings" title="Settings (⌘,)"><i data-i="settings"></i></button></div>
+<header id="appHeader">
+<div class="brand"><i data-i="brandMark"></i><span>Buddha Mail</span></div>
 <div id="spaces" role="group" aria-label="Workspace">
-<button data-do="Mail" aria-pressed="true"><i data-i="mail"></i>Mail</button>
-<button data-do="Tasks" aria-pressed="false"><i data-i="tasks"></i>Tasks</button>
-<button data-do="Notes" aria-pressed="false"><i data-i="draft"></i>Notes</button>
-<button data-do="Files" aria-pressed="false"><i data-i="folder"></i>Files</button>
+<button id="mailSpace" data-do="Mail" hidden><i data-i="mail"></i>Mail</button>
+<button id="folderToggle" data-do="sidebar" aria-controls="sidebar" aria-expanded="false"><i data-i="folder"></i>Folders</button>
 </div>
-<button class="primary compose" data-do="compose"><i data-i="compose"></i>Compose<span>⌘N</span></button>
-<nav id="folders"></nav>
+<div class="space"></div>
+<button class="compose" data-do="compose" aria-label="Compose" title="Compose (⌘N)"><i data-i="compose"></i><span>Compose</span></button>
+<button data-do="tools" aria-controls="pop" aria-expanded="false"><i data-i="tools"></i>Tools<i data-i="down"></i></button>
+<button data-do="settings" class="icon" aria-label="Settings" title="Settings (⌘,)"><i data-i="settings"></i></button>
+<button data-do="keyboardHelp" class="icon" aria-label="Keyboard shortcuts" title="Keyboard shortcuts"><i data-i="keyboard"></i></button>
+</header>
+<aside id="sidebar" aria-label="Folders">
+<div class="sidebar-heading"><h2>Mailboxes</h2><button class="icon" data-do="sidebar" aria-label="Close folders"><i data-i="x"></i></button></div>
+<nav id="folders" aria-label="Mailboxes"></nav>
 <div class="foot" id="account"></div>
 </aside>
-<main>
-<div class="find"><i data-i="search"></i><input type="search" id="search" placeholder="Search mail" spellcheck="false"><kbd>⌘K</kbd><button class="icon" id="zenToggle" aria-label="Zen Mode" data-do="zenToggle"></button></div>
+<div id="folderShade" data-do="sidebar" aria-hidden="true"></div>
+<main id="mailList" aria-labelledby="heading">
+<div class="find"><i data-i="search"></i><input type="search" id="search" aria-label="Search mail" placeholder="Search mail" spellcheck="false"><kbd aria-hidden="true">⌘K</kbd><button class="icon" id="zenToggle" aria-label="Zen Mode" data-do="zenToggle"></button></div>
 <header class="listHead"><h1 id="heading">Inbox</h1><span id="count"></span><div class="space"></div><button class="icon" data-do="selectMode" title="Select messages" aria-label="Select messages"><i data-i="tasks"></i></button><button class="icon" title="Refresh (⌘R)" data-do="refresh"><i data-i="refresh"></i></button><button id="filter" title="Filter messages" class="icon" data-do="filter"><i data-i="filter"></i></button></header>
-<div id="tabs"></div><div id="notice"></div><div id="bulk" hidden></div><div id="list"></div>
+<div id="tabs"></div><div id="notice"></div><div id="bulk" hidden></div><div id="list" aria-label="Messages"></div>
 </main>
-<div id="zenBar" hidden></div><section id="reader"></section><section id="organizer" hidden></section>
-<div id="pop" hidden></div>
+<div id="zenBar" hidden></div><section id="reader" aria-label="Message reader"></section><section id="organizer" hidden></section>
+<div id="pop" role="group" hidden></div>
 <div id="overlay" hidden></div>
 <section id="composer" aria-label="Write mail" hidden>
 <header class="composeBar">

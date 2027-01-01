@@ -296,6 +296,7 @@ enum MailSearchOutcome {
     @Published var notice:String?
     @Published var composer:Draft?
     @Published private(set) var openInlineReplies = Set<String>()
+    @Published private(set) var hiddenRemoteImages = Set<String>()
     private var unsavedDrafts = Set<UUID>()
     private var acceptedDrafts = Set<UUID>()
     @Published var path=[String]()
@@ -559,6 +560,7 @@ enum MailSearchOutcome {
                 else {
                     resetFolderFilters()
                     openInlineReplies.removeAll()
+                    hiddenRemoteImages.removeAll()
                     composer = nil
                 }
                 login = value
@@ -637,6 +639,7 @@ enum MailSearchOutcome {
         pendingMove = nil
         undoTitle = nil
         openInlineReplies.removeAll()
+        hiddenRemoteImages.removeAll()
         unsavedDrafts.removeAll()
         acceptedDrafts.removeAll()
         zenSession=nil; zenSummary=nil; zenSyncWarning=false; zenLoaded=false
@@ -1058,6 +1061,10 @@ enum MailSearchOutcome {
         default: return .manual
         }
     }
+    func setRemoteImagesHidden(_ hidden: Bool, for messageID: String) {
+        if hidden { hiddenRemoteImages.insert(messageID) }
+        else { hiddenRemoteImages.remove(messageID) }
+    }
     func reviewDomain(of message: Message) -> String? {
         guard message.isInbox, !senderAddresses.contains(where: {
             $0.caseInsensitiveCompare(message.address.trimmed) == .orderedSame
@@ -1315,8 +1322,16 @@ enum MailSearchOutcome {
         guard mode != .forward, !message.mid.isEmpty else { return nil }
         let candidates = prefs.drafts.filter { $0.sourceMessageID == nil && $0.inReplyTo == message.mid }
         guard !candidates.isEmpty else { return nil }
-        let quote = message.respond(.reply, as: user).original
-        return candidates.first { $0.original == quote }
+        let senderSuffix = ", \(message.address) wrote:"
+        let quotedBody = message.body.components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
+        // Legacy replies stored a locally formatted date in the quote header.
+        // The message ID, sender and quoted text identify the reply across time zones.
+        return candidates.first { candidate in
+            guard let lineEnd = candidate.original.firstIndex(of: "\n") else { return false }
+            let header = candidate.original[..<lineEnd]
+            return header.hasPrefix("On ") && header.hasSuffix(senderSuffix)
+                && candidate.original[candidate.original.index(after: lineEnd)...] == quotedBody
+        }
     }
 
     @discardableResult

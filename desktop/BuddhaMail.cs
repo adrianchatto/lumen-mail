@@ -18,6 +18,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: AssemblyDescription("Inbox zero. Inner peace.")]
 
 sealed class BuddhaMail : Form {
+    const string RuntimeDownload = "https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download-section";
     readonly bool check;
     readonly WebView2 browser = new WebView2 { Dock = DockStyle.Fill };
     readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
@@ -50,8 +51,9 @@ sealed class BuddhaMail : Form {
         check = verify;
         Text = "Buddha Mail";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        Size = new Size(1280,820);
-        MinimumSize = new Size(900,600);
+        var workArea = Screen.FromPoint(Cursor.Position).WorkingArea;
+        Size = new Size(Math.Min(1280,workArea.Width),Math.Min(820,workArea.Height));
+        MinimumSize = new Size(Math.Min(900,workArea.Width),Math.Min(600,workArea.Height));
         StartPosition = FormStartPosition.CenterScreen;
         home = new Uri(Path.Combine(root, "ui", "index.html"));
         Controls.Add(browser);
@@ -80,6 +82,7 @@ sealed class BuddhaMail : Form {
             }
             string cache = check ? Path.Combine(root, "TestWebView") :
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Buddha Mail", "WebView");
+            if (!File.Exists(home.LocalPath)) throw new FileNotFoundException("The Buddha Mail interface is missing. Reinstall Buddha Mail from the original installer.");
             var env = await CoreWebView2Environment.CreateAsync(null,cache);
             await browser.EnsureCoreWebView2Async(env);
             var view = browser.CoreWebView2;
@@ -96,16 +99,63 @@ sealed class BuddhaMail : Form {
             view.DownloadStarting += (s,e) => e.Cancel = true;
             view.WebMessageReceived += Receive;
             worker = StartWorker("windows_bridge.py" + (check ? " --check-setup" : ""));
-            if (check) {
-                Environment.ExitCode=10;
-                view.NavigationCompleted += (s,e) => {
-                    if (Environment.ExitCode == 10) Environment.ExitCode = e.IsSuccess ? 11 : 19;
-                };
-            }
+            if (check) Environment.ExitCode=10;
+            view.NavigationCompleted += (s,e) => {
+                if (check && Environment.ExitCode == 10) Environment.ExitCode = e.IsSuccess ? 11 : 19;
+                if (!check && !e.IsSuccess && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled) {
+                    StartupError("The mailbox interface could not load. Reinstall Buddha Mail from the original installer.\n\n" + e.WebErrorStatus);
+                    Close();
+                }
+            };
             view.Navigate(home.AbsoluteUri);
+        } catch (WebView2RuntimeNotFoundException) {
+            Environment.ExitCode=1;
+            if (!check) OfferRuntimeInstall();
+            Close();
         } catch(Exception ex) {
-            if (!check) MessageBox.Show(this,"Buddha Mail could not start. Check Microsoft Edge WebView2 Runtime and the app installation.\n\n"+ex.Message,Text);
-            Environment.ExitCode=1; Close();
+            StartupError("Buddha Mail could not start.\n\n" + ex.Message);
+            Close();
+        }
+    }
+
+    void StartupError(string message) {
+        Environment.ExitCode=1;
+        if (!check) MessageBox.Show(this,message,Text,MessageBoxButtons.OK,MessageBoxIcon.Error);
+    }
+
+    void OfferRuntimeInstall() {
+        using (var help = new Form {
+            Text = "Install Microsoft Edge WebView2 Runtime", StartPosition = FormStartPosition.CenterParent,
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, AutoScaleMode = AutoScaleMode.Font,
+            FormBorderStyle = FormBorderStyle.FixedDialog, ShowInTaskbar = false, MinimizeBox = false, MaximizeBox = false
+        }) {
+            var layout = new FlowLayoutPanel {
+                AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.TopDown,
+                WrapContents = false, Padding = new Padding(18), Dock = DockStyle.Fill
+            };
+            layout.Controls.Add(new Label {
+                Text = "Buddha Mail needs the Microsoft Edge WebView2 Evergreen Runtime. Open Microsoft’s download page, run the Evergreen Bootstrapper, then open Buddha Mail again from Start.",
+                AutoSize = true, MaximumSize = new Size(410,0), Margin = new Padding(3,3,3,12)
+            });
+            var buttons = new FlowLayoutPanel { AutoSize = true };
+            var open = new Button { Text = "Open Microsoft download", AutoSize = true };
+            var close = new Button { Text = "Close", AutoSize = true, DialogResult = DialogResult.Cancel };
+            open.Click += (s,e) => {
+                try {
+                    Process.Start(new ProcessStartInfo(RuntimeDownload) { UseShellExecute = true });
+                    help.Close();
+                } catch {
+                    MessageBox.Show(help,"Open this address in your browser:\n\n" + RuntimeDownload,help.Text,
+                        MessageBoxButtons.OK,MessageBoxIcon.Information);
+                }
+            };
+            buttons.Controls.Add(open);
+            buttons.Controls.Add(close);
+            layout.Controls.Add(buttons);
+            help.Controls.Add(layout);
+            help.AcceptButton = open;
+            help.CancelButton = close;
+            help.ShowDialog(this);
         }
     }
 
@@ -326,13 +376,15 @@ sealed class BuddhaMail : Form {
                 return true;
             case "pick":
                 using (var dialog = new OpenFileDialog { Multiselect=true,Title=(bool)p["pin"] ? "Pin files" : "Attach files" }) {
-                    return dialog.ShowDialog(this)==DialogResult.OK ? dialog.FileNames : new string[0];
+                    try { return dialog.ShowDialog(this)==DialogResult.OK ? dialog.FileNames : new string[0]; }
+                    finally { browser.Focus(); }
                 }
             case "save":
                 var name=Path.GetFileName((string)p["filename"]);
                 foreach(var c in Path.GetInvalidFileNameChars()) name=name.Replace(c,'_');
                 using (var dialog = new SaveFileDialog { FileName=name,OverwritePrompt=true,Title="Save attachment" }) {
-                    if (dialog.ShowDialog(this)!=DialogResult.OK) return false;
+                    try { if (dialog.ShowDialog(this)!=DialogResult.OK) return false; }
+                    finally { browser.Focus(); }
                     File.WriteAllBytes(dialog.FileName,Convert.FromBase64String((string)p["data"]));
                     return true;
                 }

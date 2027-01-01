@@ -6,7 +6,7 @@ const isReviewView=()=>box==='Review'||box==='Declined';
 const isAccepted=m=>domainGate.status(state,m)==='allowed';
 const activeInbox=m=>m.box==='Inbox'&&isAccepted(m)&&!sleepy(m);
 const isFolded=k=>isReviewView()?foldedDomains.has(k):collapsed.has(k);
-let lastDomainChange=null,domainSaving=false,settingsPanel=null;
+let lastDomainChange=null,domainSaving=false;
 function domainGroups(rows){
  const groups=new Map();
  for(const m of rows){
@@ -29,18 +29,7 @@ function reviewTabs(){
   action('nav-Declined','Declined',box==='Declined'?'selected':'','declined');
 }
 function openDomainManager(){
- if(!$('overlay').hidden&&$('theme-choice')){
-  settingsPanel=$('overlay').firstElementChild;
-  settingsPanel.remove();
- }
  senderReview.manage();
-}
-function closeDialog(){
- if(settingsPanel&&$('overlay').querySelector('.sr-manage-head')){
-  $('overlay').replaceChildren(settingsPanel);settingsPanel=null;
- }else{
-  settingsPanel=null;$('overlay').hidden=true;
- }
 }
 const domainPollDelay=15000;
 const domainRetryDelays=[2000,5000,15000,30000,60000];
@@ -83,11 +72,12 @@ function domainFailure(result){
 }
 function refreshDomainManager(){
  if($('overlay').hidden||!$('overlay').querySelector('.sr-manage-head'))return;
- const input=document.querySelector('[data-sender-filter]'),value=input.value,focused=input===document.activeElement;
+ const input=document.querySelector('[data-sender-filter]'),value=input.value,focus=rememberFocus($('overlay'));
  const top=document.querySelector('.sr-domain-list').scrollTop;
  senderReview.manage();
  const field=document.querySelector('[data-sender-filter]');
- field.value=value;field.dispatchEvent(new Event('input'));if(focused)field.focus();
+ field.value=value;field.dispatchEvent(new Event('input'));
+ if(focus)restoreFocus(focus,field);
  document.querySelector('.sr-domain-list').scrollTop=top;
 }
 async function syncDomains(immediate=false){
@@ -112,6 +102,7 @@ async function syncDomains(immediate=false){
   const waiting=zen.reviewBatch();
   changed=domainGate.merge(state,result.records);
   if(changed){
+   mailReader.policyChanged();
    zen.releaseApproved(waiting);
    if(lastDomainChange&&review.records[lastDomainChange.host]?.id!==lastDomainChange.id)lastDomainChange=null;
    updateGoal();domainNeedsSave=true;
@@ -158,36 +149,44 @@ function resumeMailbox(force=false){
  if(!force&&Date.now()-lastMailboxCheck<30000)return;
  sync('Inbox','resume',true);
 }
-async function applyDomain(host,decision,manage=false,undo=false){
+async function applyDomain(host,decision,manage=false,undo=null){
  if(domainSaving)return;
  const review=domainGate.initialize(state),epoch=domainEpoch;
  const prior=review.decisions[host],record=review.records[host];
- const previous=prior||(Object.hasOwn(review.known,host)?'allowed':'pending');
- const waiting=decision==='allowed'?zen.reviewBatch():[];
- if((previous===decision&&record)||!domainGate.decide(state,host,decision))return;
- const released=zen.releaseApproved(waiting);
+ const familiar=domainGate.familiar(state,host),restored=review.restoredFamiliar[host];
+ const previous=prior||'pending';
+ const waiting=(decision==='allowed'||undo?.familiar)?zen.reviewBatch():[];
+ if((previous===decision&&record&&!familiar&&!undo?.familiar)||!domainGate.decide(state,host,decision,{restoreFamiliar:undo?.familiar}))return;
  domainSaving=true;
  const oldGoal=state.zeroArt;
+ let released={};
  try{
+  if(decision!=='allowed')mailReader.policyChanged();
+  released=zen.releaseApproved(waiting);
   updateGoal();await save();
  }catch(e){
   if(prior)review.decisions[host]=prior;else delete review.decisions[host];
   if(record)review.records[host]=record;else delete review.records[host];
+  if(restored)review.restoredFamiliar[host]=restored;else delete review.restoredFamiliar[host];
   if(waiting.length)Object.assign(zen.work().deferred,released);
   if(epoch===domainEpoch){state.zeroArt=oldGoal;render()}
   if(domainAgain)queueMicrotask(()=>syncDomains());
   throw e;
  }finally{domainSaving=false}
  if(epoch!==domainEpoch){if(domainAgain)syncDomains();return}
- lastDomainChange=undo?null:{host,previous,id:review.records[host].id};
+ lastDomainChange=undo?null:{host,previous,familiar,id:review.records[host].id};
  selection.clear();foldedDomains.delete(host);
  render();
  if(manage)refreshDomainManager();
- toast(host+(decision==='allowed'?' allowed.':decision==='declined'?' declined.':' returned to Review.'),undo?null:'undoDomain','Undo');
+ const summary=undo?.familiar?' restored to your Inbox.':decision==='allowed'?' allowed.':decision==='declined'?' declined.':' returned to Review.';
+ toast(host+summary,undo?null:'undoDomain','Undo');
  if(!domainBlocked)syncDomains(true);
 }
-function undoDomain(){
- if(lastDomainChange)return applyDomain(lastDomainChange.host,lastDomainChange.previous,true,true);
+function undoDomain(id=lastDomainChange?.id){
+ const change=lastDomainChange;
+ if(change&&change.id===id&&state.domainReview.records[change.host]?.id===id){
+  return applyDomain(change.host,change.previous,true,change);
+ }
 }
 
 // Require a complete, current Inbox result. Never infer zero from the number of

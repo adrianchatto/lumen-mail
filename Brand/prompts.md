@@ -1,6 +1,6 @@
 # Buddha Mail artwork
 
-These three illustrations were made with the built-in ImageGen tool. The app icon has its own prompt alongside these files.
+These illustrations were made with the built-in ImageGen tool and are reserved for deliberate empty states and scenery. The persistent app mark is the vector lotus in [icon.svg](icon.svg). See [icon-prompt.txt](icon-prompt.txt) for its usage and render sizes.
 
 ## Stillness
 

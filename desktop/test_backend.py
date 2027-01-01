@@ -82,7 +82,7 @@ class BackendTests(unittest.TestCase):
     def test_connect_saves_credentials_but_boot_hides_password(self):
         connected = self.subject.handle({"action": "connect", "address": "person@icloud.com",
                                          "password": "abcd-efgh-ijkl-mnop"})
-        self.assertEqual(connected, {"user": "person@icloud.com", "page": {"ok": True}})
+        self.assertEqual(connected, {"user": "person@icloud.com", "page": {"ok": True}, "usernameMode": "full"})
         self.assertEqual(self.request.call_args.args[0]["box"], "Inbox")
         self.assertNotIn("password", self.subject.handle({"action": "boot"}))
 
@@ -90,6 +90,25 @@ class BackendTests(unittest.TestCase):
         with self.assertRaises(backend.BackendError):
             self.subject.handle({"action": "connect", "address": "bad", "password": "secret"})
         self.request.assert_not_called()
+
+    def test_connect_preserves_username_mode_and_password_until_retry_succeeds(self):
+        self.connected()
+        self.subject.handle({"action": "tryUsername", "mode": "short"})
+        self.vault.saved.clear()
+        connect = {"action": "connect", "address": "person@icloud.com", "password": "qrst-uvwx-yzab-cdef"}
+        self.request.side_effect = backend.engine.ConnectionProblem("auth-rejected", "login")
+        rejected = self.subject.handle(dict(connect, usernameMode="full"))
+        self.assertEqual(rejected["connectionFailure"], "auth-rejected")
+        self.assertEqual(self.vault.saved, [])
+        self.assertEqual(self.vault.value["password"], "abcd-efgh-ijkl-mnop")
+        self.request.side_effect = None
+        result = self.subject.handle(connect)
+        self.assertEqual(self.request.call_args.args[0]["imapUsernameMode"], "short")
+        self.assertEqual(result["usernameMode"], "short")
+        self.assertEqual(self.vault.value["password"], connect["password"])
+        with self.assertRaises(backend.BackendError):
+            self.subject.handle(dict(connect, usernameMode="unknown"))
+        self.assertEqual(self.subject.handle({"action": "boot"})["usernameMode"], "short")
 
     def test_account_link_only_uses_fixed_apple_pages(self):
         self.subject.handle({"action": "accountLink", "apple": True, "url": "https://example.com/"})

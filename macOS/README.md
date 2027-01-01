@@ -19,7 +19,7 @@ The Buddha Mail 1.5.9 disk image supports Apple silicon and Intel Macs running m
 3. Eject the disk image. Launch Buddha Mail from the folder you copied it to. This personal build is locally signed and has no Apple notarisation. If macOS blocks first launch, see [Apple’s instructions](https://support.apple.com/en-us/102445) and check the app’s source before approving it.
 4. Sign in on this Mac with a new app-specific password. Give each password a name that identifies the Mac, so that you can revoke it separately.
 
-The installer contains no mail or passwords. A personal build can include a suggested From address. A fresh installation starts with the iCloud connection screen. Mailbox operations sync through iCloud after sign-in. Snoozes and sender decisions sync through iCloud Mail. Choose **Settings → Mail experience → Zen Mode** or click the lotus. Only Zen switches, timing and desktop hand-offs sync alongside sender decisions and mailbox changes. New message pins use iCloud Mail flags. Drafts, VIP addresses, tasks and follow-ups stay on this Mac.
+The installer contains no mail or passwords. A personal build can include a suggested From address. A fresh installation starts with the iCloud connection screen. Mailbox operations sync through iCloud after sign-in. Snoozes and sender decisions sync through iCloud Mail. Choose **Settings → Mail experience → Zen Mode** or use the leaf button in the toolbar. Only Zen switches, timing and desktop hand-offs sync alongside sender decisions and mailbox changes. New message pins use iCloud Mail flags. Drafts, VIP addresses, tasks and follow-ups stay on this Mac.
 
 ## Connect to iCloud
 
@@ -35,7 +35,7 @@ A previous installation may hold an encrypted snapshot of recent messages. Some 
 
 **Review** sits beneath Inbox. Its badge counts new domains. Open a held message and choose **Allow domain** or **Decline domain**. You can also use **…** on an Inbox message. The choice applies to everyone at that exact domain. A subdomain such as news.example.org gets its own choice.
 
-**Allow** returns held mail to the Inbox. **Decline** keeps mail in **Review → Declined**, where you can choose **Allow again**. To undo a recent decision, select **Undo**. To change an earlier choice or return a domain to **Review**, open **Settings → Manage sender domains**. Use **Review again** to hold its Inbox messages for a new decision.
+**Allow** returns held mail to the Inbox and lets remote images load automatically when you open formatted messages online. Loading an image can tell the sender you opened it. The choice covers everyone at that domain and syncs through iCloud Mail. **Decline** keeps mail in **Review → Declined**, where you can choose **Allow again**. **Undo** reverses a recent decision. When you undo a decision about a familiar sender, that sender returns to the Inbox on this device and automatic image permission is revoked through iCloud. To change an earlier choice, open **Settings → Manage sender domains**. Use **Review again** to hold its Inbox messages for a new decision.
 
 Update Buddha Mail on all your devices and open it on the Mac where you made the original choice. The first successful sync shares existing explicit approvals and declines with the same iCloud Mail account. Leave both apps open for a refresh, or click **Refresh**. A change made offline stays in the encrypted profile and syncs after reconnection. The newest explicit choice wins. If two old app versions disagree and neither recorded a date, the decline wins until you make a new choice.
 
@@ -65,9 +65,15 @@ Files holds up to 100 pins or 100 MB in total, with a 25 MB limit per file. Atta
 
 ## Swipe actions
 
-Swipe across an Inbox message with two fingers on the trackpad or drag it with the mouse. Release once the action lights up. Drag back towards the centre before releasing to cancel. A left swipe archives by default and a right swipe moves the message to Trash. To recover a message, open Archive or Trash and choose **Move to Inbox**. Mailbox moves require a live connection.
+Swipe across an Inbox message with two fingers on the trackpad or drag it with the mouse. Release once the action lights up. Drag back towards the centre before releasing to cancel. A rightward swipe archives by default. A leftward swipe asks you to confirm moving the message to Trash. Select **Undo** while it appears to cancel a move. After the move, open Archive or Trash and choose **Move to Inbox**. Mailbox moves require a live connection.
 
-Click the sliders beside Buddha Mail or press **⌘,**. Choose each direction under **Swipe actions** and click **Done**. You can select Archive, Delete, Read / unread, Pin / unpin, Snooze 1 hour or Off. Archive and Snooze apply to Inbox messages. Local drafts ignore swipes. The choices are saved on this Mac. **Reset swipes** followed by **Done** returns to the original directions.
+Click the sliders beside Buddha Mail or press **⌘,**. Choose each direction under **Swipe actions** and click **Done**. You can select Archive, Move to Trash, Read / unread, Pin / unpin, Snooze 1 hour or Off. Archive and Snooze apply to Inbox messages. Local drafts ignore swipes. The choices are saved on this Mac. **Reset swipes** followed by **Done** restores the defaults.
+
+## Zen Mode
+
+Use the toolbar leaf to turn Zen Mode on or off. Open **My day** to choose a focus session, dismiss suggested priorities, or see follow-ups. **End session** returns to the mailbox.
+
+To check for a reply, select **Follow up** for that specific message in the composer. The item appears in **My day** on this device. Due alerts appear in Buddha Mail while it is open, visible and online. Buddha Mail checks downloaded Inbox mail for matching reply headers.
 
 ## Organise mail
 
@@ -97,7 +103,7 @@ New messages open across the workspace beside the sidebar. Replies and forwards 
 - **Smart** groups Inbox into Pinned, People, Notifications and Newsletters. Click the category above a subject to change the rule for that sender. **All mail** displays Inbox in date order.
 - Type in Search. If no visible saved message matches, the app checks iCloud Archive after you pause typing. It can match words in headers or message text and retrieves up to 50 of the most recent matches. Selecting an Archive result opens it without moving it to the Inbox.
 - If you already have local matches, choose **Search iCloud Archive** to include older messages. The iCloud button for your current folder is still available. **Clear filter** reveals filtered results. A failed server search offers a retry and leaves saved messages available.
-- Selecting a message marks it read. A passive preview may stay unread until you interact with it. Use the envelope button to change that status. Archive and Trash move the selected message on iCloud. Opening a link requires confirmation and launches the browser. Full HTML messages open in an isolated formatted view. Use **Show plain text** to switch to the text used for previews and quotes. Embedded raster images can display automatically. HTTPS images load automatically for allowed sender domains, including images served from a CDN. This can tell image hosts that you viewed the message. Pending senders still need **Load remote images**; declined domains cannot load them. Scripts, unsafe URLs and local-network image hosts stay blocked.
+- Selecting a message marks it read. A passive preview may stay unread until you interact with it. Use the envelope button to change that status. Archive and Trash move the selected message on iCloud. Opening a link requires confirmation and launches the browser. Full HTML messages open in an isolated formatted view. Use **Show plain text** to switch to the text used for previews and quotes. Embedded raster images can display automatically. Remote HTTPS images load automatically online when you have explicitly allowed the sender’s domain. This applies in the Inbox, Archive and other folders, including images served from a CDN. For familiar and pending senders, choose **Load remote images** in a formatted message to load them once. Declined domains cannot load remote images. Scripts, unsafe URLs and local-network image hosts stay blocked.
 - Choose **Compose**, **Reply**, **Reply all** or **Forward**. Send delivers immediately. If your subject or message mentions a missing attachment, choose **Attach a file** or **Send anyway**. The reminder skips quoted messages. You can attach up to 14 MB of files per message. Forwarding includes the message text. Add any files separately.
 - Closing the composer saves a draft on this Mac. When reopening a draft, reattach any files before sending. New message pins use iCloud Mail flags. Your drafts and grouping choices stay on this Mac. Snoozes and sender decisions sync through iCloud Mail. A snoozed message reappears in Buddha Mail when due while the app is running, or when it next opens.
 - **Disconnect this Mac** removes the saved iCloud password. To preserve existing profiles, the encrypted cache and local drafts remain under `~/Library/Application Support/Lumen Mail/`. The original profile uses `Mailbox.sealed`. If a second profile was imported, Buddha Mail opens `Mailbox-2.sealed` by default. Each uses separate login Keychain entries. For access to the original profile after you have recovered Keychain access, quit Buddha Mail and launch it with `open "$HOME/Applications/Buddha Mail.app" --args --original-profile`. Changes to one profile do not change the other profile’s local drafts or settings. Rebuilding the app can cause macOS to request access again.
@@ -124,10 +130,10 @@ The portable disk image includes Swift, AppKit and WebKit client code with a sep
 
 To build a new disk image from source, use a build Mac with Apple Command Line Tools and Python 3.11 or later. From the `macOS` source directory, run `./distribution/package.sh`. If `python3` refers to an older system interpreter, set `PYTHON` to your newer Python executable first. The build script downloads the official CPython package for extraction, verifies its signature and digest, and installs disk imaging tools into a temporary environment. It produces **build/Buddha-Mail-1.5.9.dmg**. Distribute the same image to all your Macs. Rebuilding can change the app signature and trigger another Keychain request.
 
-The following commands run local tests on an Apple silicon build machine. The domain tests use Node.js 20 or later.
+The following commands run local tests on an Apple silicon build machine. The JavaScript tests use Node.js 20 or later. Set `BUDDHA_TEST_BROWSER` to a Chromium executable and `BUDDHA_TEST_PLAYWRIGHT` to a Playwright Core module to include the desktop browser tests.
 
 ```sh
-node --test tests/domains.test.js
+node --test tests/*.test.js
 /usr/bin/python3 -IB tests/test_mail.py -v
 ./build.sh --test
 ```

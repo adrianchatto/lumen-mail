@@ -4,34 +4,48 @@ function mailFolders(){
  return [...new Set([...standardFolders,...(state.boxes||[])])].filter(v=>typeof v==='string'&&v.length&&v.toLowerCase()!=='buddha mail decisions');
 }
 function setSpace(name){
- for(const button of $('spaces').children)button.setAttribute('aria-pressed',button.dataset.do===name?'true':'false');
+ $('mailSpace').hidden=name==='Mail';
+ $('folderToggle').hidden=name!=='Mail';
  document.body.classList.toggle('organizing',name!=='Mail');
 }
 function showMail(){
  window.organizer?.hide();setSpace('Mail');
  scheduleArchiveSearch(searchSession());
 }
-function showOrganizer(kind,message){
- if(editing)finish();
+async function showOrganizer(kind,message){
+ if(editing&&!await closeSavedDraft())return;
+ toggleSidebar(false);
  selection.clear();setSpace(kind);
  organizer.show(kind,message?{...message,from:message.fromAddr}:null);
+ focusOrganizer();
 }
-function openLinkedMail(id){
+function focusOrganizer(){
+ const title=$('organizer').querySelector('h1');
+ if(title){title.tabIndex=-1;title.focus()}
+}
+function openLinkedMail(id,focusReader=compactPane.matches){
  const m=[...state.rows,...searchRows()].find(m=>m.mid===id||m.id===id);
  if(!m){toast('This message isn’t saved on this Mac. Search iCloud Mail to find it.');return}
  showMail();
- if(shown.includes(m)){select(key(m),true);return}
+ if(shown.some(row=>key(row)===key(m))){select(key(m),true,focusReader);return}
  collapsed.clear();
  const status=domainGate.status(state,m);
  navigate(status==='pending'?'Review':status==='declined'?'Declined':standardFolders.includes(m.box)?m.box:'folder:'+m.box);
  if(!shown.some(n=>key(n)===key(m))){$('search').value=m.subject||m.fromAddr||'Message';searchSession().linked=m;render()}
- select(key(m),true);
+ select(key(m),true,focusReader);
 }
 function mailMenu(el,m){
  if(!m)return;
+ if(m.box==='Local'){menu(el,action('deleteDraft','Discard draft','danger','trash'),'Draft actions');return}
  const folders=mailFolders().filter(k=>k!==m.box);
- menu(el,senderReview.actions(m)+action('createTask','Create reminder…','','tasks')+action('createNote','Save to Notes…','','draft')+
- '<small>Move to</small>'+folders.map(k=>'<button data-do="moveTo" data-to="'+esc(k)+'">'+icon(nav[k]||'folder',16)+'<span class="cut">'+esc(k)+'</span></button>').join(''));
+ const snooze=m.box==='Inbox'||sleepy(m)?action('snooze',sleepy(m)?'Return to Inbox':'Snooze…','','clock'):'';
+ menu(el,action('replyAll','Reply all','','all')+action('forward','Forward','','forward')+
+ action('read',m.read?'Mark unread':'Mark read','',m.read?'mail':'open')+action('pin',isPin(m)?'Unpin':'Pin','','pin')+snooze+
+ (m.box==='Trash'?'':action('trash','Move to Trash','danger','trash'))+
+ (m.box==='Inbox'?action('category','Change Smart group…','','list'):'')+
+ senderReview.actions(m)+action('createTask',window.lumenClient?'Create reminder…':'Create Apple Reminder…','','tasks')+
+ (window.lumenClient?'':action('createNote','Save to Apple Notes…','','draft'))+
+ '<small>Move to</small>'+folders.map(k=>'<button data-do="moveTo" data-to="'+esc(k)+'">'+icon(nav[k]||'folder',16)+'<span class="cut">'+esc(k)+'</span></button>').join(''),'Message actions');
 }
 function selectAllMail(){
  const focus=document.activeElement;

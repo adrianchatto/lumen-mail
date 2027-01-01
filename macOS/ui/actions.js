@@ -4,11 +4,11 @@
 const pendingRows=new Map(),outbox=[];
 let changeEpoch=0,draining=null;
 function mailVisible(m){return pendingRows.get(key(m))?.op!=='move'}
+const undoableMove=()=>outbox.filter(job=>job.op==='move'&&!job.ready).at(-1);
 function paintQueue(){
- const last=outbox.at(-1);
- const visible=last?.op==='move'&&!last.ready;
- $('undoBar').hidden=!visible;
- if(visible)$('undoBar').querySelector('span').textContent=(last.rows.length===1?'Message':last.rows.length+' messages')+' moved to '+last.target;
+ const last=undoableMove();
+ $('undoBar').hidden=!last;
+ if(last)$('undoBar').querySelector('span').textContent=(last.rows.length===1?'Message':last.rows.length+' messages')+' moved to '+last.target;
  if(busy!==Boolean(pendingRows.size)){
   busy=Boolean(pendingRows.size);
   api('pending',{active:busy}).catch(fail);
@@ -20,9 +20,10 @@ function releaseJob(job){
  paintQueue();
 }
 function undoMove(){
- const job=outbox.at(-1);
- if(!job||job.ready||job.op!=='move')return;
- outbox.pop();releaseJob(job);
+ const job=undoableMove();
+ if(!job)return;
+ outbox.splice(outbox.indexOf(job),1);releaseJob(job);
+ if(outbox[0]?.ready)drain();
  if(job.box===box&&job.selected)selected=job.selected;
  render();resumeSync()
 }
@@ -153,8 +154,12 @@ async function performMail(messages,actionName,target,completeTask=false){
   render();
  }else{
   sidebar();
-  for(const row of document.querySelectorAll('.row[data-key]')){
-   if(job.previous.has(row.dataset.key))row.classList.toggle('unread',!on);
+  const updated=new Map(shown.filter(m=>job.previous.has(key(m))).map(m=>[key(m),m]));
+  for(const row of document.querySelectorAll('#list .row[data-key]')){
+   const message=updated.get(row.dataset.key);
+   if(!message)continue;
+   row.classList.toggle('unread',!on);
+   row.setAttribute('aria-label',messageLabel(message));
   }
   return drain();
  }

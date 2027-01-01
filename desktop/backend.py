@@ -219,6 +219,9 @@ class Backend:
             return True
         if action == "connect":
             address, password = p.get("address"), p.get("password")
+            mode = p.get("usernameMode", self._saved.get("usernameMode", "full"))
+            if mode not in ("full", "short"):
+                raise BackendError("Choose a valid iCloud username format.")
             if not isinstance(address, str) or not re.fullmatch(r"[^@\s]+@(icloud|mac|me)\.com", address, re.I):
                 raise BackendError("Enter a valid iCloud Mail address.")
             address = address.lower()
@@ -228,7 +231,7 @@ class Backend:
                 raise BackendError("Enter a valid iCloud app-specific password.")
             try:
                 page = engine.request({"action": "page", "box": "Inbox", "limit": 50,
-                                       "user": address, "password": password})
+                                       "user": address, "password": password, "imapUsernameMode": mode})
             except engine.ConnectionProblem:
                 raise
             except engine.Problem as exc:
@@ -238,8 +241,8 @@ class Backend:
                 state.pop("domainReview", None)
             state["user"] = address
             state["connected"] = True
-            self._persist(dict(self._saved, state=state, password=password, usernameMode="full"))
-            return {"user": address, "page": page}
+            self._persist(dict(self._saved, state=state, password=password, usernameMode=mode))
+            return {"user": address, "page": page, "usernameMode": mode}
         if action == "disconnect":
             state = copy.deepcopy(self._saved.get("state") or {})
             state["connected"] = False

@@ -44,26 +44,31 @@ def shared(root):
         text=text.replace('Enter it in the secure Mac dialog. Your login Keychain stores it.',
                           'Enter it in Buddha Mail. Your encrypted profile is saved on this computer.')
         if source.name=='index.html':
-            text=text.replace('<script defer src="app.js">','<link rel="stylesheet" href="desktop.css"><script defer src="desktop.js"></script><script defer src="app.js">')
-            for label in ('Notes',):
-                text=text.replace('data-do="'+label+'"','data-do="'+label+'" title="Open in iCloud on the web"')
+            text=text.replace('<script defer src="app.js">','<link rel="stylesheet" href="desktop.css">'
+                '<script defer src="desktop.js"></script><script defer src="demo.js"></script><script defer src="app.js">')
+            for marker, keys in [('data-do="compose"','Control+n'),('id="search"','Control+k Control+f'),
+                                 ('data-do="refresh"','Control+r'),('data-do="settings"','Control+,'),
+                                 ('data-do="keyboardHelp"','F1'),('data-do="send"','Control+Enter')]:
+                text=text.replace(marker, marker+' aria-keyshortcuts="'+keys+'"')
+            text=text.replace('title="Keyboard shortcuts"','title="Keyboard shortcuts (F1)"')
         if source.name=='app.js':
             text=text.replace('bridge=window.webkit.messageHandlers.lumen','bridge=window.lumenClient')
+            text=text.replace("function account(msg=connectionIssue?.message||''){",
+                              "function account(msg=connectionIssue?.message||''){\n if(window.mailDemo.setup(msg))return;")
             text=text.replace('else if(!state.rows.length)account();','else if(!state.rows.length){account();window.lumenClient.ready()}')
-            text=text.replace("showOrganizer(op);return","if(op==='Notes')return window.lumenClient.webOrganizer(op);showOrganizer(op);return")
             text=text.replace("if(e.metaKey&&e.key==='Enter'", "if((e.metaKey||e.ctrlKey)&&e.key==='Enter'")
-            text=text.replace('Move, create reminder or save note','Move or create reminder')
-        if source.name=='workspace.js':
-            text=text.replace("action('createNote','Save to Notes…','','draft')+","")
+            text=text.replace("['Escape','Close a dialog", "['Ctrl+Enter','Send the open draft'],['Escape','Close a dialog")
         target.write_text(text, encoding='utf-8', newline='\n')
-    for file in ('desktop.js','desktop.css'):
+    for file in ('desktop.js','desktop.css','demo.js'):
         shutil.copyfile(HERE/file,ui/file)
     for name in ('stillness.png', 'tea.png', 'icon.png', 'inbox-landscape.jpg'):
         if not (ui/name).is_file():
             raise FileNotFoundError('Missing Buddha Mail artwork: ' + name)
     assert 'window.lumenClient?.remoteImages' in (ui/'mail-reader.js').read_text(encoding='utf-8')
     assert 'desktop.js' in (ui/'index.html').read_text(encoding='utf-8')
+    assert 'demo.js' in (ui/'index.html').read_text(encoding='utf-8')
     assert 'bridge=window.lumenClient' in (ui/'app.js').read_text(encoding='utf-8')
+    assert 'window.mailDemo.setup(msg)' in (ui/'app.js').read_text(encoding='utf-8')
     assert 'lumenClient.ready()' in (ui/'app.js').read_text(encoding='utf-8')
     assert 'createTask' in (ui/'workspace.js').read_text(encoding='utf-8')
 

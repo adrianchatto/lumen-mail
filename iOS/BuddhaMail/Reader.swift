@@ -107,6 +107,7 @@ struct ReaderView:View {
                         }
                         if !m.partial, let html = m.htmlBody {
                             HTMLMessageBody(
+                                messageID: m.id,
                                 html: html,
                                 inlineImages: m.inlineImages,
                                 plain: m.body,

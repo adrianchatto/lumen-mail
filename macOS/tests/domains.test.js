@@ -47,6 +47,45 @@ test('historical known domains are separate from manual decisions', () => {
   assert.deepEqual(gate.domains(state, 'declined'), []);
 });
 
+
+test('undoing a choice for familiar mail revokes remote approval across devices and keeps local routing', () => {
+  const row = message('sender@familiar.test');
+  const origin = { rows: [row] };
+  const receiver = { rows: [row] };
+  gate.initialize(origin);
+  gate.initialize(receiver);
+  assert.equal(gate.status(origin, row), 'allowed');
+  assert.equal(gate.choice(origin, row), 'pending');
+
+  gate.decide(origin, 'familiar.test', 'allowed');
+  const approval = gate.records(origin)[0];
+  gate.merge(receiver, [approval]);
+  assert.equal(gate.choice(receiver, row), 'allowed');
+
+  gate.decide(origin, 'familiar.test', 'pending', {restoreFamiliar: true});
+  const [revocation] = gate.records(origin);
+  assert.equal(revocation.decision, 'pending');
+  assert.deepEqual(Object.keys(revocation), ['host', 'decision', 'ms', 'id']);
+  const reopened = JSON.parse(JSON.stringify(origin));
+  assert.equal(gate.merge(reopened, [approval, revocation]), false);
+  assert.equal(gate.status(reopened, row), 'allowed');
+  assert.equal(gate.choice(reopened, row), 'pending');
+  assert.equal(gate.choice(reopened, message(row.fromAddr, 'Archive')), 'pending');
+
+  assert.equal(gate.merge(receiver, [revocation]), true);
+  assert.equal(gate.status(receiver, row), 'pending');
+  assert.equal(gate.choice(receiver, row), 'pending');
+
+  const winning = {...revocation, ms: revocation.ms + 1, id: 'a'.repeat(32)};
+  assert.equal(gate.merge(reopened, [winning]), true);
+  assert.equal(gate.status(reopened, row), 'pending');
+  assert.deepEqual(reopened.domainReview.restoredFamiliar, {});
+
+  gate.decide(origin, 'familiar.test', 'declined');
+  assert.equal(gate.status(origin, row), 'declined');
+  assert.deepEqual(origin.domainReview.restoredFamiliar, {});
+});
+
 test('fresh install seeds initial Inbox page; subsequent new domains require review', () => {
   const state = { rows: [] };
   gate.initialize(state);
@@ -193,7 +232,7 @@ function senderScheduler(respond) {
       timers.set(++sequence,{callback,delay});return sequence;
     },clearTimeout:id=>timers.delete(id),
     api:(action,data)=>{requests.push({action,data});return respond(data)},
-    zen:{reviewBatch:()=>[],releaseApproved:()=>{}},render:changed=>renders.push(changed),
+    mailReader:{policyChanged:()=>{}},zen:{reviewBatch:()=>[],releaseApproved:()=>{}},render:changed=>renders.push(changed),
     save:()=>{saves++},$:()=>({hidden:true})
   });
   const run=code=>runInContext(code,scope);

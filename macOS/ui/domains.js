@@ -41,6 +41,9 @@
     const review = state.domainReview;
     if (!review.decisions || typeof review.decisions !== 'object') review.decisions = {};
     if (!review.known || typeof review.known !== 'object') review.known = {};
+    if (!review.restoredFamiliar || typeof review.restoredFamiliar !== 'object' || Array.isArray(review.restoredFamiliar)) {
+      review.restoredFamiliar = {};
+    }
     if (!review.cursor || typeof review.cursor !== 'object') review.cursor = { valid: '', uid: 0 };
     review.account = owner;
     if (review.version !== 2 || !review.records || typeof review.records !== 'object' || Array.isArray(review.records)) {
@@ -134,8 +137,21 @@
     const host = domain(message);
     if (!host || isOwn(state, message)) return 'allowed';
     const review = ensure(state);
-    if (Object.hasOwn(review.decisions, host)) return review.decisions[host];
-    return Object.hasOwn(review.known, host) ? 'allowed' : 'pending';
+    if (familiar(state, host)) return 'allowed';
+    return choice(state, message);
+  }
+
+  function choice(state, message) {
+    const host = domain(message);
+    const decisions = ensure(state).decisions;
+    return host && Object.hasOwn(decisions, host) ? decisions[host] : 'pending';
+  }
+
+  function familiar(state, host) {
+    const review = ensure(state);
+    return Object.hasOwn(review.known, host) && (!Object.hasOwn(review.decisions, host) ||
+      (review.decisions[host] === 'pending' && Object.hasOwn(review.restoredFamiliar, host) &&
+        review.restoredFamiliar[host] === review.records[host]?.id));
   }
 
   function normalizeDomain(value) {
@@ -143,13 +159,18 @@
     return domainFromAddress('x@' + value);
   }
 
-  function decide(state, value, decision) {
+  function decide(state, value, decision, {restoreFamiliar = false} = {}) {
     const review = initialize(state);
     const host = normalizeDomain(value);
     if (!host || !['allowed', 'declined', 'pending'].includes(decision)) return false;
     const ms = Math.max(Date.now(), (review.records[host]?.ms || 0) + 1);
     review.records[host] = {host,decision,ms,id:crypto.randomUUID().replaceAll('-','')};
     review.decisions[host] = decision;
+    delete review.restoredFamiliar[host];
+    if (decision === 'pending' && restoreFamiliar && Object.hasOwn(review.known, host)) {
+      // Tie the local Inbox exception to this revocation. It is never sent to iCloud.
+      review.restoredFamiliar[host] = review.records[host].id;
+    }
     return true;
   }
 
@@ -180,6 +201,7 @@
       const {host,decision,ms,id} = item;
       review.records[host] = {host,decision,ms,id};
       review.decisions[host] = decision;
+      delete review.restoredFamiliar[host];
       changed = true;
     }
     return changed;
@@ -190,7 +212,7 @@
     return Object.keys(decisions).filter(host => Object.hasOwn(decisions, host) && decisions[host] === decision).sort();
   }
 
-  const api = { domain, initialize, ingest, status, decide, domains, records, merge };
+  const api = { domain, initialize, ingest, status, choice, familiar, decide, domains, records, merge };
   root.domainGate = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

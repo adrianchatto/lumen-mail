@@ -28,11 +28,14 @@ class Native:
         done = threading.Event()
         result = []
         def invoke():
+            focus = self.window.get_focus()
             try:
                 result.append(callback())
             except Exception as error:
                 result.append(error)
             finally:
+                if focus is not None and focus.get_mapped():
+                    focus.grab_focus()
                 done.set()
             return False
         GLib.idle_add(invoke)
@@ -67,8 +70,9 @@ class Native:
     def save_file(self, filename, data):
         return self.on_main(lambda: self._save_file(filename, data))
 
-    def _save_file(self, filename, data):
-        dialog = Gtk.FileChooserDialog(title='Save attachment', transient_for=self.window, action=Gtk.FileChooserAction.SAVE)
+    def _save_file(self, filename, data, parent=None):
+        dialog = Gtk.FileChooserDialog(title='Save attachment', transient_for=parent or self.window,
+                                       modal=True, action=Gtk.FileChooserAction.SAVE)
         dialog.add_buttons('Cancel', Gtk.ResponseType.CANCEL, 'Save', Gtk.ResponseType.ACCEPT)
         dialog.set_do_overwrite_confirmation(True)
         dialog.set_current_name(os.path.basename(filename) or 'attachment')
@@ -122,8 +126,27 @@ class Native:
             dialog.show_all()
             dialog.run()
             return True
-        except GLib.Error as error:
-            raise RuntimeError('Unable to preview this file. Try Save As instead.') from error
+        except (GLib.Error, RuntimeError) as error:
+            if mime != 'application/pdf':
+                raise RuntimeError('Unable to preview this file. Try Save As instead.') from error
+            detail = str(error) if isinstance(error, RuntimeError) else 'This PDF could not be opened in the preview.'
+        finally:
+            dialog.destroy()
+        return self._pdf_fallback(filename, data, detail)
+
+    def _pdf_fallback(self, filename, data, detail):
+        dialog = Gtk.MessageDialog(transient_for=self.window, modal=True, destroy_with_parent=True,
+                                   message_type=Gtk.MessageType.INFO, buttons=Gtk.ButtonsType.NONE,
+                                   text='PDF preview unavailable')
+        dialog.format_secondary_text(detail)
+        dialog.add_button('Close', Gtk.ResponseType.CLOSE)
+        dialog.add_button('Save As…', Gtk.ResponseType.ACCEPT)
+        dialog.set_default_response(Gtk.ResponseType.CLOSE)
+        try:
+            while dialog.run() == Gtk.ResponseType.ACCEPT:
+                if self._save_file(filename, data, dialog):
+                    return True
+            return False
         finally:
             dialog.destroy()
 
@@ -134,7 +157,7 @@ class Native:
             gi.require_foreign('cairo')
             from gi.repository import Poppler
         except (ImportError, ValueError) as error:
-            raise RuntimeError('PDF preview requires gir1.2-poppler-0.18 and python3-gi-cairo. Use Save As for now.') from error
+            raise RuntimeError('Install gir1.2-poppler-0.18 and python3-gi-cairo to preview PDFs. You can save this attachment now.') from error
         document = Poppler.Document.new_from_bytes(GLib.Bytes.new(data), None)
         count = document.get_n_pages()
         if count < 1:
@@ -195,7 +218,8 @@ class Native:
         return self.on_main(lambda: self._pick_files(pin))
 
     def _pick_files(self, pin):
-        dialog = Gtk.FileChooserDialog(title='Pin files' if pin else 'Attach files', transient_for=self.window, action=Gtk.FileChooserAction.OPEN)
+        dialog = Gtk.FileChooserDialog(title='Pin files' if pin else 'Attach files', transient_for=self.window,
+                                       modal=True, action=Gtk.FileChooserAction.OPEN)
         dialog.set_select_multiple(True)
         dialog.add_buttons('Cancel', Gtk.ResponseType.CANCEL, 'Open', Gtk.ResponseType.ACCEPT)
         paths = dialog.get_filenames() if dialog.run() == Gtk.ResponseType.ACCEPT else []

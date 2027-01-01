@@ -222,8 +222,8 @@ extension App {
         const hit=op=>document.querySelector('[data-do="'+op+'"]').click();
         ok(loaded&&shown.length===7,'Boot');ok(document.querySelectorAll('.group').length===3,'Smart groups');
         hit('all');ok(!state.smart,'All mail');hit('smart');hit('filter');hit('filter-Unread');ok(shown.length===4,'Unread filter');hit('filter-All');
-        hit('pin');ok(isPin(current()),'Pin');hit('nav-Pins');ok(shown.length===1,'Pinned view');hit('nav-Inbox');hit('pin');
-        hit('snooze');hit('later-1');ok(shown.length===7&&$('toast').textContent.includes('Reconnect'),'Disconnected snooze blocked');
+        hit('mailMore');hit('pin');ok(isPin(current()),'Pin');hit('nav-Pins');ok(shown.length===1,'Pinned view');hit('nav-Inbox');hit('mailMore');hit('pin');
+        hit('mailMore');hit('snooze');hit('later-1');ok(shown.length===7&&$('toast').textContent.includes('Reconnect'),'Disconnected snooze blocked');
         const originalApi=api;
         api=async(action,p)=>{
           if(action==='batch'&&p.op==='snooze'){
@@ -234,15 +234,15 @@ extension App {
         };
         const toSnooze=current();
         toSnooze.uid=55;toSnooze.valid='42';selected=key(toSnooze);connected=true;
-        hit('snooze');await run('later-1');ok(shown.length===6&&sleepy(toSnooze),'Snooze');
+        await run('later-1');ok(shown.length===6&&sleepy(toSnooze),'Snooze');
         hit('nav-Snoozed');await run('snooze');ok(!sleepy(toSnooze),'Unsnooze');
         api=originalApi;connected=false;hit('nav-Inbox');
         hit('archive');ok(!$('overlay').hidden&&shown.length===7,'Disconnected archive blocked');hit('close');
         $('search').value='Marcus';$('search').dispatchEvent(new Event('input'));ok(shown.length===1&&current().name==='Marcus Tan','Search');hit('nav-Inbox');
         const start=()=>{const r=document.querySelector('.row').getBoundingClientRect();trackpad('begin',r.left+67,r.top+32)};
         const swipe=async(dx,dy=0,phase='end')=>{start();trackpad('move',dx,dy);trackpad(phase);await new Promise(done=>setTimeout(done,300))};
-        ok(preference('left')==='archive'&&preference('right')==='trash','Default swipes');
-        await swipe(-120);ok(!$('overlay').hidden&&shown.length===7,'Offline action gated');hit('close');
+        ok(preference('left')==='trash'&&preference('right')==='archive','Default swipes');
+        await swipe(120);ok(!$('overlay').hidden&&shown.length===7,'Offline action gated');hit('close');
         hit('settings');$('swipe-right').value='pin';$('swipe-left').value='off';hit('applySettings');
         await new Promise(done=>setTimeout(done,100));ok($('overlay').hidden&&preference('right')==='pin','Apply settings');
         await swipe(118,160);await swipe(38);await swipe(120,0,'cancel');
@@ -254,7 +254,7 @@ extension App {
         const mouse=(t,x)=>row.dispatchEvent(new PointerEvent(t,{buttons:1,button:0,clientX:x,bubbles:true,isPrimary:true,pointerId:123}));
         mouse('pointerdown',100);mouse('pointerup',228);await new Promise(done=>setTimeout(done,300));ok(!isPin(current()),'Mouse drag unpins');
         hit('settings');hit('resetSwipes');hit('applySettings');await new Promise(done=>setTimeout(done,100));
-        ok(preference('left')==='archive'&&preference('right')==='trash','Restore defaults');
+        ok(preference('left')==='trash'&&preference('right')==='archive','Restore defaults');
         hit('settings');$('theme-choice').value='dark';$('mark-read-archive').checked=false;hit('applySettings');await new Promise(done=>setTimeout(done,100));
         ok(document.documentElement.dataset.theme==='dark'&&state.theme==='dark'&&state.markReadOnArchive===false,'Theme and archive preference');
         hit('settings');$('theme-choice').value='system';$('mark-read-archive').checked=true;hit('applySettings');await new Promise(done=>setTimeout(done,100));
@@ -291,13 +291,22 @@ extension App {
         selectRows()[0].querySelector('.av').dispatchEvent(new DragEvent('dragstart',{dataTransfer,bubbles:true}));
         custom.dispatchEvent(new DragEvent('drop',{dataTransfer,bubbles:true}));
         ok(shown.length===6,'Drop onto a custom folder');undoMove();
-        moves.length=0;await swipe(-120);await swipe(115);await flushMoves();
+        moves.length=0;
+        await swipe(120);
+        ok(shown.length===6&&$('undoBar').textContent.includes('Archive')&&moves.length===0,'Right swipe queues an archive');
+        await swipe(-115);
+        ok(shown.length===6&&document.querySelector('[data-do=confirmSwipeTrash]'),'Left swipe requires confirmation');
+        hit('close');ok(shown.length===6,'Cancelling a Trash swipe keeps the message');
+        await swipe(-115);hit('confirmSwipeTrash');
+        ok(shown.length===5&&$('undoBar').textContent.includes('Trash'),'Confirmed Trash has Undo');
+        hit('undoMove');ok(shown.length===6&&$('undoBar').textContent.includes('Archive'),'Undo restores the swiped message');
+        await swipe(-115);hit('confirmSwipeTrash');await flushMoves();
         ok(moves.length===2&&moves[0].target==='Archive'&&moves[0].markRead&&moves[0].items[0].uid===55&&moves[1].target==='Trash'&&!moves[1].markRead&&moves[1].items[0].uid===56&&shown.length===5,'Directional moves');
         failSecond=true;const survivors=shown.slice(0,2);
         await performMail(survivors,'archive');await flushMoves();
         ok(shown.length===4&&!shown.includes(survivors[0])&&shown.includes(survivors[1]),'Partial failure rollback');
-        hit('Tasks');await new Promise(done=>setTimeout(done,60));ok($('organizer').textContent.includes('Offline reminder'),'Reminders view');
-        hit('Notes');await new Promise(done=>setTimeout(done,60));ok($('organizer').textContent.includes('Plan'),'Notes view');const orgClick=op=>document.querySelector('[data-org="'+op+'"]').click();
+        hit('tools');hit('Tasks');await new Promise(done=>setTimeout(done,60));ok($('organizer').textContent.includes('Offline reminder'),'Reminders view');
+        hit('tools');hit('Notes');await new Promise(done=>setTimeout(done,60));ok($('organizer').textContent.includes('Plan'),'Notes view');const orgClick=op=>document.querySelector('[data-org="'+op+'"]').click();
         const tick=()=>new Promise(done=>setTimeout(done,45));
         orgClick('edit');await tick();ok(document.querySelector('.orgOriginal').innerText.includes('Line 2')&&!document.querySelector('.orgOriginal img'),'Plain text note');
         document.querySelector('.orgForm textarea').value='New line';document.querySelector('.orgSave').click();await tick();
@@ -307,7 +316,7 @@ extension App {
         ok(!taskForm.hidden&&taskForm.elements.title.value===current().subject,'Reminder linked from email');
         taskForm.elements.due.value='2028-01-03T11:45';taskForm.querySelector('.orgSave').click();await tick();
         ok(orgWrites.at(-1)?.op==='task.create'&&orgWrites.at(-1).due.endsWith(':00Z')&&orgWrites.at(-1).context.includes(current().fromAddr),'Reminder with due date and source');
-        orgClick('edit');document.querySelector('.orgForm input').value='Updated';document.querySelector('.orgSave').click();await tick();
+        orgClick('edit');document.querySelector('.orgForm [name=title]').value='Updated';document.querySelector('.orgSave').click();await tick();
         ok(orgWrites.at(-1)?.op==='task.update'&&!('due' in orgWrites.at(-1)),'Edit preserves reminder alerts');
         orgClick('complete');await tick();ok(orgWrites.at(-1)?.op==='task.complete','Complete reminder');
         hit('Mail');hit('mailMore');hit('createNote');await tick();
@@ -318,13 +327,13 @@ extension App {
         hit('compose');ok($('from').options.length===2,'Alias menu');
         $('from').value='other@example.org';ok(draftData().fromAddress==='other@example.org','Selected From');
         hit('closeDraft');
-        hit('replyAll');ok($('to').value==='person0@example.org'&&$('cc').value==='test@example.org'&&$('subject').value.startsWith('Re: '),'Reply all');
-        ok($('reader').hidden&&$('composer').clientHeight===innerHeight&&!document.body.classList.contains('wide'),'Full pane reply');
+        hit('mailMore');hit('replyAll');ok($('to').value==='person0@example.org'&&$('cc').value==='test@example.org'&&$('subject').value.startsWith('Re: '),'Reply all');
+        ok($('reader').hidden&&$('composer').clientHeight>innerHeight*.8&&!document.body.classList.contains('wide'),'Full pane reply');
         ok(outgoingBody(draftData()).includes('Thursday morning'),'Includes quoted reply');hit('quoteToggle');ok(!$('quotedText').hidden,'View original');
         $('includeQuote').checked=false;ok(!outgoingBody(draftData()).includes('Thursday morning'),'Exclude quote');
         $('body').value='Looking forward to it!';hit('closeDraft');hit('nav-Drafts');ok(shown.length===1,'Draft saved');hit('edit');ok($('body').value==='Looking forward to it!','Reopen');
         hit('discard');document.querySelector('[data-do^="discardYes-"]').click();ok(state.drafts.length===0,'Discard');
-        hit('nav-Inbox');hit('compose');ok(!$('composer').hidden&&$('to').value==='','New message');ok(document.body.classList.contains('wide')&&$('composer').offsetWidth>innerWidth*.75,'Expanded compose');hit('closeDraft');hit('forward');ok(outgoingBody(draftData()).includes('Forwarded message'),'Forward');
+        hit('nav-Inbox');hit('compose');ok(!$('composer').hidden&&$('to').value==='','New message');ok(document.body.classList.contains('wide')&&$('composer').offsetWidth>innerWidth*.75,'Expanded compose');hit('closeDraft');hit('mailMore');hit('forward');ok(outgoingBody(draftData()).includes('Forwarded message'),'Forward');
         hit('closeDraft');hit('reply');$('toast').hidden=true;
         hit('expand');ok(state.wideEditor&&document.body.classList.contains('wide'),'Wide toggle');hit('expand');
         ok(!state.wideEditor,'Remember pane');hit('quoteToggle');
@@ -343,7 +352,7 @@ extension App {
                         self.capture("reply"){
                             self.web.evaluateJavaScript("finish();compose();editorSize(true)") {_,_ in self.capture("compose"){
                                 self.web.evaluateJavaScript("finish();settings()"){_,_ in self.capture("settings"){
-                                    self.web.evaluateJavaScript("$('overlay').hidden=true; startSwipe(document.querySelector('.row'),'pad');updateSwipe(-115,0,'pad')"){_,_ in
+                                    self.web.evaluateJavaScript("closeDialog(true); startSwipe(document.querySelector('.row'),'pad');updateSwipe(-115,0,'pad')"){_,_ in
                                         DispatchQueue.main.asyncAfter(deadline:.now()+0.25){self.capture("swipe"){self.testDomains()}}
                                     }
                                 }}
@@ -382,12 +391,18 @@ extension App {
         navigate('Unread');ok(shown.length===1,'Quick views respect review');
         navigate('Review');ok(shown.length===3&&document.querySelectorAll('.domain-group').length===2,'Grouped review');
         ok(document.querySelector('.sender-review strong').textContent==='studio-mail.test','Shows real sender domain');
-        click('[data-domain="studio-mail.test"][data-decision=allowed]');await settle();
+        const allow=selector=>{
+          click(selector);
+          const disclosure=$('overlay').textContent;
+          ok(disclosure.includes('remote images')&&disclosure.includes('opened the message')&&disclosure.includes('iCloud Mail'),'Disclose tracking, domain scope and sync before Allow');
+          click('[data-do=confirmDomain]');
+        };
+        allow('[data-domain="studio-mail.test"][data-decision=allowed]');await settle();
         ok(shown.length===1&&current()===c,'One decision covers held mail from both senders');
         click('[data-decision=declined]');await settle();
         ok(shown.length===0&&state.rows.length===4,'Decline keeps mail recoverable');
         navigate('Declined');ok(current()===c,'Declined view');
-        click('.sender-review [data-decision=allowed]');await settle();ok(!shown.length,'Allow again');
+        allow('.sender-review [data-decision=allowed]');await settle();ok(!shown.length,'Allow again');
         click('[data-do=undoDomain]');await settle();ok(current()===c,'Undo decision');
         navigate('Inbox');ok(shown.length===3,'Accepted mail visible');
         const later=specimen('updates@another.test',10);
@@ -426,7 +441,7 @@ extension App {
         offline=true;transportOffline=true;
         await applyDomain(event.host,'pending');await settle();
         const local=state.domainReview.records[event.host];
-        ok(local.decision==='pending'&&syncCalls===3&&!domainSyncError,'Offline review saved; first failed sync stays quiet');
+        ok(local.decision==='pending'&&syncCalls===3&&domainSyncError==='network','Offline choice saved and immediate sync reports the failure');
         transportOffline=false;
         shared=[{...event,ms:local.ms-1,id:'2'.repeat(32)}];
         // QA windows may be behind another app. Model an online foreground
@@ -440,11 +455,13 @@ extension App {
         await syncDomains();ok(!domainSyncError&&!offline,'First sender failure stays quiet');
         await syncDomains();ok(!domainSyncError&&!offline,'Second sender failure stays quiet');
         await syncDomains();
-        ok(!offline&&domainSyncError==='network'&&!!document.querySelector('#notice [data-do=retryDomainSync]'),
-           'Third sender failure shows Retry without disabling the Inbox');
+        ok(!offline&&!domainSyncError&&domainFailures===3,'Repeated background sender failures keep the Inbox online');
+        settings();click('[data-do=manageDomains]');
+        ok($('overlay').textContent.includes('retry automatically'),'Background failures are visible in the sender manager');
         transportOffline=false;
-        click('#notice [data-do=retryDomainSync]');await settle();
-        ok(!domainSyncError&&!offline&&syncCalls===8,'Retry clears the separate sender sync warning');
+        click('#overlay [data-do=retryDomainSync]');await settle();
+        ok(!domainSyncError&&!offline&&domainFailures===0&&syncCalls===8,'Retry clears the separate sender sync warning');
+        closeDialog(true);
         connected=false;resetDomainSession();api=saveAPI;
         navigate('Review');$('toast').hidden=true;
         return 'Sender review, cross-device changes, read filters, offline retry and local persistence passed';
@@ -573,7 +590,7 @@ extension App {
         const pause=()=>new Promise(resolve=>setTimeout(resolve,50));
         const wait=async(test,why)=>{const until=performance.now()+4500;do{if(test())return;await pause()}while(performance.now()<until);throw Error(why)};
         const hit=op=>{const button=document.querySelector('[data-do="'+op+'"]');ok(button,op);button.click()};
-        const sample={fromAddr:state.rows.find(row=>domainGate.status(state,row)==='allowed')?.fromAddr||'first@example.org',name:'Synthetic sender',subject:'Synthetic receipt',box:'Inbox',valid:'56',date:Date.now(),to:[],cc:[],files:[],links:[]};
+        const sample={fromAddr:'reader@formatted.test',name:'Synthetic sender',subject:'Synthetic receipt',box:'Archive',valid:'56',date:Date.now(),to:[],cc:[],files:[],links:[]};
         const m={...sample,uid:501,id:'formatted-fixture',read:false,flagged:false,partial:true,htmlAvailable:true,body:'Synthetic plain text'};
         const other={...sample,uid:502,id:'plain-fixture',read:true,partial:false,htmlAvailable:false,body:'Separate plain message'};
         const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGN4mm4EAAOzAX84CMP0AAAAAElFTkSuQmCC';
@@ -588,9 +605,9 @@ extension App {
           if(action==='mailImages')return [png];
           throw Error('Unexpected bridge request '+action)
         };
-        connected=false;offline=false;busy=false;box='Inbox';filter='All';
+        connected=false;offline=false;busy=false;box='Archive';filter='All';
         const senderHost=domainGate.domain(m);
-        state.domainReview.decisions[senderHost]='pending';
+        state.domainReview.known[senderHost]=true;
         state.rows=[m,other];selected=key(m);connected=true;liveMailReady=true;render();
         const frame=()=>$('mail-content');
         const doc=()=>frame()?.contentDocument;
@@ -601,7 +618,7 @@ extension App {
         const widths=[frame().clientWidth,doc().documentElement.clientWidth,doc().querySelector('table').getBoundingClientRect().width,$('reader').clientWidth];
         ok(widths[0]<640&&widths[2]<=widths[0],'Narrow receipt table '+widths);
         ok(doc().defaultView.getComputedStyle(doc().querySelector('.receipt')).color==='rgb(12, 34, 56)','Message stylesheet');
-        ok(!image().hasAttribute('src')&&!calls.includes('mailImages'),'No automatic remote image request');
+        ok(!image().hasAttribute('src')&&!calls.includes('mailImages'),'Familiar sender never loads remote images automatically');
         await wait(()=>doc().querySelector('[data-mail-cid]').naturalWidth===1,'Embedded CID data image');
         const external=doc().createElement('img');
         doc().body.append(external);
@@ -620,11 +637,14 @@ extension App {
         ok(!frame()&&document.querySelector('.message').textContent==='Separate plain message','Plain-only message');
         select(key(m));await wait(ready,'Return to formatted message');
         ok(!image().hasAttribute('src')&&calls.filter(op=>op==='mailImages').length===1,'Selection resets remote image permission');
-        state.domainReview.decisions[senderHost]='allowed';render();
+        domainGate.decide(state,senderHost,'allowed');render();
         await wait(()=>image()?.src?.startsWith('data:image/png'),'Approved sender images load automatically');
         ok(calls.filter(op=>op==='mailImages').length===2,'Domain approval refreshes the open message and fetches existing images');
-        state.domainReview.decisions[senderHost]='declined';render();
-        await wait(()=>image()&&!image().hasAttribute('src'),'Declining a sender removes previously approved remote images');
+        offline=true;render();
+        await wait(()=>image()&&!image().hasAttribute('src'),'Offline Archive clears remote images');
+        ok(calls.filter(op=>op==='mailImages').length===2,'Approved Archive makes no offline request');
+        offline=false;domainGate.decide(state,senderHost,'declined');render();
+        await wait(()=>image()&&!image().hasAttribute('src'),'Declining a sender prevents previously approved remote images');
         ok(!document.querySelector('[data-do="mailImages"]'),'Declined sender cannot manually load remote images');
         let pageCalls=0;
         api=async(action)=>{if(action==='page')pageCalls++;throw Error('Mock refresh failure')};

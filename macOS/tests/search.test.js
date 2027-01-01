@@ -19,9 +19,10 @@ function mailbox(respond){
  let timerId=0;
  const element=id=>{
   if(!elements.has(id))elements.set(id,{
-   value:'',hidden:true,innerHTML:'',children:[],listeners:{},classList:{add(){},toggle(){},remove(){}},
+   value:'',hidden:true,innerHTML:'',children:[],listeners:{},dataset:{},classList:{add(){},toggle(){},remove(){},contains(){return false}},
    addEventListener(type,listener){this.listeners[type]=listener},
    insertAdjacentHTML(_position,html){this.innerHTML+=html},
+   setAttribute(){},querySelector:()=>null,
    querySelectorAll:()=>[]
   });
   return elements.get(id);
@@ -39,6 +40,8 @@ function mailbox(respond){
  };
  const context=createContext({
   window,
+  MutationObserver:class {observe(){}},
+  matchMedia:()=>({matches:false}),
   document:{
    body:element('body'),getElementById:element,querySelector:element,querySelectorAll:()=>[],
    addEventListener(){}

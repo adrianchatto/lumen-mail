@@ -1,13 +1,11 @@
 const mailReader = (() => {
  const formats = new Map(), pending = new Set(), failures = new Map();
- let active = '', plain = false, images = null, loading = false, imageError = false, autoTried = false, lastPolicy = null;
+ let active = '', plain = false, images = null, loading = false, imageError = false, autoTried = false;
+ let lastPolicy = null, lastOnline = null, imageEpoch = 0;
  const id = m => domainEpoch + '/' + key(m) + '/' + (m.valid ?? '');
- const senderDecision = m => {
-  const host = m && domainGate.domain(m);
-  if (!host) return 'unapproved';
-  if (m.box === 'Inbox') return domainGate.status(state, m);
-  return state.domainReview?.decisions?.[host] || 'unapproved';
- };
+ const isActive = m => m && active === id(m) && current() && active === id(current());
+ const online = () => connected && liveMailReady && !offline &&
+  window.navigator?.onLine !== false && window.lumenClient?.remoteImages !== false;
  const opening = m => connected && m.uid && (m.partial || m.htmlAvailable !== false) &&
   !formats.has(id(m)) && ((liveMailReady && !offline) || searchSession()?.pages.get(m.box)?.rows?.includes(m));
 
@@ -16,12 +14,32 @@ const mailReader = (() => {
   if (active === next) return;
   active = next;
   plain = false;
+  clearImages();
+  lastPolicy = lastOnline = null;
+  failures.delete(next);
+ }
+
+ function clearImages() {
+  imageEpoch++;
   images = null;
   loading = false;
   imageError = false;
   autoTried = false;
-  lastPolicy = null;
-  failures.delete(next);
+ }
+
+ function refreshPolicy(m) {
+  const choice = domainGate.choice(state, m);
+  const ready = online();
+  if (lastPolicy === choice && lastOnline === ready) return false;
+  lastPolicy = choice;
+  lastOnline = ready;
+  clearImages();
+  return true;
+ }
+
+ function policyChanged() {
+  const m = current();
+  if (isActive(m) && refreshPolicy(m)) reader();
  }
 
  async function open(m) {
@@ -57,18 +75,10 @@ const mailReader = (() => {
    : m.partial
     ? '<div class="source">' + (opening(m) ? 'Loading the full message…' : 'This saved copy is incomplete. ' + action('account', 'Connect to load the rest')) + '</div>'
     : '';
-  const policy = senderDecision(m);
-  if (active === id(m) && lastPolicy !== policy) {
-   images = null;
-   loading = false;
-   imageError = false;
-   autoTried = false;
-   lastPolicy = policy;
-  }
-  const approved = policy === 'allowed';
-  const declined = policy === 'declined';
-  const canLoad = show && !declined && window.lumenClient?.remoteImages !== false && format.remote.length && !images && !loading && !imageError;
-  const remote = canLoad && !approved ? '<button class="stroke" data-do="mailImages" title="Loading images may tell the sender you opened this message">Load remote images</button>' : '';
+  refreshPolicy(m);
+  const canLoad = show && lastOnline && lastPolicy !== 'declined' && format.remote.length && !images && !loading;
+  const remote = canLoad && (lastPolicy !== 'allowed' || imageError)
+   ? '<button class="stroke" data-do="mailImages" title="Loading images may tell the sender you opened this message">Load remote images</button>' : '';
   const controls = format ? '<div class="format-controls">' +
    action('mailFormat', plain ? 'Show formatted' : 'Show plain text', 'stroke') + remote +
    (show && (loading || imageError) ? '<span role="status">' + (loading ? 'Loading images…' : 'Some remote images could not be loaded.') + '</span>' : '') +
@@ -82,16 +92,22 @@ const mailReader = (() => {
   const identity = id(m);
   const frame = $('mail-content');
   const format = formats.get(identity);
-  const approved = senderDecision(m) === 'allowed';
-  if (approved && format?.remote.length && !images && !loading && !autoTried && !plain) {
+  refreshPolicy(m);
+  if (lastOnline && lastPolicy === 'allowed' && format?.remote.length && !images && !loading && !autoTried && !plain) {
    autoTried = true;
-   queueMicrotask(() => handle('mailImages', m));
+   const ticket = imageEpoch;
+   queueMicrotask(() => {
+    if (ticket !== imageEpoch) return;
+    autoTried = false;
+    handle('mailImages', m, true);
+   });
   }
   if (opening(m) && !failures.has(identity)) open(m);
   if (!frame || !format) return;
   frame.addEventListener('load', () => {
    const doc = frame.contentDocument;
-   if (!doc?.querySelector('meta[data-mail-content]') || !frame.isConnected) return;
+   if (!doc?.querySelector('meta[data-mail-content]') || !frame.isConnected || !isActive(m)) return;
+   if (refreshPolicy(m)) { reader(); return; }
    const css = doc.createElement('style');
    css.textContent = format.css;
    doc.head.append(css);
@@ -140,30 +156,43 @@ const mailReader = (() => {
    '<body><div id="mail-layout">' + format.body + '</div></body></html>';
  }
 
- async function handle(op, m) {
+ function currentRequest(m, ticket) {
+  if (!isActive(m)) return false;
+  if (refreshPolicy(m)) { reader(); return false; }
+  return ticket === imageEpoch && loading;
+ }
+
+ async function handle(op, m, automatic = false) {
+  if (!isActive(m)) return;
   const identity = id(m);
   if (op === 'mailFormat') { plain = !plain; reader(); return; }
   if (op === 'retryFormat') { failures.delete(identity); reader(); return; }
   const format = formats.get(identity);
-  if (!format?.remote.length || loading || images || plain) return;
+  refreshPolicy(m);
+  if (!lastOnline || lastPolicy === 'declined' || (automatic && lastPolicy !== 'allowed') ||
+      !format?.remote.length || loading || images || plain) return;
+  const ticket = imageEpoch;
   loading = true;
+  autoTried = true;
   imageError = false;
   reader();
   try {
+   if (!currentRequest(m, ticket)) return;
    const response = await api('mailImages', {urls: format.remote});
-   if (active !== identity || !loading) return;
+   if (!currentRequest(m, ticket)) return;
    images = response;
    imageError = images.some(data => !data);
   } catch {
-   if (active !== identity || !loading) return;
-   imageError = true;
+   if (currentRequest(m, ticket)) imageError = true;
   } finally {
-   if (active === identity && loading) { loading = false; reader(); }
+   if (currentRequest(m, ticket)) { loading = false; reader(); }
   }
  }
 
  window.addEventListener('DOMContentLoaded', () => {
   new ResizeObserver(() => $('mail-content')?.resizeMail?.()).observe($('reader'));
  }, {once: true});
- return {select, markup, mount, handle};
+ window.addEventListener('offline', policyChanged);
+ window.addEventListener('online', policyChanged);
+ return {select, markup, mount, handle, policyChanged};
 })();

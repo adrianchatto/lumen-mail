@@ -1,1 +1,13 @@
-Use case: logo-brand. Create one single original full-bleed square 1024 by 1024 pixel iPhone app icon artwork for Buddha Mail, no words. Use the provided image only as the reference for the identity and happy expression of the Buddha character, translating it into a much simpler flat, bold, highly legible mascot mark. Large joyful Buddha head facing forward, eyes peacefully closed in two bold crescent strokes, round warm honey skin, tiny round dark urna between the eyebrows, rosy cheeks, wide sweet closed smile, elongated ears, a few large blue-charcoal spiral curls and a rounded curl topknot. The head appears to peek out from inside a clean open ivory origami mail envelope with crisp triangular overlapping folds and soft gold shadows, all front-facing and centred. Make the head and envelope one distinctive, integrated silhouette that fills about 80% of the square, with air on all sides so nothing is clipped. Rich saffron-orange background going all the way to every edge with a subtle luminous colour shift to a deeper vermilion orange at the very bottom. A beautifully polished, simple, professional app symbol, confident graphic dark outlines on the face, strong silhouette, broad geometric shapes, clear contrast, very few details, identifiable at 32 pixels. Opaque flat square canvas. Absolutely no rounded outer corners, no outside border, no outer drop shadow, no icon mockup, no white margins, no letters, no extra symbols or text, no scenery or mountains, no body or hands, no texture or extra decorations.
+Buddha Mail launcher icon
+
+The canonical artwork is Brand/icon.svg. It uses the exact three-petal outline
+from macOS/ui/app.js (brandMark) in warm terracotta saffron on a soft ivory tile.
+Keep it simple, centred, legible at 16 and 32 pixels, and free of lettering,
+scenery and baked-in corner masks. Illustrated landscapes belong in deliberate
+empty states, not the persistent app mark.
+
+Render the SVG directly to opaque PNG using an SVG renderer such as librsvg.
+Export at 1024 x 1024 for Brand/icon.png, macOS/ui/icon.png, the iOS AppIcon
+BuddhaMail.png and the iOS BrandMark icon.png. Export desktop/icon.png at
+256 x 256. The iOS app icon must be full bleed and opaque. The system applies
+its own corner shape. BrandMark also uses the tile in the app's rounded view.

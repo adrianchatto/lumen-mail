@@ -218,7 +218,7 @@ final class Window: NSWindow {
         super.sendEvent(event)
     }
 }
-final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithReply, WKNavigationDelegate, NSWindowDelegate {
+final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithReply, WKNavigationDelegate, NSWindowDelegate, NSMenuItemValidation {
     var window: Window!
     var web: WKWebView!
     var user="", pass=""
@@ -260,9 +260,10 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     let reportReady=CommandLine.arguments.dropFirst().first=="--report-ready"
     let reconnectOnLaunch=CommandLine.arguments.contains("--reconnect")
     var qa=false
+    private var mailMenuState=[String:Bool]()
     func menu() {
         let menu=NSMenu();NSApp.mainMenu=menu
-        func section(_ s:String,_ commands:[(String,String,String)]){
+        @discardableResult func section(_ s:String,_ commands:[(String,String,String)]) -> NSMenu {
             let i=menu.addItem(withTitle:s,action:nil,keyEquivalent:"")
             let sub=NSMenu(title:s);i.submenu=sub
             for (title,action,key) in commands {
@@ -270,20 +271,47 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
                 let b=sub.addItem(withTitle:title,action:NSSelectorFromString(action),keyEquivalent:key)
                 if action=="shortcut:" {b.target=self}
             }
+            return sub
         }
         section("Buddha Mail",[("About Buddha Mail","orderFrontStandardAboutPanel:",""),("Settings…","shortcut:",","),("","",""),("Hide Buddha Mail","hide:","h"),("Quit Buddha Mail","terminate:","q")])
-        section("Mail",[("New Message","shortcut:","n"),("Search","shortcut:","k"),("Refresh","shortcut:","r"),("Close","performClose:","w")])
+        let mail=section("Mail",[("New Message","shortcut:","n")])
+        func mailCommand(_ title:String,_ command:String,_ key:String,_ modifiers:NSEvent.ModifierFlags = .command) {
+            let item=mail.addItem(withTitle:title,action:#selector(shortcut(_:)),keyEquivalent:key)
+            item.target=self
+            item.representedObject=command
+            item.keyEquivalentModifierMask=modifiers
+        }
+        mailCommand("Reply","reply","r")
+        mailCommand("Archive","archive","a",[.control,.command])
+        mail.addItem(.separator())
+        mailCommand("Find Mail","k","k")
+        mailCommand("Refresh","r","r",[.shift,.command])
+        mail.addItem(withTitle:"Close",action:NSSelectorFromString("performClose:"),keyEquivalent:"w")
         section("Edit",[("Undo","undo:","z"),("Redo","redo:","Z"),("","",""),("Cut","cut:","x"),("Copy","copy:","c"),("Paste","paste:","v"),("Select All","shortcut:","a"),("Find Mail","shortcut:","f")])
         section("Window",[("Minimise","performMiniaturize:","m"),("Zoom","performZoom:","")])
     }
+    func validateMenuItem(_ item:NSMenuItem) -> Bool {
+        guard item.action == #selector(shortcut(_:)) else {return true}
+        let command=item.representedObject as? String ?? item.keyEquivalent
+        if command=="a" {return NSApp.keyWindow != nil}
+        guard web != nil, window != nil, NSApp.keyWindow === window, window.attachedSheet == nil else {return false}
+        let capability=["f":"find","k":"find","reply":"reply","archive":"archive","r":"refresh"][command]
+        return capability.map {mailMenuState[$0] == true} ?? true
+    }
     @objc func shortcut(_ item:NSMenuItem) {
-        if item.keyEquivalent=="a" {
+        guard validateMenuItem(item) else {return}
+        let command=item.representedObject as? String ?? item.keyEquivalent
+        if command=="a" {
+            if web == nil || NSApp.keyWindow !== window || window.attachedSheet != nil {
+                NSApp.sendAction(NSSelectorFromString("selectAll:"),to:nil,from:item)
+                return
+            }
             web.evaluateJavaScript("window.selectAllMail?.() === true"){ response,_ in
                 if response as? Bool != true { self.web.selectAll(nil) }
             }
             return
         }
-        web.evaluateJavaScript("shortcut('\(item.keyEquivalent)')")
+        web.evaluateJavaScript("shortcut('\(command)')")
     }
     func applicationDidFinishLaunching(_ notification:Notification) {
         #if QA
@@ -341,6 +369,9 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
         return .terminateNow
     }
     func windowShouldClose(_ sender:NSWindow)->Bool {return canClose()}
+    func webView(_ webView:WKWebView,didStartProvisionalNavigation navigation:WKNavigation!) {
+        mailMenuState.removeAll()
+    }
     func webView(_ webView:WKWebView,decidePolicyFor action:WKNavigationAction,decisionHandler:@escaping(WKNavigationActionPolicy)->Void) {
         let main = action.targetFrame?.isMainFrame == true
         let allow = main
@@ -477,6 +508,10 @@ final class App: NSObject, NSApplicationDelegate, WKScriptMessageHandlerWithRepl
     }
     func userContentController(_ c:WKUserContentController,didReceive message:WKScriptMessage,replyHandler reply:@escaping Reply) {
         guard message.frameInfo.isMainFrame, var p=message.body as? Dict,let action=p["action"] as? String else {reply(nil,"Invalid request.");return}
+        if action=="mailMenu" {
+            for capability in ["find","reply","archive","refresh"] {mailMenuState[capability] = p[capability] as? Bool ?? false}
+            reply(true,nil);return
+        }
         #if QA
         if action=="boot" {reply(qaMailbox(),nil);return}
         if action=="save" {reply(true,nil);return}

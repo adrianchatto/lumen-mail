@@ -87,7 +87,7 @@ const zen = (() => {
   const rows=available(),byID=new Map(rows.map(m=>[uid(m),m]));
   const entries=work().tasks.filter(t=>!state.rows.some(m=>uid(m)===t.id&&(sleepy(m)||held(m)||!isAccepted(m)))).map(t=>({...t,m:byID.get(t.id)}));
   entries.sort((a,b)=>(b.priority||0)-(a.priority||0)||a.created-b.created);
-  const extras=rows.filter(m=>!task(m)).sort((a,b)=>score(b)-score(a));
+  const extras=rows.filter(m=>!task(m)&&!work().dismissed?.[uid(m)]).sort((a,b)=>score(b)-score(a));
   function score(m){return (m.desk?8:0)+(isPin(m)?4:0)+(category(m)==='People'?2:0)+(!m.read?1:0)}
   return entries.concat(extras.map(m=>({id:uid(m),subject:title(m),m}))).slice(0,3);
  }
@@ -107,13 +107,17 @@ const zen = (() => {
   if(state.zenPending)upload();
  }
  function sent(d,res){
-  if(on('wait')&&res.sentID&&$('zenTrack')?.checked){
+  if(on('wait')&&res.sentID&&d.followUpRequested===true){
    work().waiting.push({id:res.sentID,subject:d.subject||'(No subject)',due:Date.now()+config().days*86400000});
   }
   if(session&&d.mid&&current()?.mid===d.mid)queueMicrotask(advance);
+  if(d.followUpRequested===true&&(!on('wait')||!res.sentID))return 'Buddha Mail couldn’t add the follow-up.';
  }
- function renderFollowUpOption(){
-  $('zenCompose').innerHTML=on('wait')?'<label><input id="zenTrack" type="checkbox" checked> Remind me in '+config().days+' days if no one replies</label>':'';
+ function renderFollowUpOption(requested=false){
+  const days=config().days;
+  $('zenCompose').innerHTML=on('wait')?'<label><input id="zenTrack" type="checkbox" aria-describedby="zen-follow-up-details"'+
+   (requested?' checked':'')+'> Follow up in '+days+' '+(days===1?'day':'days')+'</label>'+
+   '<p id="zen-follow-up-details">Adds this message to My day on this device. Buddha Mail checks for replies in your inbox and shows due alerts in the app while it’s open, visible and online.</p>':'';
  }
  function snoozed(m,wake){
   if(wake>Date.now()){
@@ -129,11 +133,12 @@ const zen = (() => {
   if(on('desk')&&desk)label+=' · '+desk+' at desk';
   else if(on('wait')&&due)label+=' · '+due+' due';
   else if(on('remember')&&work().tasks.length)label+=' · '+work().tasks.length+' to do';
-  return action('zenHome',label,'nav zenNav','lotus')+(on('focus')||on('timer')?action('zenStart',on('timer')?'Five-minute clear':'One at a time','nav','clock'):'');
+  return action('zenHome',label,'nav zenNav','clock');
  }
- function listBlock(label,items,op,remove){
+ function listBlock(label,items,op,{remove,removeLabel='Done',canRemove=()=>true}={}){
   if(!items.length)return '';
-  return '<h3>'+label+'</h3>'+items.map((item,i)=>'<div class="zenItem"><button data-do="'+op+'" data-index="'+i+'" '+(item.disabled?'disabled':'')+'><strong>'+esc(item.note||item.subject||'New message')+'</strong><small>'+esc(item.caption||'')+'</small></button>'+(remove?'<button data-do="'+remove+'" data-index="'+i+'">Done</button>':'')+'</div>').join('');
+  return '<h3>'+label+'</h3>'+items.map((item,i)=>'<div class="zenItem"><button data-do="'+op+'" data-index="'+i+'" '+(item.disabled?'disabled':'')+'><strong>'+esc(item.note||item.subject||'New message')+'</strong><small>'+esc(item.caption||'')+'</small></button>'+
+   (remove&&canRemove(item)?'<button data-do="'+remove+'" data-index="'+i+'" aria-label="'+esc(removeLabel+' · '+(item.subject||'message'))+'">'+removeLabel+'</button>':'')+'</div>').join('');
  }
  let lists={};
  function home(summary=''){
@@ -141,14 +146,17 @@ const zen = (() => {
   const w=work(),rows=available(),due=w.waiting.filter(t=>t.due<=Date.now()).length;
   lists={zenToday:today(),zenTask:w.tasks.slice(),zenDraft:state.drafts.slice(),zenWait:w.waiting.slice().sort((a,b)=>a.due-b.due),zenDesk:rows.filter(m=>m.desk)};
   let content='<div class="flex"><strong class="settingsTitle">'+(summary?'A moment to pause':'My day')+'</strong><div class="space"></div>'+button('close','x','Close')+'</div>';
-  if(on('art'))content+='<img class="zenArt" src="'+(summary?'bonsai':'tea')+'.png" alt="'+(summary?'Buddha waters a bonsai tree':'Buddha takes a tea break')+'">';
+  if(on('art')&&(summary||!rows.length&&!w.tasks.length&&!w.waiting.length&&!state.drafts.length)){
+   content+='<img class="zenArt" src="'+(summary?'bonsai':'tea')+'.png" alt="">';
+  }
   if(summary)content+='<p role="status">'+esc(summary)+'</p>';
-  if(on('focus')||on('timer'))content+='<div class="flex zenLaunch">'+(on('focus')?action('zenFocus','One at a time','stroke','lotus'):'')+(on('timer')?action('zenStart','Five-minute clear','primary','clock'):'')+'</div>';
+  if(on('focus')||on('timer'))content+='<div class="flex zenLaunch">'+(on('focus')?action('zenFocus','One at a time','stroke','leaf'):'')+(on('timer')?action('zenStart','Five-minute clear','primary','clock'):'')+'</div>';
   if(on('desk'))content+=listBlock('Back at my desk',lists.zenDesk,'zenDesk');
-  if(on('today'))content+=listBlock('Today · up to three',lists.zenToday.map(t=>({...t,caption:t.priority?'Chosen by you':t.created?'To do':'Suggested'})),'zenToday');
-  if(on('remember'))content+=listBlock('Don’t let me forget',lists.zenTask.map(t=>({...t,caption:t.note?t.subject:'Until you mark it done'})),'zenTask','zenComplete');
+  if(on('today'))content+=listBlock('Today · up to three',lists.zenToday.map(t=>({...t,caption:t.priority?'Chosen by you':t.created?'To do':'Suggested'})),
+   'zenToday',{remove:'zenDismissSuggestion',removeLabel:'Dismiss suggestion',canRemove:t=>!t.created});
+  if(on('remember'))content+=listBlock('Don’t let me forget',lists.zenTask.map(t=>({...t,caption:t.note?t.subject:'Until you mark it done'})),'zenTask',{remove:'zenComplete'});
   if(on('drafts'))content+=listBlock('Pick up a draft',lists.zenDraft,'zenDraft');
-  if(on('wait'))content+=listBlock('Waiting for replies'+(due?' · '+due+' due':''),lists.zenWait.map(t=>({...t,caption:(t.due<=Date.now()?'Follow up · ':'Check on ')+when(t.due,true)})),'zenWait','zenDismiss');
+  if(on('wait'))content+=listBlock('Waiting for replies'+(due?' · '+due+' due':''),lists.zenWait.map(t=>({...t,caption:(t.due<=Date.now()?'Follow up · ':'Check on ')+when(t.due,true)})),'zenWait',{remove:'zenDismiss',removeLabel:'Remove follow-up'});
   if(on('quiet')&&state.rows.some(held))content+=action('zenRelease','Show the next batch now','more');
   if(!rows.length&&!w.tasks.length&&!w.waiting.length&&!state.drafts.length)content+='<p>No new decisions right now.</p>';
   content+='<div class="flex zenLinks">'+action('zenFiles','Pinned files','stroke','folder')+action('zenSnoozed','Snoozed','stroke','clock')+'</div>';
@@ -172,7 +180,7 @@ const zen = (() => {
   selected=key(m);render();
  }
  function start(timed){
-  closeDialog();stop(false);showMail();selection.clear();collapsed.clear();
+  closeDialog(true);stop(false);showMail();selection.clear();collapsed.clear();
   if(editing)finish();
   box='Inbox';filter='All';$('search').value='';resetSearch();
   const rows=available();
@@ -184,14 +192,15 @@ const zen = (() => {
  function bar(){
   const s=session;
   $('zenToggle').setAttribute('aria-pressed',String(!!state.zen?.enabled));
-  $('zenToggle').title=state.zen?.enabled?'Switch to Classic':'Turn on Zen Mode';
+  $('zenToggle').title=state.zen?.enabled?'Turn off Zen Mode':'Turn on Zen Mode';
+  $('zenToggle').setAttribute('aria-label',$('zenToggle').title);
   document.body.classList.toggle('zenCounts',on('counts'));
   document.body.classList.toggle('zenFocus',!!s?.focus&&!editing);
   $('zenBar').hidden=!s||!!editing;
   if(!s)return;
   const remaining=s.end?Math.max(0,Math.ceil((s.end-Date.now())/1000)):0;
   const time=s.end?(remaining?Math.floor(remaining/60)+':'+String(remaining%60).padStart(2,'0'):'Time for a break'):'';
-  $('zenBar').innerHTML=(on('art')?'<img src="'+(s.index*2>=s.ids.length?'bonsai':'tea')+'.png" alt="">':'')+'<strong>'+Math.min(s.index+1,s.ids.length)+' of '+s.ids.length+'</strong><span>'+time+'</span><div class="space"></div>'+action('zenSkip','Skip','stroke')+action('zenStop','Take a break','stroke');
+  $('zenBar').innerHTML='<strong>'+Math.min(s.index+1,s.ids.length)+' of '+s.ids.length+'</strong><span>'+time+'</span><div class="space"></div>'+action('zenSkip','Skip','stroke')+action('zenStop','End session','stroke');
  }
  function controls(m){
   if(!state.zen?.enabled||!activeInbox(m))return '';
@@ -218,18 +227,46 @@ const zen = (() => {
   }catch{}
  }
  async function run(op,el,m){
-  if(op==='zenToggle'){set({...config(),enabled:!config().enabled});await save();render();upload();if(config().enabled)home();else toast('Classic mode. Your lists are saved.');return}
+  if(op==='zenToggle'){
+   const enabled=config().enabled;
+   modal('<h3>'+(enabled?'Turn off Zen Mode?':'Turn on Zen Mode?')+'</h3><p>'+
+    (enabled?'This ends any focus session and returns mail to the Classic view. Your My day lists stay saved on this device.':
+     'My day offers optional focus sessions, priorities and follow-ups. Quiet delivery can hold new inbox mail until the next batch. Change this in Settings.')+
+    '</p>'+action(enabled?'zenDisable':'zenEnable',enabled?'Turn off Zen Mode':'Turn on Zen Mode','primary')+action('close','Cancel','stroke'));
+   return;
+  }
+  if(op==='zenEnable'||op==='zenDisable'){
+   if($('overlay').hidden||!$('overlay').contains(el))return;
+   const enabled=op==='zenEnable',previous=state.zen,pending=state.zenPending;
+   const previousSession=session,deferred=work().deferred;
+   set({...config(),enabled});
+   try{await save()}catch(error){
+    state.zen=previous;state.zenPending=pending;work().deferred=deferred;session=previousSession;
+    render();throw error;
+   }
+   if(editing)renderFollowUpOption($('zenTrack')?.checked===true);
+   closeDialog();render();upload();
+   if(enabled&&!editing)home();
+   return;
+  }
   if(op==='zenHome'){home();return}
   if(op==='zenFiles'){closeDialog();stop(false);return fileShelf.handle('Files')}
   if(op==='zenSnoozed'){closeDialog();navigate('Snoozed');return}
-  if(op==='zenStart'||op==='zenFocus'){start(op==='zenStart'&&on('timer'));return}
+  if(op==='zenStart'||op==='zenFocus'){if(on(op==='zenStart'?'timer':'focus'))start(op==='zenStart');return}
   if(op==='zenStop'){const count=session?.index||0;stop();home(count?'You worked through '+count+' messages. Take a breath.':'Pick up again whenever you like.');return}
   if(op==='zenSkip'){advance();return}
   if(op==='zenPrev'){session.index=Math.max(0,session.index-1);next();return}
   if(op==='zenRelease'){work().deferred={};closeDialog();render();await save();return}
   const i=Number(el?.dataset.index),w=work();
+  if(op==='zenDismissSuggestion'){
+   const suggestion=lists.zenToday?.[i];
+   if(!suggestion||suggestion.created)return;
+   (w.dismissed??={})[suggestion.id]=true;
+   home();await save();return;
+  }
   if(op==='zenComplete'||op==='zenDismiss'){
    const waiting=op==='zenDismiss',list=waiting?'waiting':'tasks',t=lists[waiting?'zenWait':'zenTask'][i];
+   if(!t)return;
    w[list]=w[list].filter(x=>x.id!==t.id);await save();render();home();return;
   }
   if(lists[op]){
@@ -260,6 +297,7 @@ const zen = (() => {
   for(const m of rows){
    if(target==='Archive'&&completeTask)work().tasks=work().tasks.filter(t=>t.id!==uid(m));
    delete work().snoozes[uid(m)];delete work().deferred[uid(m)];
+   if(work().dismissed)delete work().dismissed[uid(m)];
   }
  }
  function paint(){
@@ -285,15 +323,17 @@ const zen = (() => {
   }
   const due=on('wait')?w.waiting.filter(t=>t.due<=now).length:0;
   const day=new Date().toDateString();
-  if(!editing&&!session&&$('overlay').hidden&&(due!==lastDue||day!==lastDay)){
-   lastDue=due;lastDay=day;sidebar();
+  const ready=connected&&liveMailReady&&!offline;
+  if(!editing&&!session&&!document.hidden&&$('overlay').hidden&&((ready&&due!==lastDue)||day!==lastDay)){
+   if(ready||!due)lastDue=due;
+   lastDay=day;sidebar();
    if(on('desk')&&available().some(m=>m.desk))return;
-   if(due)toast(due+' follow-up'+(due===1?'':'s')+' to review','zenHome','My day');
+   if(due&&ready)toast(due+' follow-up'+(due===1?'':'s')+' to review','zenHome','My day');
    else if(on('remember')&&w.tasks.length)toast('Your saved next steps are ready.','zenHome','My day');
    else if(on('drafts')&&state.drafts.length)toast('Pick up an unfinished draft.','zenHome','My day');
   }
  },1000);
  return {on,settingsPanel,apply,upload,receive,ingest,held,reviewBatch,releaseApproved,navHTML,paint,controls,run,stop,sent,compose:renderFollowUpOption,snoozed,moved,bar,active:()=>!!session,serialize,config,work,today};
 })();
-paths.lotus='M12 20C4 20 2 14 2 9c4 0 7 2 10 6 3-4 6-6 10-6 0 5-2 11-10 11ZM8 11c0-4 2-7 4-9 2 2 4 5 4 9M12 15v5';
-$('zenToggle').innerHTML=icon('lotus',20);
+paths.leaf='M20 4c-7 0-13 3-13 10a4 4 0 0 0 4 4c7 0 10-6 9-14ZM4 20l9-9';
+$('zenToggle').innerHTML=icon('leaf',20);

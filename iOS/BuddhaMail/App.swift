@@ -96,7 +96,6 @@ private struct IPadMailView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @Binding var showSettings: Bool
     @State private var selectedID: String?
-    @State private var compactPath = [String]()
     @State private var foldersVisible = true
     @State private var showFolders = false
     @State private var fullScreenReading = false
@@ -113,7 +112,7 @@ private struct IPadMailView: View {
                                 accessibilityText: typeSize.isAccessibilitySize)
             let reading = layout != .stacked && fullScreenReading && selectedMessage != nil
             let rail = layout == .wide && foldersVisible && !reading
-            NavigationStack(path: $compactPath) {
+            NavigationStack(path: $store.path) {
                 HStack(spacing: 0) {
                     if rail {
                         MailboxRail().frame(width: 214)
@@ -205,9 +204,9 @@ private struct IPadMailView: View {
             .onChange(of: layout, initial: true) { _, layout in
                 if layout == .stacked {
                     fullScreenReading = false
-                    compactPath = selectedMessage.map { [$0.id] } ?? []
+                    store.path = selectedMessage.map { [$0.id] } ?? []
                 } else {
-                    compactPath = []
+                    store.path = []
                 }
             }
             .onChange(of: store.folder) { _, _ in clearReader() }
@@ -215,7 +214,7 @@ private struct IPadMailView: View {
             .onChange(of: store.query) { _, query in
                 if !query.trimmed.isEmpty {
                     fullScreenReading = false
-                    compactPath = []
+                    store.path = []
                 }
             }
             .onChange(of: selectedMessage?.id) { _, availableID in
@@ -245,12 +244,12 @@ private struct IPadMailView: View {
 
     private func open(_ id: String, layout: Layout) {
         selectedID = id
-        if layout == .stacked { compactPath = [id] }
+        if layout == .stacked { store.path = [id] }
     }
 
     private func clearReader() {
         selectedID = nil
-        compactPath = []
+        store.path = []
         fullScreenReading = false
     }
 }

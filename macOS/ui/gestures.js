@@ -3,18 +3,18 @@ window.applyTheme=theme=>{document.documentElement.dataset.theme=['light','dark'
 window.applyTheme(state?.theme||'system');
 // Keep the action and the originating message fixed for a single gesture.
 const swipeOptions={
- archive:['Archive','archive','#E56732'],trash:['Delete','trash','#c84539'],
+ archive:['Archive','archive','#E56732'],trash:['Move to Trash','trash','#c84539'],
  read:['Read / unread','mail','#b65a31'],pin:['Pin / unpin','pin','#a45d3e'],
  later:['Snooze 1 hour','clock','#a85e2e'],off:['Off','minus','#758197']
 };
-const defaults={left:'archive',right:'trash'};
+const defaults={left:'trash',right:'archive'};
 const preference=side=>Object.hasOwn(swipeOptions,state.swipes?.[side])?state.swipes[side]:defaults[side];
 function settings(){
  const options=(side)=>Object.entries(swipeOptions).map(([v,a])=>'<option value="'+v+'" '+(v===preference(side)?'selected':'')+'>'+a[0]+'</option>').join('');
  const line=side=>'<label class="setting"><span class="swipeSample" id="sample-'+side+'"></span><strong>Swipe '+side+'</strong><select id="swipe-'+side+'">'+options(side)+'</select></label>';
  modal('<div class="flex"><strong class="settingsTitle">Settings</strong><div class="space"></div>'+button('close','x','Close settings')+'</div>'+
  zen.settingsPanel()+'<h3>Swipe actions</h3><p>Swipe across a message with two fingers or drag it with the mouse. Release after the action lights up. Drag the sender’s initials to move mail to a folder.</p>'+
- line('left')+line('right')+'<p class="hint">Delete moves mail to Trash. Swipe actions never permanently erase mail.</p>'+
+ line('left')+line('right')+'<p class="hint">A swipe to Trash asks for confirmation. Use Undo after moving mail.</p>'+
  '<h3>Appearance and behavior</h3><label class="setting"><strong>Theme</strong><select id="theme-choice"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>'+ '<label class="setting"><strong>Mark as read when archiving</strong><input id="mark-read-archive" type="checkbox"></label>'+senderReview.settings()+(window.senderSettings?.()||'')+ '<div class="flex">'+action('resetSwipes','Reset swipes','textBtn')+'<div class="space"></div>'+action('applySettings','Done','primary')+'</div>');
  for(let side of ['left','right']){
   $('swipe-'+side).onchange=paintChoices;
@@ -34,7 +34,9 @@ async function applySettings(){
  const oldTheme=state.theme,oldMark=state.markReadOnArchive;state.theme=$('theme-choice').value;state.markReadOnArchive=$('mark-read-archive').checked;window.applyTheme?.(state.theme);
  const beforeZen=state.zen,wasPending=state.zenPending,beforeWork=structuredClone(state.zenWork);
  try{await window.saveSenders?.();zen.apply();await save()}catch(e){state.zen=beforeZen;state.zenPending=wasPending;state.zenWork=beforeWork;state.aliases=aliases;state.defaultFrom=prior;if(old)state.swipes=old;else delete state.swipes;state.theme=oldTheme;state.markReadOnArchive=oldMark;window.applyTheme?.(state.theme);throw e}
- $('overlay').hidden=true;if(editing)chooseSender(draftData());render();zen.upload();toast('Settings saved.')
+ closeDialog();
+ if(editing){chooseSender(draftData());zen.compose($('zenTrack')?.checked===true)}
+ render();zen.upload();toast('Settings saved.')
 }
 function swipeAction(m,dir){
  if(!m||m.box==='Local')return 'off';
@@ -45,7 +47,7 @@ function swipeAction(m,dir){
 let gesture=null, blockClickUntil=0;
 function startSwipe(row,source){
  cancelSwipe();
- if(!row||row.classList.contains('committing')||!row.closest('#list')||!loaded||activeSend||!$('overlay').hidden||!$('pop').hidden)return;
+ if(!row||!row.closest('#list')||!loaded||activeSend||!$('overlay').hidden||!$('pop').hidden)return;
  const m=shown.find(v=>key(v)===row.dataset.key);
  if(!m||m.box==='Local')return;
  gesture={row,source,message:m,threshold:Math.max(68,Math.min(98,row.clientWidth*.24)),dx:0,dy:0,locked:false,op:'off',armed:false};
@@ -87,15 +89,28 @@ function endSwipe(commit,source){
  if(!g.locked)return;
  if(g.source==='mouse')blockClickUntil=performance.now()+200;
  g.row.classList.remove('sliding');
- if(commit&&g.armed&&g.row.isConnected){g.row.classList.add('committing');g.row.style.transform='translateX('+(g.side==='left'?-g.row.clientWidth:g.row.clientWidth)+'px)';setTimeout(()=>{g.back.remove();g.row.classList.remove('committing');g.row.style.removeProperty('transform')},200)}else{g.row.style.removeProperty('transform');g.back.remove()}
+ g.row.style.removeProperty('transform');
+ g.back.remove();
  if(!commit||!g.armed||!g.row.isConnected||!$('overlay').hidden||activeSend)return;
  const m=shown.find(v=>key(v)===g.row.dataset.key);
  if(!m||m.valid!==g.message.valid||swipeAction(m,g.side)!==g.op)return;
- if(g.op==='later'){
-  setTimeout(()=>{(sleepy(m) ? setSnooze(m, 0) : later(m, 1)).catch(fail)},175);
-  return
+ if(g.op==='trash'){
+  modal('<h3>Move message to Trash?</h3><p>'+esc(m.subject||'(No subject)')+
+   '</p><button class="primary" data-do="confirmSwipeTrash" data-key="'+esc(key(m))+'" data-valid="'+esc(m.valid??'')+
+   '" data-side="'+g.side+'" data-epoch="'+domainEpoch+'">Move to Trash</button>'+action('close','Cancel','stroke'),
+   {focus:'[data-do="close"]'});
+  return;
  }
- setTimeout(()=>{if(g.op==='read')change(m,'read').catch(fail);else change(m,g.op).catch(fail)},175)
+ if(g.op==='later'){(sleepy(m)?setSnooze(m,0):later(m,1)).catch(fail);return}
+ change(m,g.op).catch(fail);
+}
+function confirmSwipeTrash(el){
+ const overlay=$('overlay');
+ if(overlay.hidden||!overlay.contains(el))return;
+ const {key:messageKey,valid,side,epoch}=el.dataset;
+ const m=shown.find(v=>key(v)===messageKey&&String(v.valid??'')===valid);
+ closeDialog();
+ if(m&&String(domainEpoch)===epoch&&swipeAction(m,side)==='trash')return change(m,'trash');
 }
 // AppKit supplies physical direction and the finger-lift event, excluding momentum.
 function trackpad(phase,x=0,y=0){
@@ -105,9 +120,9 @@ function trackpad(phase,x=0,y=0){
 }
 let drag=null;
 $('list').addEventListener('pointerdown',e=>{
- if(e.button!==0||!e.isPrimary||e.target.closest('button'))return;
- if(e.target.closest('.av')&&!e.altKey)return;
- const row=e.target.closest('.row');if(!row)return;
+ if(e.button!==0||!e.isPrimary||e.target.closest('.av')&&!e.altKey)return;
+ const row=e.target.closest('.row');
+ if(!row||e.target.closest('button')!==row)return;
  startSwipe(row,'mouse');
  if(gesture)drag={x:e.clientX,y:e.clientY,id:e.pointerId};
 });

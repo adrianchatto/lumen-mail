@@ -297,6 +297,22 @@ final class ScriptedWire:MailWire {
         try check(store.responseDraft(for: a) == nil && store.responseDraft(for: b)?.id == other?.id && store.composer?.id == forwarded?.id,
                   "Discard removes only the confirmed inline draft")
         if let forwarded { store.discard(forwarded) }
+        a.mid = "legacy-reply@example.test"
+        var legacy = a.respond(.reply, as: store.user)
+        legacy.sourceMessageID = nil
+        legacy.responseMode = nil
+        legacy.original = "On 17/12/2026 3:30 PM, \(a.address) wrote:\n"
+            + legacy.original.split(separator: "\n", maxSplits: 1)[1]
+        legacy.body = "Saved before upgrading"
+        store.keep(legacy)
+        var differentSender = legacy
+        differentSender.id = UUID()
+        differentSender.original = legacy.original.replacingOccurrences(of: a.address, with: "other@example.test")
+        store.keep(differentSender)
+        let recoveredLegacy = store.startResponse(.reply, to: a, inline: true)
+        try check(recoveredLegacy?.id == legacy.id && recoveredLegacy?.body == legacy.body
+                  && recoveredLegacy?.sourceMessageID == a.id && store.prefs.drafts.count == 3,
+                  "Recover the original legacy reply across date formatting changes without adopting a different sender’s draft")
         a.partial = true
         try check(store.startResponse(.reply, to: a) == nil && store.startResponse(.forward, to: a) == nil,
                   "Partial content cannot produce a reply or forward")
@@ -315,6 +331,12 @@ final class ScriptedWire:MailWire {
         phone.decide(domain, .allowed)
         try check(phone.remoteImagePolicy(for: sample).allows(nil) && !phone.remoteImagePolicy(for: sample).allows(false),
                   "An explicit Inbox approval permits online images and honors per-message Hide")
+        phone.setRemoteImagesHidden(true, for: sample.id)
+        let another = phone.current[1]
+        try check(phone.hiddenRemoteImages.contains(sample.id) && !phone.hiddenRemoteImages.contains(another.id),
+                  "Recreating an iPad reader can recover Hide for the same message without affecting another message")
+        phone.setRemoteImagesHidden(false, for: sample.id)
+        try check(!phone.hiddenRemoteImages.contains(sample.id), "Choosing Load again clears the saved Hide for that message")
         var archived = sample
         archived.folder = .archive
         var custom = sample

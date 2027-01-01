@@ -4,6 +4,7 @@
 .sr-sync{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;margin:0 0 12px;border-radius:8px;background:var(--soft);color:var(--muted);font-size:12px}
 .sr-sync button{color:var(--blue);font-weight:600}
 .sr-menu-domain{overflow-wrap:anywhere}
+.sr-menu-copy{margin:4px 8px 8px;font-size:12px;line-height:1.45;color:var(--muted)}
 .sr-domain{flex-wrap:wrap;gap:6px}
 .sr-domain>div{min-width:90px}
 @container(max-width:540px){.sender-review{margin-inline:0;flex-wrap:wrap}.sr-actions{width:100%;justify-content:flex-end}}

@@ -21,8 +21,11 @@ def verify(out, read):
     if (out / 'ui/desktop.css').is_file():
         assert b"url('inbox-landscape.jpg')" in read('ui/desktop.css')
     assert b'<title>Buddha Mail</title>' in read('ui/index.html')
-    assert b'Inbox zero. Inner peace.' in read('ui/app.js')
+    assert b'Keyboard shortcuts' in read('ui/app.js')
     assert b'files.js' in read('ui/index.html') and b'files.css' in read('ui/index.html')
+    assert b'demo.js' in read('ui/index.html') and b'Try a sample inbox' in read('ui/demo.js')
+    assert b'aria-keyshortcuts="Control+Enter"' in read('ui/index.html')
+    assert b'window.mailDemo.setup(msg)' in read('ui/app.js')
     assert b'pinnedFiles' in read('ui/files.js')
     assert any(b'domainSync' in read('ui/' + p.name) for p in (out / 'ui').glob('*.js'))
     assert b'domainSync' in read('engine.py') and b'domainSync' in read('backend.py')
@@ -73,6 +76,7 @@ def windows(out):
         assert len(bundle.namelist()) == len(set(bundle.namelist()))
         assert all('..' not in name.split('/') and not name.startswith('/') for name in bundle.namelist())
         assert 'domainSync'.encode('utf-16le') in bundle.read('Buddha Mail.exe')
+        assert 'https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download-section'.encode('utf-16le') in bundle.read('Buddha Mail.exe')
         for file in (setup, bundle.read('Buddha Mail.exe')):
             assert file.startswith(b'MZ')
             assert 'Buddha Mail'.encode('utf-16le') in file
