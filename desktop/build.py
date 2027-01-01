@@ -58,7 +58,7 @@ def shared(root):
         target.write_text(text, encoding='utf-8', newline='\n')
     for file in ('desktop.js','desktop.css'):
         shutil.copyfile(HERE/file,ui/file)
-    for name in ('stillness.png', 'tea.png', 'icon.png'):
+    for name in ('stillness.png', 'tea.png', 'icon.png', 'inbox-landscape.jpg'):
         if not (ui/name).is_file():
             raise FileNotFoundError('Missing Buddha Mail artwork: ' + name)
     assert 'window.lumenClient?.remoteImages' in (ui/'mail-reader.js').read_text(encoding='utf-8')

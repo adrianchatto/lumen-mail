@@ -15,8 +15,11 @@ def verify(out, read):
     """Match the packaged interface against the current shared sources."""
     for path in (out / 'ui').iterdir():
         assert read('ui/' + path.name) == path.read_bytes(), path.name
-    for name in ('stillness.png', 'tea.png', 'icon.png', 'bonsai.png'):
+    for name in ('stillness.png', 'tea.png', 'icon.png', 'bonsai.png', 'inbox-landscape.jpg'):
         assert read('ui/' + name) == (MAC / 'ui' / name).read_bytes()
+    assert b"url('inbox-landscape.jpg')" in read('ui/style.css')
+    if (out / 'ui/desktop.css').is_file():
+        assert b"url('inbox-landscape.jpg')" in read('ui/desktop.css')
     assert b'<title>Buddha Mail</title>' in read('ui/index.html')
     assert b'Inbox zero. Inner peace.' in read('ui/app.js')
     assert b'files.js' in read('ui/index.html') and b'files.css' in read('ui/index.html')

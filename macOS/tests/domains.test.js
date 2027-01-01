@@ -233,13 +233,14 @@ test('dedicated sync runs when the Inbox is offline, polls while visible and pre
   assert.deepEqual(h.delays(),[15000]);
 });
 
-test('sender retry delays are bounded and only a persisted failure offers Retry',async()=>{
+test('sender retry delays are bounded and routine failures stay quiet with a manual retry available',async()=>{
   let result={senderSyncFailure:'read'};
   const h=senderScheduler(()=>result);
   await h.run('syncDomains()');
-  for (const [delay,warning] of [[2000,''],[5000,''],[15000,'read'],[30000,'read'],[60000,'read'],[60000,'read']]){
+  for (const delay of [2000,5000,15000,30000,60000,60000]){
     assert.deepEqual(h.delays(),[delay]);
-    assert.equal(h.run('domainSyncError'),warning);
+    assert.equal(h.run('domainSyncError'),'');
+    assert.ok(h.run('domainFailures')>0,'failure stays recorded for the sender manager');
     await h.tick();
   }
   assert.equal(h.run('offline'),true);
@@ -269,7 +270,8 @@ test('confirmed throttling stops automatic sender requests and manual Retry reco
   let result={senderSyncFailure:'throttled'};
   const h=senderScheduler(()=>result);
   await h.run('syncDomains()');
-  assert.equal(h.run('domainSyncError'),'throttled');
+  assert.equal(h.run('domainSyncError'),'');
+  assert.ok(h.run('domainFailures')>0);
   assert.deepEqual(h.delays(),[]);
   await h.run('resumeSenderSync(true)');
   assert.equal(h.requests.length,1);
