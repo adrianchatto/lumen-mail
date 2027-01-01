@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import MarkdownIt from 'markdown-it';
-import { desktop, iphone, iphoneBuild, files } from './platforms.mjs';
+import { desktop, iphone, iphoneBuild, ipadSourceCommit, files } from './platforms.mjs';
 
 const read = name => readFileSync(new URL(name, import.meta.url), 'utf8');
 const md = new MarkdownIt({ html: false, linkify: false }).disable(['image']);
@@ -70,7 +70,7 @@ export function render(source, template = read('template.html')) {
   const ids=['install','inbox','senders','pins','at-desk','archive','search','compose','files','snooze','my-day','focus','tasks','shortcuts','sync','troubleshooting'];
   if(chapters.length!==ids.length)throw Error('Every manual chapter needs a stable link');
   const values = {
-    manualVersions:'Mac, Windows and Linux '+desktop+' · iPhone '+iphone,
+    manualVersions:'Mac, Windows and Linux '+desktop+' · iPhone '+iphone+' · iPad source preview',
     manual:chapters.map(({title,body},i)=>{
       const id='manual-'+ids[i];
       return '<details id="'+id+'"><summary class="chapter"><span aria-hidden="true">'+String(i+1).padStart(2,'0')+'</span><strong>'+escape(title)+'</strong></summary>'+
@@ -101,7 +101,7 @@ export function render(source, template = read('template.html')) {
       const version = platform === 'iPhone' ? `${iphone} (build ${iphoneBuild})` : desktop;
       return '<template id="guide-'+platform+'" data-file="'+file+'" data-version="'+version+'">'+
         md.render(take(platform.toLowerCase()))+'</template>';
-    }).join('\n'),
+    }).join('\n')+'\n<template id="guide-iPad" data-version="iPadOS 17+" data-commit="'+ipadSourceCommit+'">'+md.render(take('ipad'))+'</template>',
     faq: heading(faq.intro,2,'questions')+faq.items.map(({title,body}) =>
       '<details><summary>'+md.renderInline(title)+'</summary>'+md.render(body)+'</details>').join('\n'),
     footer: plain('footer')

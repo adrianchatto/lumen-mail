@@ -230,7 +230,8 @@ const guides = {
   Mac: ['Universal DMG','Download for Mac'],
   Windows: ['x64 EXE','Download for Windows'],
   Linux: ['TAR.GZ','Download for Linux'],
-  iPhone: ['Xcode project','Get iPhone project']
+  iPhone: ['Xcode project','Get iPhone project'],
+  iPad: ['Xcode source','Download the source ZIP']
 };
 // Published checkouts use the release. A locally packaged site supplies a relative directory.
 const downloadBase = window.buddhaDownloadBase || 'downloads/';
@@ -240,13 +241,19 @@ function selectPlatform(name) {
   platforms.forEach(b => b.setAttribute('aria-pressed',String(b.textContent===name)));
   const [format,cta] = guides[name];
   const guide = $('#guide-'+name);
-  const {version,file} = guide.dataset;
+  const {version,file,commit} = guide.dataset;
   const size = window.buddhaPackages[file];
   $('#product').textContent = 'Buddha Mail for '+name;
   $('#version').textContent = version+' · '+format+(size?' · '+size:'');
   const download = $('#download');
-  if (size) {
+  if (name === 'iPad') {
+    download.href = 'https://github.com/adrianchatto/lumen-mail/archive/'+commit+'.zip';
+    download.innerHTML = icon('download')+cta;
+    download.removeAttribute('aria-disabled');
+    download.removeAttribute('download');
+  } else if (size) {
     download.href = downloadBase+file;
+    download.setAttribute('download','');
     download.innerHTML = icon('download')+cta;
     download.removeAttribute('aria-disabled');
   } else {
@@ -254,7 +261,7 @@ function selectPlatform(name) {
     download.textContent = 'Build unavailable';
     download.setAttribute('aria-disabled','true');
   }
-  $('#sums').hidden = !size;
+  $('#sums').hidden = !size || name === 'iPad';
   $('#how').replaceChildren(guide.content.cloneNode(true));
   $('#how').querySelectorAll('pre').forEach(pre => {
     const b = document.createElement('button');
@@ -268,7 +275,9 @@ function selectPlatform(name) {
 }
 platforms.forEach(button => { button.onclick = () => selectPlatform(button.textContent); });
 all('[data-platform]').forEach(a => { a.onclick = () => selectPlatform(a.dataset.platform); });
-selectPlatform(/iPhone|iPad/.test(navigator.userAgent)?'iPhone':/Windows/.test(navigator.userAgent)?'Windows':/Linux/.test(navigator.userAgent)?'Linux':'Mac');
+const ipadOS = /iPad/.test(navigator.userAgent) ||
+  (/Macintosh|MacIntel/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+selectPlatform(ipadOS?'iPad':/iPhone/.test(navigator.userAgent)?'iPhone':/Windows/.test(navigator.userAgent)?'Windows':/Linux/.test(navigator.userAgent)?'Linux':'Mac');
 
 // This self-contained example never talks to a mailbox.
 (() => {

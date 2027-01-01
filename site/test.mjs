@@ -19,6 +19,8 @@ try {
     page.on('response', res => { if (res.status() >= 400) issues.push(res.url()); });
     await page.goto(url);
     await page.evaluate(() => Promise.all(Array.from(document.images, image => image.decode())));
+    assert.equal(await page.locator('#ipad').count(),1);
+    assert.equal(await page.locator('#ipad .ipad-art').getAttribute('role'),'img');
     assert.ok((await page.locator('h1').textContent()).trim());
     const tools=page.locator('.toolTabs [role=tab]');
     const groups=await tools.count();
@@ -164,7 +166,7 @@ try {
 
     const downloadBase = await page.evaluate(() => window.buddhaDownloadBase || 'downloads/');
     const platforms = page.locator('#platforms button');
-    assert.deepEqual((await platforms.allInnerTexts()).map(s => s.trim()), Object.keys(packages));
+    assert.deepEqual((await platforms.allInnerTexts()).map(s => s.trim()), [...Object.keys(packages),'iPad']);
     for (const [i, [name, file]] of Object.entries(packages).entries()) {
       await platforms.nth(i).click();
       assert.equal(await page.locator('#product').innerText(), 'Buddha Mail for ' + name);
@@ -180,6 +182,25 @@ try {
         assert(readFileSync(new URL('./dist/downloads/SHA256SUMS.txt',import.meta.url),'utf8').includes(hash+'  '+file));
       }
     }
+    await platforms.getByText('iPad',{exact:true}).click();
+    assert.equal(await page.locator('#product').innerText(),'Buddha Mail for iPad');
+    assert.equal(await page.locator('#version').innerText(),'iPadOS 17+ · Xcode source');
+    assert.equal(await page.locator('#download').innerText(),'Download the source ZIP');
+    assert.equal(await page.locator('#download').getAttribute('href'),'https://github.com/adrianchatto/lumen-mail/archive/3eeb1eec40731ea7544f6c80459b78c37a36511f.zip');
+    assert.equal(await page.locator('#download').getAttribute('aria-disabled'),null);
+    assert.equal(await page.locator('#sums').isVisible(),false);
+    assert.match(await page.locator('#how').innerText(),/available as a source preview/i);
+    assert.match(await page.locator('#how').innerText(),/BuddhaMail.xcodeproj/);
+    await fits('iPad source preview');
+
+    if(width===1440) {
+      const ipadPage=await browser.newPage({viewport:{width:1024,height:850},userAgent:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15'});
+      await ipadPage.addInitScript(()=>Object.defineProperty(navigator,'maxTouchPoints',{get:()=>5}));
+      await ipadPage.goto(url);
+      assert.equal(await ipadPage.locator('#platforms button[aria-pressed=true]').innerText(),'iPad');
+      await ipadPage.close();
+    }
+
     assert.deepEqual(issues,[]);
     await page.close();
     console.log(`${width}px OK`);

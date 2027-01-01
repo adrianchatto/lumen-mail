@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { render } from './build.mjs';
-import { files } from './platforms.mjs';
+import { files, ipadSourceCommit } from './platforms.mjs';
 
 const content=readFileSync(new URL('content.md',import.meta.url),'utf8');
 const page=render(content);
@@ -25,6 +25,7 @@ test('Every feature, FAQ and platform guide is present in the static file',()=>{
   for(const [name,file] of Object.entries(files)){
     assert.ok(page.includes('id="guide-'+name+'" data-file="'+file+'"'));
   }
+  assert.ok(page.includes('id="guide-iPad" data-version="iPadOS 17+" data-commit="'+ipadSourceCommit+'"'));
   assert.equal(render(content.replaceAll('\n','\r\n')),page);
   assert.ok(page.includes('href="downloads/install.sh"'));
   assert.ok(!page.includes('{{desktop}}'));

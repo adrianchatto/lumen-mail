@@ -8,7 +8,7 @@ The build fills in {{desktop}} with the current desktop version.
 Buddha Mail · ADHD-friendly email management for iCloud Mail
 
 <!-- description -->
-An ADHD-friendly iCloud Mail app for iPhone, Mac, Windows and Linux. Choose three priorities, work through one email at a time and remember who owes you a reply.
+An ADHD-friendly iCloud Mail app for iPhone, iPad source preview, Mac, Windows and Linux. Choose three priorities, work through one email at a time and remember who owes you a reply.
 
 <!-- label -->
 ADHD-friendly email management
@@ -196,8 +196,21 @@ The ZIP contains the Xcode source project. You’ll need an Apple Account, an iP
 2. Pick the BuddhaMail target. Under **Signing & Capabilities**, select your Apple development team. Keep the same bundle ID and team when updating.
 3. Connect your iPhone, select it as the destination and press **⌘R**. The included Start Here guide covers device setup and signing.
 
+<!-- ipad -->
+### Preview the iPad build from source
+
+The iPad version is available as a source preview. It includes the universal iOS project and an iPad layout designed for a landscape view, full-screen Zen focus, inline replies and keyboard shortcuts. iPadOS 17 or later is required. Building and running it needs a Mac with a compatible Xcode version and an Apple Account for signing.
+
+1. On your Mac, choose **Download the source ZIP** and unzip the folder.
+2. Open `iOS/BuddhaMail.xcodeproj` in Xcode. Select the BuddhaMail target and your Apple development team under **Signing & Capabilities**.
+3. Choose your iPad as the run destination and press **⌘R**. Xcode builds and installs the preview on your device.
+
 <!-- faq -->
 ## Good to know
+
+### Is there a released iPad app?
+
+The iPad version is available as a source preview. You’ll need iPadOS 17 or later, a Mac with compatible Xcode and an Apple Account to sign the build. Choose iPad in Downloads for the source ZIP and setup steps. The iPhone release is a separate source download.
 
 ### How do I turn on the ADHD-friendly tools?
 

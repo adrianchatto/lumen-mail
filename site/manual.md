@@ -8,6 +8,7 @@ Buddha Mail connects to **iCloud Mail**. If you are new to the app, try **Explor
 - **Windows** — Download the x64 installer, check its checksum against the release manifest, run it under your usual account and open Buddha Mail from Start.
 - **Linux** — Choose Linux in Downloads for the package and dependency list. After installing dependencies, paste the full block in step 2 as your regular user. It downloads, checks and installs the package in one go. Open Buddha Mail from your desktop app menu.
 - **iPhone** — The public ZIP contains an Xcode project. On a Mac, extract it, open the project, select your signing team and connected iPhone, then run it. Keep the same team and bundle identifier for updates. If the signing profile expires, rebuild with Xcode. See the [iPhone walkthrough](https://github.com/adrianchatto/lumen-mail/blob/main/iOS/Start%20Here.txt).
+- **iPad** — The iPad version is available as a source preview. You’ll need iPadOS 17 or later, a Mac with compatible Xcode and an Apple Account for signing. In Downloads choose iPad, download the source ZIP, unzip it and open `iOS/BuddhaMail.xcodeproj`. Select your Apple development team, choose the iPad run destination and press **⌘R**. The archive is pinned to the reviewed source commit.
 
 The Mac app is locally signed without Apple notarisation. The Windows installer is unsigned. Review the [installation guide and checksum instructions](https://github.com/adrianchatto/lumen-mail/blob/main/INSTALL.md) before opening a download.
 
@@ -20,7 +21,7 @@ The Mac app is locally signed without Apple notarisation. The Windows installer 
 
 ## Read mail, change views and reach Inbox Zero
 
-**Desktop** shows mailboxes on the left, messages in the middle and a reader on the right. Select a message to open it. **iPhone** opens the mailbox list from **Mailboxes**. Tap a message to read it and go back to return to the list.
+**Desktop and iPad in a roomy landscape layout** show mailboxes on the left, messages in the middle and a reader on the right. Select a message to open it. On iPad, the folder rail can be hidden, and full-screen Zen focus hides both navigation panes. **iPhone** opens the mailbox list from **Mailboxes**. Tap a message to read it and go back to return to the list.
 
 - **Smart** groups mail into Pinned, People, Notifications and Newsletters. Expand a group to see its messages. Choose **All mail** for a single list.
 - **Unread** hides messages you have read. The attachments and pinned filters narrow the list further. Choose **All**, **Show all** or **Clear filter** to restore the view.
