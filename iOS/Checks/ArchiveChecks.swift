@@ -12,7 +12,7 @@ extension Tests {
         let restored = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(modern))
         try check(restored.right == .trash && !restored.showSwipeMigrationNotice, "A newly chosen tap-only Delete survives a restart")
 
-        let store = InboxStore(moveDelay: 0.8)
+        let store = InboxStore(moveDelay: 2)
         store.preview()
         let template = store.visible[0]
         let rows = (1...20).map { i -> Message in
@@ -43,7 +43,9 @@ extension Tests {
         store.query = "Rapid swipe"
         try check(store.visible.count == 1, "Search cannot resurrect a pending archive")
         store.query = ""
-        try await Task.sleep(for:.milliseconds(1000))
+        try await waitForState("the rapid archive batch to commit") {
+            store.archiveUndos.isEmpty && store.mail.filter(\.isInbox).map(\.id) == [rows[3].id]
+        }
         try check(store.visible.map(\.id) == [rows[3].id] && store.archiveUndos.isEmpty, "Separate archive deadlines drain without blocking the restored message")
         await store.choose(.archive)
         try check(store.visible.count == 19 && Set(store.visible.map(\.mid)).count == 19 && store.visible.allSatisfy(\.read),

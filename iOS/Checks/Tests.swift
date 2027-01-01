@@ -69,7 +69,7 @@ final class ScriptedWire:MailWire {
         draft.to="zoe@example.com\r\nBcc: injected@example.com";refused=false
         do{_=try Outgoing(draft,from:auth.user)}catch{refused=true}
         try check(refused,"Reject recipient header injection")
-        let store=InboxStore(moveDelay: 0.03)
+        let store=InboxStore(moveDelay: 0.25)
         store.preview()
         let first=store.visible[0]
         try check(store.visible.count==5 && store.prefs.left == .trash && store.prefs.right == .archive,"Preview inbox and swipe defaults")
@@ -79,25 +79,36 @@ final class ScriptedWire:MailWire {
         await store.apply(.archive, to: first)
         try check(!store.visible.contains { $0.id == first.id } && store.archiveUndos.count == 1, "Archive immediately hides the row and offers Undo")
         if let id = store.archiveUndos.first?.id { store.undoArchive(id) }
-        try await Task.sleep(for: .milliseconds(80))
-        try check(store.visible.contains { $0.id == first.id }, "Undo leaves source untouched")
+        try check(store.archiveUndos.isEmpty && store.visible.contains { $0.id == first.id }, "Undo leaves source untouched")
         store.path = [first.id]
         await store.apply(.archive, to: first)
-        try await Task.sleep(for: .milliseconds(80))
-        try check(store.path.isEmpty && store.message(first.id) == nil, "A moved message leaves the reader")
+        try check(store.path.isEmpty && store.message(first.id) == nil && store.mail.contains { $0.id == first.id },
+                  "Queueing Archive closes the reader while the source remains available for Undo")
+        try await waitForState("the message to reach Archive") {
+            store.mail.contains { $0.folder == .archive && $0.subject == first.subject }
+        }
         await store.choose(.archive)
-        try check(store.visible.count==1 && store.visible[0].subject==first.subject && store.visible[0].read,"Preview archive marks read by default")
+        try check(!first.read && !store.mail.contains { $0.id == first.id }
+                  && store.visible.count == 1 && store.visible.first?.subject == first.subject && store.visible.first?.read == true,
+                  "Preview archive marks read by default")
         await store.apply(.trash, to: store.visible[0])
-        try await Task.sleep(for: .milliseconds(80))
+        try await waitForState("the archived message to reach Trash") {
+            store.mail.contains { $0.folder == .trash && $0.subject == first.subject }
+        }
         await store.choose(.trash)
-        try check(store.visible.count==1,"Preview delete")
+        try check(store.visible.count == 1 && store.visible.first?.subject == first.subject, "Preview delete")
         await store.choose(.inbox)
         store.prefs.archiveMarksRead = false
         let batch = Array(store.visible.filter { !$0.read }.prefix(2))
+        try check(batch.count == 2, "The bulk archive fixture has two unread messages")
         await store.apply(.archive, to: batch)
-        try await Task.sleep(for: .milliseconds(80))
+        let expectedSubjects = Set(batch.map(\.subject))
+        try await waitForState("both unread messages to reach Archive") {
+            expectedSubjects.isSubset(of: Set(store.mail.filter { $0.folder == .archive }.map(\.subject)))
+        }
         await store.choose(.archive)
-        try check(store.visible.count == batch.count && store.visible.allSatisfy { !$0.read }, "Bulk archive respects read opt-out")
+        try check(store.visible.count == batch.count && Set(store.visible.map(\.subject)) == expectedSubjects
+                  && store.visible.allSatisfy { !$0.read }, "Bulk archive respects read opt-out")
         let legacyJSON = Data(#"{"left":"Off","right":"Archive","smart":false,"pins":{"Inbox-1-1":true}}"#.utf8)
         let migrated = try JSONDecoder().decode(Preferences.self, from: legacyJSON)
         try check(migrated.left == .off && !migrated.smart && migrated.pins["Inbox-1-1"] == true
@@ -152,11 +163,11 @@ final class ScriptedWire:MailWire {
         try await verifyDefaultInbox()
         try verifySenderSync()
         try verifySenderScheduling()
-        let preview = InboxStore(moveDelay: 0.03)
+        let preview = InboxStore(moveDelay: 0.25)
         preview.preview()
         await preview.apply(.archive, to: preview.visible)
         try check(!preview.showInboxZero, "Inbox Zero waits for the Undo window to close")
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitForState("Inbox Zero after the archive completes") { preview.showInboxZero }
         try check(preview.showInboxZero && preview.zeroScene == .stillness, "A cleared sample inbox shows the lotus pond")
         preview.unread = true
         try check(!preview.showInboxZero, "Unread only hides Inbox Zero")
@@ -165,12 +176,15 @@ final class ScriptedWire:MailWire {
         try check(preview.zeroScene == .tea, "The sample preview can show the tea illustration")
         await preview.choose(.archive)
         try check(!preview.showInboxZero, "Inbox Zero stays out of other folders")
-        preview.move([preview.visible[0]], to: .inbox)
-        try await Task.sleep(for: .milliseconds(100))
+        guard let returning = preview.visible.first else { throw BrokenTest(label: "Missing archived message to return") }
+        preview.move([returning], to: .inbox)
+        try await waitForState("the archived message to return to Inbox") {
+            preview.mail.contains { $0.isInbox && $0.subject == returning.subject }
+        }
         await preview.choose(.inbox)
         try check(preview.zeroScene == nil && !preview.showInboxZero, "Returning a message clears the artwork")
         await preview.apply(.archive, to: preview.visible)
-        try await Task.sleep(for: .milliseconds(100))
+        try await waitForState("Inbox Zero after the returning message is archived") { preview.showInboxZero }
         try check(preview.showInboxZero && preview.zeroScene == .stillness, "A new clear alternates the scene")
         preview.disconnect()
     }
@@ -440,11 +454,15 @@ final class ScriptedWire:MailWire {
     }
 
     @MainActor private static func waitForSearch(_ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(3)
+        try await waitForState("Archive search to reach the expected state", until: condition)
+    }
+
+    @MainActor static func waitForState(_ expected: String, until condition: () -> Bool) async throws {
+        let deadline = ContinuousClock.now + .seconds(5)
         while !condition(), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(1))
+            try await Task.sleep(for: .milliseconds(10))
         }
-        guard condition() else { throw BrokenTest(label: "Archive search did not reach the expected state") }
+        guard condition() else { throw BrokenTest(label: "Timed out waiting for \(expected)") }
     }
 
     @MainActor static func verifySenderSync() throws {
