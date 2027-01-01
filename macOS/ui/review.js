@@ -21,7 +21,10 @@ window.senderReview = (() => {
  }
 
  function syncWarning(className='') {
-  if(!domainSyncError)return '';
+  if(!domainSyncError) {
+   if(!domainFailures)return '';
+   return '<div class="'+className+'" role="status"><span>Sender choices will retry automatically.</span> '+action('retryDomainSync','Retry')+'</div>';
+  }
   const copy={
    auth:'Update iCloud sign-in to sync sender choices.',
    throttled:'iCloud is limiting sender sync. Try again later.',

@@ -590,7 +590,18 @@ enum MailSearchOutcome {
             }
         } catch {
             guard token == session, !Task.isCancelled, !(error is CancellationError) else { return }
-            recordFailure(error as? InboxSyncError ?? .inbox)
+            if quiet {
+                // Keep the last downloaded mail usable and retry on the normal
+                // cadence. The inbox still shows its quiet "Downloaded mail"
+                // status with a manual Retry control.
+                offline = true
+                inboxComplete = false
+                zeroScene = nil
+                syncFailure = nil
+                reportSync("background-refresh-failed")
+            } else {
+                recordFailure(error as? InboxSyncError ?? .inbox)
+            }
         }
     }
 
@@ -1047,16 +1058,14 @@ enum MailSearchOutcome {
                     reportSenderSync("failed stage=signin")
                 case .throttled:
                     senderSyncSchedule.throttle()
-                    if senderSyncSchedule.shouldWarn {
-                        reviewSyncWarning = "iCloud Mail is limiting sign-ins. Sender sync will retry in five minutes."
-                    }
+                    // Throttling is temporary. The review screen still offers a
+                    // manual refresh, but routine backoff stays out of the way.
                     reportSenderSync("failed stage=throttled")
                 default:
                     let issue = failure as? SenderSyncIssue
                     reportSenderSync("failed stage=\(issue.map { String(describing: $0) } ?? "network")")
-                    if senderSyncSchedule.shouldWarn {
-                        reviewSyncWarning = issue?.userMessage ?? "Check your connection and try again."
-                    }
+                    // Network and server hiccups retry in the background. Keep
+                    // authentication failures visible because they need a fix.
                 }
             }
         }

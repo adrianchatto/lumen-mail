@@ -126,7 +126,11 @@ async function syncDomains(immediate=false){
    const code=domainFailureCodes.has(error?.senderSyncFailure)?error.senderSyncFailure:'network';
    domainFailures++;
    domainBlocked=terminalDomainFailure(code);
-   if(domainBlocked||domainFailures>=3)domainSyncError=code;
+   // Background polling is quiet. Keep failures discoverable in the domain
+   // manager; only a rejected credential or a failed user-requested sync needs
+   // an immediate warning.
+   if(code==='auth'||immediate)domainSyncError=code;
+   else if(!terminalDomainFailure(code))domainSyncError='';
   }
  }finally{
   domainSyncing=false;

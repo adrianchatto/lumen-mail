@@ -8,8 +8,8 @@ extension Tests {
         let retryDelays = [2, 5, 15, 30, 60, 60]
         for (index, seconds) in retryDelays.enumerated() {
             schedule.finish(success: false)
-            try check(schedule.nextDelay == .seconds(seconds) && schedule.shouldWarn == (index >= 2),
-                      "Sender failure \(index + 1): retry after \(seconds) seconds, warn after the third failure")
+            try check(schedule.nextDelay == .seconds(seconds) && !schedule.shouldWarn,
+                      "Sender failure \(index + 1): back off quietly and retry after \(seconds) seconds")
         }
         schedule.finish(success: true)
         try check(schedule.failures == 0 && !schedule.shouldWarn && schedule.nextDelay == .seconds(15),

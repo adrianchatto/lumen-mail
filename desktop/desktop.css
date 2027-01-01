@@ -1,4 +1,5 @@
 body{font-family:"Segoe UI",system-ui,sans-serif}
+aside{background-image:linear-gradient(180deg,color-mix(in srgb,var(--side) 94%,transparent) 0%,color-mix(in srgb,var(--side) 89%,transparent) 70%,transparent 100%),url('../Brand/inbox-landscape.jpg');background-position:center,bottom center;background-size:cover,100% auto;background-repeat:no-repeat}
 .drag{height:17px}
 .portable-login{padding:26px;width:min(410px,92vw);border:1px solid var(--line);border-radius:18px;color:var(--ink);background:var(--bg);box-shadow:var(--shadow)}
 .portable-login::backdrop{background:#23171475}

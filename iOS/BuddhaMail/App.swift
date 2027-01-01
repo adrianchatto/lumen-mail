@@ -381,6 +381,29 @@ struct InboxView:View {
                 }.font(.subheadline.weight(.medium)).padding(.horizontal).padding(.vertical,8).background(Color.accentColor.opacity(0.09))
             }
             if store.folder == .inbox && store.customFolder == nil && store.query.isEmpty && !selecting {
+                HStack(alignment: .bottom) {
+                    Text("Inbox")
+                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .accessibilityAddTraits(.isHeader)
+                    Image(systemName: "chevron.down")
+                        .font(.title3.weight(.medium))
+                        .padding(.bottom, 5)
+                        .accessibilityHidden(true)
+                    Spacer()
+                }
+                .padding(.horizontal, 20)
+                .frame(height: 106, alignment: .bottomLeading)
+                .background {
+                    GeometryReader { proxy in
+                        Image("InboxLandscape")
+                            .resizable().scaledToFill()
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .clipped()
+                            .overlay(.white.opacity(0.18))
+                    }
+                }
+            }
+            if store.folder == .inbox && store.customFolder == nil && store.query.isEmpty && !selecting {
                 if store.prefs.zen.options.enabled { ZenInboxStrip(showDay:$showDay) }
                 HStack(spacing: 16) {
                     Picker("Inbox view",selection:$store.prefs.smart){
@@ -428,6 +451,43 @@ struct InboxView:View {
                 RemindersView().toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Done") { showReminders = false } }
                 }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if store.folder == .inbox && store.customFolder == nil && store.query.isEmpty && !selecting {
+                HStack(spacing: 12) {
+                    Button {
+                        store.updateZen { $0.enabled.toggle() }
+                        if store.prefs.zen.options.enabled { showDay = true }
+                        Task { await store.uploadZen() }
+                    } label: {
+                        HStack(spacing: 10) {
+                            ZenLotus().stroke(style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
+                                .frame(width: 26, height: 26)
+                            Text(store.prefs.zen.options.enabled ? "Classic" : "Zen Mode")
+                        }
+                        .font(.headline)
+                        .padding(.horizontal, 18)
+                        .frame(minHeight: 52)
+                        .background(.regularMaterial, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(store.prefs.zen.options.enabled ? "Switch to Classic" : "Turn on Zen Mode")
+                    Spacer(minLength: 0)
+                    Button { store.composer = Draft() } label: {
+                        Image(systemName: "square.and.pencil")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 58, height: 58)
+                            .background(Color.accentColor.gradient, in: Circle())
+                    }
+                    .accessibilityLabel("Compose message")
+                    .disabled(store.busy)
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+                .padding(.bottom, 5)
+                .background(.ultraThinMaterial)
             }
         }
         .toolbar {

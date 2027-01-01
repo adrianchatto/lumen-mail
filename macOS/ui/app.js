@@ -482,7 +482,10 @@ async function sync(folder=realBox(),mode='',quiet=false){
   if(e.code==='auth-rejected')rejectedUsernameModes.add(alternate||usernameMode);
   if(folder==='Inbox')inboxTotal=null;
   if(query()||(folder==='Inbox'&&box==='Inbox'&&!current()))render();
-  if(!quiet||e.code)fail(e)
+  // Keep routine connection hiccups in the account status; interrupt only for
+  // a failed user refresh or an authentication/rate-limit condition that needs
+  // the user to take action.
+  if(!quiet||['auth-rejected','password-expired','imap-throttled'].includes(e.code))fail(e)
  }
  finally{
   syncing=false;sidebar();document.querySelector('[data-do="refresh"]').classList.remove('loading');
