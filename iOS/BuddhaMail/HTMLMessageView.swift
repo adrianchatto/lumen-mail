@@ -5,20 +5,21 @@ struct HTMLMessageBody: View {
     let html: String
     let inlineImages: [String: Data]
     let plain: String
-    let canLoadRemoteImages: Bool
-    var senderDomainApproved = false
-    var senderDomainDeclined = false
+    let remoteImagePolicy: RemoteImagePolicy
     let openLink: (URL) -> Void
 
     @ScaledMetric(relativeTo: .body) private var textScale = 1.0
     @State private var showText = false
-    @State private var allowRemoteImages = false
+    @State private var grantedForPolicy: RemoteImagePolicy?
+    @State private var hideRemoteImages = false
+    @State private var confirmLoad = false
     @State private var hasRemoteImages = false
     @State private var failed = false
     @State private var height: CGFloat = 0
 
     private var remoteImagesAllowed: Bool {
-        canLoadRemoteImages && !senderDomainDeclined && (senderDomainApproved || allowRemoteImages)
+        let override: Bool? = hideRemoteImages ? false : grantedForPolicy == remoteImagePolicy ? true : nil
+        return remoteImagePolicy.allows(override)
     }
 
     var body: some View {
@@ -52,6 +53,18 @@ struct HTMLMessageBody: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: remoteImagePolicy) { _, _ in grantedForPolicy = nil }
+        .alert("Load remote images?", isPresented: $confirmLoad) {
+            Button("Load images") {
+                guard remoteImagePolicy == .manual || remoteImagePolicy == .automatic else { return }
+                height = 0
+                hideRemoteImages = false
+                grantedForPolicy = remoteImagePolicy
+            }
+            Button("Cancel", role: .cancel) { }
+        } message: {
+            Text("Loading images in this message can tell the sender you’ve opened it.")
+        }
     }
 
     @ViewBuilder private var controls: some View {
@@ -64,10 +77,15 @@ struct HTMLMessageBody: View {
                 height = 0
             }
         }
-        if canLoadRemoteImages && !senderDomainApproved && !senderDomainDeclined && hasRemoteImages && !showText && !failed {
-            Button(allowRemoteImages ? "Hide remote images" : "Load remote images") {
-                height = 0
-                allowRemoteImages.toggle()
+        if (remoteImagePolicy == .manual || remoteImagePolicy == .automatic) && hasRemoteImages && !showText && !failed {
+            Button(remoteImagesAllowed ? "Hide remote images" : "Load remote images") {
+                if remoteImagesAllowed {
+                    height = 0
+                    hideRemoteImages = true
+                    grantedForPolicy = nil
+                } else {
+                    confirmLoad = true
+                }
             }
         }
     }

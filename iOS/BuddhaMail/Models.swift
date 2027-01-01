@@ -75,10 +75,15 @@ struct Draft:Identifiable,Codable {
     var trackReply: Bool?
     var from:String?
     var inheritedSubject: String?
+    var sourceMessageID: String?
+    var responseMode: ReplyMode?
     var includeOriginal=true
     var files:[Enclosure]=[]
     var modified=Date()
-    var empty:Bool { to+cc+bcc+subject+body == "" && files.isEmpty }
+    var empty:Bool {
+        to.isEmpty && cc.isEmpty && bcc.isEmpty && subject.isEmpty && body.isEmpty
+            && original.isEmpty && from == nil && trackReply != true && files.isEmpty
+    }
 }
 extension Draft {
     var needsAttachmentReminder: Bool {
@@ -106,7 +111,7 @@ extension Draft {
     }
 }
 
-enum ReplyMode {case reply,all,forward}
+enum ReplyMode: String, Codable {case reply,all,forward}
 struct Message:Identifiable, Codable {
     var folder:Mailbox
     var uid:Int,validity:Int
@@ -150,6 +155,8 @@ struct Message:Identifiable, Codable {
     func respond(_ mode:ReplyMode,as user:String)->Draft {
         var d=Draft()
         let forward=mode == .forward
+        d.sourceMessageID = id
+        d.responseMode = mode
         let prefix=forward ? "Fwd: " : "Re: "
         d.subject=(subject.lowercased().hasPrefix(prefix.lowercased()) ? "" : prefix)+subject
         d.inheritedSubject = d.subject
@@ -240,9 +247,9 @@ struct Preferences:Codable {
             right=try c.decodeIfPresent(Swipe.self,forKey:.right) ?? .trash
             // Older preferences stored the default and an explicitly selected Trash alike.
             // Move the gesture to Archive and let users restore tap-only Trash in Settings.
-            if right == .trash {
+            if left == .archive && right == .trash {
                 right = .archive
-                if left == .archive { left = .trash }
+                left = .trash
                 showSwipeMigrationNotice = true
             }
         }
@@ -300,11 +307,13 @@ struct DomainReview:Codable, Equatable {
     var cursorValidity=""
     var cursorUID=0
     var sharedDecisions: [String: SenderDecision]?
+    var restoredFamiliar: Set<String>?
 
     func status(sender:String, ownAddresses:[String]=[]) -> String {
         guard let host=ReviewAddress.domain(of:sender) else { return "allowed" }
         let own=Set(ownAddresses.compactMap{ReviewAddress.validAddress($0)})
         if own.contains(sender.trimmed.lowercased()) { return "allowed" }
+        if decisions[host] == "pending", restoredFamiliar?.contains(host) == true { return "allowed" }
         if let value=decisions[host] { return value }
         return known.contains(host) ? "allowed" : "pending"
     }
@@ -318,6 +327,7 @@ struct DomainReview:Codable, Equatable {
                                       id: UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())
         sharedDecisions = events
         decisions[host] = decision
+        restoredFamiliar?.remove(host)
     }
 
     mutating func ingest(_ rows: [Message], box: String, customFolder: Bool = false,
@@ -472,6 +482,7 @@ struct ZenWork: Codable {
     var options = ZenOptions()
     var pending = false
     var todos: [ZenEntry] = []
+    var dismissedPriorities: Set<String>?
     var waiting: [ZenEntry] = []
     var snoozes = [String:Int]()
     var deferred = [String:Date]()

@@ -19,13 +19,25 @@ struct RootView:View {
         let nextWake = [store.nextSnoozeWake,store.nextZenWake].compactMap { $0 }.min()
         Group {
             if store.signedIn {
-                if let session=store.zenSession,store.zen(.focus) { ZenSessionView(session:session) }
-                else if UIDevice.current.userInterfaceIdiom == .pad {
-                    NavigationStack { IPadMailView(showSettings: $settings) }
-                } else { NavigationStack(path:$store.path){
-                    InboxView(showSettings:$settings)
-                        .navigationDestination(for:String.self){id in ReaderView(id:id)}
-                } }
+                let focusedSession = store.zen(.focus) ? store.zenSession : nil
+                ZStack {
+                    Group {
+                        if UIDevice.current.userInterfaceIdiom == .pad {
+                            IPadMailView(showSettings: $settings)
+                        } else {
+                            NavigationStack(path: $store.path) {
+                                PhoneMailboxView(showSettings: $settings)
+                                    .navigationDestination(for: String.self) { id in ReaderView(id: id) }
+                            }
+                        }
+                    }
+                    .opacity(focusedSession == nil ? 1 : 0)
+                    .allowsHitTesting(focusedSession == nil)
+                    .disabled(focusedSession != nil)
+                    .accessibilityHidden(focusedSession != nil)
+
+                    if let focusedSession { ZenSessionView(session: focusedSession) }
+                }
             }else{ConnectView()}
         }
         .preferredColorScheme(store.prefs.appearance == .light ? .light : store.prefs.appearance == .dark ? .dark : nil)
@@ -67,155 +79,215 @@ struct RootView:View {
 }
 
 private struct IPadMailView: View {
+    private enum Layout: Equatable {
+        case wide, split, stacked
+
+        init(width: CGFloat, compact: Bool, accessibilityText: Bool) {
+            // A split must still leave roughly 440 points for the reader. At
+            // accessibility sizes the list and reader both need more room.
+            if !compact && width >= (accessibilityText ? 1_350 : 1_050) { self = .wide }
+            else if !compact && width >= (accessibilityText ? 950 : 720) { self = .split }
+            else { self = .stacked }
+        }
+    }
+
     @EnvironmentObject private var store: InboxStore
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var typeSize
     @Binding var showSettings: Bool
     @State private var selectedID: String?
+    @State private var compactPath = [String]()
     @State private var foldersVisible = true
     @State private var showFolders = false
-    @State private var zenFocus = false
+    @State private var fullScreenReading = false
+    @State private var showDay = false
     @State private var showReview = false
+    @State private var showReminders = false
     @State private var showFiles = false
 
-    private var wide: Bool { sizeClass == .regular }
-    private var showFolderPane: Bool { wide && foldersVisible && !zenFocus }
+    private var selectedMessage: Message? { selectedID.flatMap(store.message) }
 
     var body: some View {
         GeometryReader { geometry in
-            let landscapeColumns = geometry.size.width >= 1050
-            HStack(spacing: 0) {
-                if showFolderPane {
-                    folderPane.frame(width: landscapeColumns ? 220 : 250)
-                    Divider()
+            let layout = Layout(width: geometry.size.width, compact: sizeClass == .compact,
+                                accessibilityText: typeSize.isAccessibilitySize)
+            let reading = layout != .stacked && fullScreenReading && selectedMessage != nil
+            let rail = layout == .wide && foldersVisible && !reading
+            NavigationStack(path: $compactPath) {
+                HStack(spacing: 0) {
+                    if rail {
+                        MailboxRail().frame(width: 214)
+                        Divider()
+                    }
+                    if !reading {
+                        MailboxList(
+                            phone: false,
+                            showDay: $showDay,
+                            showReview: $showReview,
+                            selectedID: selectedID,
+                            openMessage: { open($0, layout: layout) }
+                        ) {
+                            HStack(spacing: 8) {
+                                BrandMark(size: 28)
+                                if layout == .wide {
+                                    Text(store.folderTitle)
+                                        .font(.title.bold())
+                                        .accessibilityAddTraits(.isHeader)
+                                } else {
+                                    Button { showFolders = true } label: { MailboxTitle() }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel("Mailboxes")
+                                        .accessibilityValue(store.folderTitle)
+                                        .accessibilityAddTraits(.isHeader)
+                                        .accessibilityIdentifier("mailboxPicker")
+                                        .keyboardShortcut("1", modifiers: [.command, .option])
+                                        .disabled(store.busy)
+                                }
+                            }
+                        }
+                        .frame(width: layout == .stacked ? nil : layout == .wide ? 322 : 278)
+                        .frame(maxWidth: layout == .stacked ? .infinity : nil)
+                    }
+                    if layout != .stacked {
+                        if !reading { Divider() }
+                        if let selectedID, selectedMessage != nil {
+                            ReaderView(id: selectedID, inlineReplyEnabled: true).id(selectedID)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            ContentUnavailableView(
+                                "Select a message", systemImage: "envelope",
+                                description: Text("Your selected message will open here.")
+                            )
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
                 }
-                if !zenFocus {
-                    messagePane.frame(width: landscapeColumns ? 330 : min(360, geometry.size.width * 0.42))
-                    if landscapeColumns { Divider() }
+                .background(Color(uiColor: .systemBackground))
+                .searchable(text: $store.query, prompt: searchPrompt(store))
+                .navigationTitle(store.folderTitle)
+                .compactTitle()
+                .navigationDestination(for: String.self) { id in
+                    ReaderView(id: id, inlineReplyEnabled: false).id(id)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) { composeButton }
+                        }
                 }
-                if landscapeColumns || selectedID != nil || zenFocus {
-                    readerPane.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .toolbar {
+                    ToolbarItem(placement: .principal) {
+                        Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+                    }
+                    if layout == .wide && !reading {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button { foldersVisible.toggle() } label: {
+                                Label(foldersVisible ? "Hide folders" : "Show folders", systemImage: "sidebar.left")
+                            }
+                            .keyboardShortcut("1", modifiers: [.command, .option])
+                        }
+                    }
+                    ToolbarItemGroup(placement: .topBarTrailing) {
+                        if reading {
+                            Button("Exit full-screen reading", systemImage: "arrow.down.right.and.arrow.up.left") {
+                                fullScreenReading = false
+                            }
+                            .keyboardShortcut(.escape, modifiers: [])
+                        } else if layout != .stacked && selectedMessage != nil {
+                            Button("Read full screen", systemImage: "arrow.up.left.and.arrow.down.right") {
+                                fullScreenReading = true
+                            }
+                        }
+                        composeButton
+                        MailboxTools(showSettings: $showSettings, showReview: $showReview,
+                                     showReminders: $showReminders, showFiles: $showFiles,
+                                     showDay: $showDay, showsZenToggle: true)
+                    }
                 }
             }
-            .background(Color(uiColor: .systemBackground))
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        if landscapeColumns { withAnimation(.snappy) { foldersVisible.toggle() } }
-                        else { showFolders = true }
-                    } label: {
-                        Image(systemName: landscapeColumns ? "sidebar.left" : "folder")
-                    }
-                    .accessibilityLabel(landscapeColumns ? (foldersVisible ? "Hide folders" : "Show folders") : "Choose folder")
-                    .keyboardShortcut("1", modifiers: [.command, .option])
-                }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { store.composer = Draft() } label: { Label("Compose", systemImage: "square.and.pencil") }
-                        .keyboardShortcut("n", modifiers: .command)
-                        .disabled(store.busy)
-                    Button { zenFocus.toggle() } label: {
-                        Label(zenFocus ? "Exit Zen focus" : "Zen focus", systemImage: "leaf")
-                    }
-                    .keyboardShortcut(.escape, modifiers: [])
-                    Menu {
-                        Button("Sender Review", systemImage: "person.crop.rectangle") { showReview = true }
-                        Button("Files", systemImage: "folder") { showFiles = true }
-                        Button("Settings", systemImage: "gearshape") { showSettings = true }
-                    } label: { Label("More", systemImage: "ellipsis.circle") }
+            .onChange(of: layout, initial: true) { _, layout in
+                if layout == .stacked {
+                    fullScreenReading = false
+                    compactPath = selectedMessage.map { [$0.id] } ?? []
+                } else {
+                    compactPath = []
                 }
             }
-            .sheet(isPresented: $showReview) { NavigationStack { DomainReviewView() } }
-            .sheet(isPresented: $showFiles) { MailFilesView() }
+            .onChange(of: store.folder) { _, _ in clearReader() }
+            .onChange(of: store.customFolder) { _, _ in clearReader() }
+            .onChange(of: store.query) { _, query in
+                if !query.trimmed.isEmpty {
+                    fullScreenReading = false
+                    compactPath = []
+                }
+            }
+            .onChange(of: selectedMessage?.id) { _, availableID in
+                if availableID == nil && selectedID != nil { clearReader() }
+            }
+            .mailboxSheets(showFiles: $showFiles, showReview: $showReview, showReminders: $showReminders)
+            .zenDaySheet(show: $showDay) { open($0, layout: layout) }
             .sheet(isPresented: $showFolders) {
                 NavigationStack {
-                    folderPane
+                    MailboxRail(onChoose: { showFolders = false })
                         .navigationTitle("Mailboxes")
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showFolders = false } } }
-                }
-            }
-            .onChange(of: store.folderTitle) { _, _ in selectedID = nil }
-            .onChange(of: store.visible.map(\.id)) { _, ids in
-                if let selectedID, !ids.contains(selectedID) { self.selectedID = nil }
-            }
-            .onChange(of: store.zenSession?.index) { _, index in
-                if index != nil { zenFocus = true }
-            }
-        }
-        .navigationTitle("")
-    }
-
-    private var folderPane: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
-                BrandMark().frame(width: 42, height: 42)
-                Text("Buddha Mail").font(.title3.weight(.semibold))
-            }.padding(.horizontal, 16).padding(.top, 16)
-            List {
-                ForEach(Mailbox.allCases) { box in
-                    Button {
-                        showFolders = false
-                        Task { await store.choose(box) }
-                    } label: {
-                        Label(box.rawValue, systemImage: box.systemName)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 5)
-                    }
-                    .listRowBackground(store.folder == box && store.customFolder == nil ? Color.accentColor.opacity(0.14) : Color.clear)
-                    .accessibilityAddTraits(store.folder == box && store.customFolder == nil ? .isSelected : [])
-                }
-                ForEach(store.customFolders, id: \.self) { name in
-                    Button { showFolders = false; Task { await store.choose(.inbox, custom: name) } } label: {
-                        Label(IMAP.folderName(name), systemImage: "folder")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                }
-            }
-            .listStyle(.plain)
-            Button { store.updateZen { $0.enabled.toggle() }; Task { await store.uploadZen() } } label: {
-                Label(store.prefs.zen.options.enabled ? "Zen Mode on" : "Zen Mode", systemImage: "leaf")
-                    .frame(maxWidth: .infinity, minHeight: 48)
-            }
-            .buttonStyle(.bordered)
-            .padding(12)
-        }
-        .background(Color(uiColor: .secondarySystemBackground))
-    }
-
-    private var messagePane: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(store.folderTitle).font(.largeTitle.bold()).lineLimit(1)
-                Spacer()
-                Button { store.composer = Draft() } label: { Image(systemName: "square.and.pencil") }
-                    .accessibilityLabel("Compose message")
-            }.padding(.horizontal, 18).padding(.vertical, 12)
-            TextField("Search mail", text: $store.query)
-                .textFieldStyle(.roundedBorder).padding(.horizontal, 14).padding(.bottom, 8)
-            List(selection: $selectedID) {
-                ForEach(store.visible) { message in
-                    Button { selectedID = message.id } label: { MessageRow(m: message) }
-                        .buttonStyle(.plain)
-                        .tag(message.id)
-                        .contextMenu {
-                            if message.isInbox { Button("Archive", systemImage: "archivebox") { store.move([message], to: .archive) } }
-                            Button("Pin", systemImage: "pin") { Task { await store.apply(.pin, to: message) } }
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { showFolders = false }
+                            }
                         }
                 }
             }
-            .listStyle(.plain)
-            .refreshable { await store.refresh() }
         }
-        .frame(maxHeight: .infinity)
     }
 
-    @ViewBuilder private var readerPane: some View {
-        if zenFocus {
-            if let id = selectedID { ReaderView(id: id).id(id) }
-            else { ContentUnavailableView("Zen focus", systemImage: "leaf", description: Text("Choose a message, or press Escape to return to your mail.")) }
-        } else if let id = selectedID {
-            ReaderView(id: id).id(id)
-        } else {
-            ContentUnavailableView("Select a message", systemImage: "envelope", description: Text("Your selected message will open here."))
+    private var composeButton: some View {
+        Button("Compose message", systemImage: "square.and.pencil") { store.composer = Draft() }
+            .keyboardShortcut("n", modifiers: .command)
+            .disabled(store.busy)
+    }
+
+    private func open(_ id: String, layout: Layout) {
+        selectedID = id
+        if layout == .stacked { compactPath = [id] }
+    }
+
+    private func clearReader() {
+        selectedID = nil
+        compactPath = []
+        fullScreenReading = false
+    }
+}
+
+private struct MailboxRail: View {
+    @EnvironmentObject private var store: InboxStore
+    var onChoose: () -> Void = {}
+
+    var body: some View {
+        List {
+            ForEach(Mailbox.allCases) { box in
+                item(box.rawValue, icon: box.systemName, selected: store.customFolder == nil && store.folder == box) {
+                    await store.choose(box)
+                }
+            }
+            ForEach(store.customFolders, id: \.self) { name in
+                item(IMAP.folderName(name), icon: "folder", selected: store.customFolder == name) {
+                    await store.choose(.inbox, custom: name)
+                }
+            }
         }
+        .listStyle(.plain)
+        .background(Color(uiColor: .secondarySystemBackground))
+    }
+
+    private func item(_ name: String, icon: String, selected: Bool, action: @escaping () async -> Void) -> some View {
+        Button {
+            onChoose()
+            Task { await action() }
+        } label: {
+            Label(name, systemImage: icon)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .listRowBackground(selected ? Color.accentColor.opacity(0.14) : Color.clear)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .disabled(store.busy)
     }
 }
 
@@ -338,11 +410,14 @@ private struct ArchiveUndoStrip: View {
 
 extension View {
     @ViewBuilder func editor(item:Binding<Draft?>)->some View {
-        #if os(iOS)
-        self.fullScreenCover(item:item){d in ComposeView(draft:d)}
-        #else
-        self.sheet(item:item){d in ComposeView(draft:d).frame(minWidth:540,minHeight:650)}
-        #endif
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            self.sheet(item: item) { draft in
+                ComposeView(draft: draft)
+                    .presentationDetents([.large])
+            }
+        } else {
+            self.fullScreenCover(item: item) { draft in ComposeView(draft: draft) }
+        }
     }
     @ViewBuilder func addressInput()->some View {
         #if os(iOS)
@@ -361,12 +436,14 @@ extension View {
 }
 
 struct BrandMark:View {
+    var size: CGFloat = 88
+
     var body:some View {
         Image("BrandMark")
             .resizable().scaledToFit()
-            .frame(width:88,height:88)
-            .clipShape(RoundedRectangle(cornerRadius:20,style:.continuous))
-            .shadow(color:Color.orange.opacity(0.18),radius:14,y:6)
+            .frame(width: size, height: size)
+            .clipShape(RoundedRectangle(cornerRadius: size * 0.23, style: .continuous))
+            .shadow(color: Color.orange.opacity(0.18), radius: size * 0.16, y: size * 0.07)
             .accessibilityHidden(true)
     }
 }
@@ -446,7 +523,7 @@ struct ConnectView:View {
                 Label("Your password stays in this device’s Keychain. Buddha Mail connects directly to Apple.",systemImage:"lock.shield")
                     .font(.subheadline).foregroundStyle(.secondary)
                 Divider()
-                Text("Use Sign-In and Security → App-Specific Passwords in your Apple Account. Generate a password for Buddha Mail on this iPhone.")
+                Text("Use Sign-In and Security → App-Specific Passwords in your Apple Account. Generate a password for Buddha Mail on this device.")
                     .font(.subheadline)
                 Link("Open Apple Account",destination:URL(string:"https://account.apple.com/")!).font(.headline)
                 Button("Explore with sample mail"){store.preview()}.disabled(store.busy).frame(maxWidth:.infinity).padding(.vertical,12)
@@ -475,237 +552,456 @@ struct Avatar:View {
             .frame(width:40,height:40).background(color.opacity(0.13),in:Circle())
     }
 }
-struct MessageRow:View {
-    let m:Message
-    @EnvironmentObject var store:InboxStore
-    var body:some View {
-        HStack(alignment:.top,spacing:11){
-            Avatar(name:m.label)
-                .overlay(alignment:.topLeading){if !m.read{Circle().fill(Color.accentColor).frame(width:9,height:9).offset(x:-3,y:0)}}
-            VStack(alignment:.leading,spacing:4){
-                HStack(spacing:6){
-                    Text(m.label.isEmpty ? "Unknown sender":m.label).fontWeight(m.read ? .medium:.bold).lineLimit(1)
-                    Spacer(minLength:0)
-                    if store.zen(.desk) && m.desk == true { Image(systemName:"desktopcomputer").accessibilityLabel("Back at my desk") }
-                    if store.pinned(m){Image(systemName:"pin.fill").foregroundStyle(Color.accentColor).font(.caption)}
-                    if !m.files.isEmpty{Image(systemName:"paperclip").font(.caption)}
-                    if let wake=store.snoozeWake(m),wake>Date() {
-                        Image(systemName:"clock").font(.caption)
-                        Text(wake,style:.relative).font(.caption)
-                    }else if m.date != .distantPast {
-                        Text(Calendar.current.isDateInToday(m.date) ? m.date.formatted(date:.omitted,time:.shortened):m.date.formatted(.dateTime.month(.abbreviated).day())).font(.caption).foregroundStyle(.secondary)
+struct MessageRow: View {
+    let m: Message
+    @EnvironmentObject var store: InboxStore
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var status: String {
+        var labels = [m.read ? "Read" : "Unread"]
+        if store.pinned(m) { labels.append("Pinned") }
+        if !m.files.isEmpty { labels.append("Has attachments") }
+        if store.zen(.desk) && m.desk == true { labels.append("Back at my desk") }
+        if store.snoozed(m) { labels.append("Snoozed") }
+        return labels.joined(separator: ", ")
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 11) {
+            if !typeSize.isAccessibilitySize {
+                Avatar(name: m.label)
+                    .overlay(alignment: .topLeading) {
+                        if !m.read {
+                            Circle().fill(Color.accentColor).frame(width: 9, height: 9).offset(x: -3)
+                        }
+                    }
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                if typeSize.isAccessibilitySize {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        if !m.read {
+                            Circle().fill(Color.accentColor).frame(width: 8, height: 8)
+                                .accessibilityHidden(true)
+                        }
+                        Text(m.label.isEmpty ? "Unknown sender" : m.label).fontWeight(m.read ? .medium : .bold)
+                    }
+                    metadata
+                } else {
+                    HStack(spacing: 6) {
+                        Text(m.label.isEmpty ? "Unknown sender" : m.label)
+                            .fontWeight(m.read ? .medium : .bold).lineLimit(1)
+                            .layoutPriority(1)
+                        Spacer(minLength: 0)
+                        metadata
                     }
                 }
-                Text(m.subject).font(.subheadline).fontWeight(m.read ? .regular:.semibold).lineLimit(1)
+                Text(m.subject.isEmpty ? "(No subject)" : m.subject)
+                    .font(.subheadline).fontWeight(m.read ? .regular : .semibold)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                 if store.isArchiveSearchResult(m) {
                     Label("iCloud Archive", systemImage: "archivebox")
                         .font(.caption.weight(.medium)).foregroundStyle(.secondary)
                 }
-                Text(m.summary.isEmpty ? (m.partial ? "Tap to load the message":"No message text"):m.summary)
+                Text(m.summary.isEmpty ? (m.partial ? "Tap to load the message" : "No message text") : m.summary)
                     .font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
             }
-        }.padding(.vertical,7)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .padding(.vertical, 7)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(status)
+    }
+
+    private var metadata: some View {
+        HStack(spacing: 6) {
+            if store.zen(.desk) && m.desk == true {
+                Image(systemName: "desktopcomputer").accessibilityHidden(true)
+            }
+            if store.pinned(m) {
+                Image(systemName: "pin.fill").foregroundStyle(Color.accentColor).accessibilityHidden(true)
+            }
+            if !m.files.isEmpty { Image(systemName: "paperclip").accessibilityHidden(true) }
+            if let wake = store.snoozeWake(m), wake > .now {
+                Image(systemName: "clock").accessibilityHidden(true)
+                Text(wake, style: .relative)
+            } else if m.date != .distantPast {
+                Text(Calendar.current.isDateInToday(m.date)
+                     ? m.date.formatted(date: .omitted, time: .shortened)
+                     : m.date.formatted(.dateTime.month(.abbreviated).day()))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .font(.caption)
     }
 }
 
-struct InboxView:View {
-    @EnvironmentObject var store:InboxStore
-    @Environment(\.layoutDirection) private var layoutDirection
-    @Binding var showSettings:Bool
-    @State private var collapsed=Set<Grouping>()
-    @State private var selecting = false
-    @State private var selected = Set<String>()
+@MainActor private func searchPrompt(_ store: InboxStore) -> String {
+    if store.folder == .drafts { return "Search drafts on this device" }
+    return store.demo ? "Search sample mail" : "Search iCloud Mail"
+}
+
+private struct MailboxTitle: View {
+    @EnvironmentObject private var store: InboxStore
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(store.folderTitle)
+                .font(.system(.largeTitle, design: .rounded, weight: .bold))
+            Image(systemName: "chevron.down")
+                .font(.subheadline.weight(.semibold))
+                .accessibilityHidden(true)
+        }
+        .frame(minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct PhoneMailboxView: View {
+    @EnvironmentObject private var store: InboxStore
+    @Binding var showSettings: Bool
+    @State private var showDay = false
     @State private var showReview = false
     @State private var showReminders = false
     @State private var showFiles = false
-    @State private var showDay = false
+
+    var body: some View {
+        MailboxList(phone: true, showDay: $showDay, showReview: $showReview) {
+            Menu {
+                ForEach(Mailbox.allCases) { box in
+                    folderButton(box.rawValue, icon: box.systemName, selected: store.customFolder == nil && store.folder == box) {
+                        await store.choose(box)
+                    }
+                }
+                if !store.customFolders.isEmpty {
+                    Divider()
+                    ForEach(store.customFolders, id: \.self) { name in
+                        folderButton(IMAP.folderName(name), icon: "folder", selected: store.customFolder == name) {
+                            await store.choose(.inbox, custom: name)
+                        }
+                    }
+                }
+            } label: { MailboxTitle() }
+            .foregroundStyle(Color.primary)
+            .accessibilityLabel("Mailboxes")
+            .accessibilityValue(store.folderTitle)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("mailboxPicker")
+            .disabled(store.busy)
+        }
+        .navigationTitle(store.folderTitle)
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $store.query, prompt: searchPrompt(store))
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Color.clear.frame(width: 1, height: 1).accessibilityHidden(true)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                MailboxTools(showSettings: $showSettings, showReview: $showReview,
+                             showReminders: $showReminders, showFiles: $showFiles,
+                             showDay: $showDay, showsZenToggle: false)
+            }
+        }
+        .mailboxSheets(showFiles: $showFiles, showReview: $showReview, showReminders: $showReminders)
+        .zenDaySheet(show: $showDay) { store.path = [$0] }
+    }
+
+    private func folderButton(_ title: String, icon: String, selected: Bool, action: @escaping () async -> Void) -> some View {
+        Button {
+            Task { await action() }
+        } label: {
+            Label(title, systemImage: selected ? "checkmark" : icon)
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+}
+
+private struct MailboxTools: View {
+    @EnvironmentObject private var store: InboxStore
+    @Binding var showSettings: Bool
+    @Binding var showReview: Bool
+    @Binding var showReminders: Bool
+    @Binding var showFiles: Bool
+    @Binding var showDay: Bool
+    let showsZenToggle: Bool
+
+    var body: some View {
+        Menu {
+            Button("Sender Review", systemImage: "person.crop.rectangle") { showReview = true }
+            Button("Files", systemImage: "folder") { showFiles = true }
+            if !store.demo {
+                Button("Tasks & Reminders", systemImage: "checklist") { showReminders = true }
+            }
+            if store.prefs.zen.options.enabled {
+                Button("My day", systemImage: "sun.max") { showDay = true }
+            }
+            if showsZenToggle {
+                Button(zenToggleTitle, systemImage: "leaf", action: toggleZen)
+            }
+            Button("Settings", systemImage: "gearshape") { showSettings = true }
+        } label: { Label("Mailbox tools", systemImage: "ellipsis.circle") }
+    }
+
+    private var zenToggleTitle: String {
+        store.prefs.zen.options.enabled ? "Switch to Classic" : "Turn on Zen Mode"
+    }
+
+    private func toggleZen() {
+        store.updateZen { $0.enabled.toggle() }
+        Task { await store.uploadZen() }
+    }
+}
+
+private extension View {
+    func mailboxSheets(showFiles: Binding<Bool>, showReview: Binding<Bool>, showReminders: Binding<Bool>) -> some View {
+        self.sheet(isPresented: showFiles) { MailFilesView() }
+            .sheet(isPresented: showReview) { NavigationStack { DomainReviewView() } }
+            .sheet(isPresented: showReminders) {
+                NavigationStack {
+                    RemindersView().toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { showReminders.wrappedValue = false }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+private struct MailboxList<Heading: View>: View {
+    @EnvironmentObject private var store: InboxStore
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @Environment(\.isSearching) private var isSearching
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let phone: Bool
+    @Binding var showDay: Bool
+    @Binding var showReview: Bool
+    var selectedID: String? = nil
+    var openMessage: ((String) -> Void)? = nil
+    @ViewBuilder var heading: () -> Heading
+    @State private var collapsed = Set<Grouping>()
+    @State private var selecting = false
+    @State private var selected = Set<String>()
+
     private var selectedRows: [Message] { store.visible.filter { selected.contains($0.id) } }
-    private var grouped:Bool {store.folder == .inbox && store.customFolder == nil && store.prefs.smart && store.query.isEmpty && !selecting}
+    private var grouped: Bool { isInboxMailbox && store.prefs.smart && store.query.trimmed.isEmpty && !selecting }
     private var isInboxMailbox: Bool { store.folder == .inbox && store.customFolder == nil }
+    private var inboxHome: Bool { isInboxMailbox && store.query.trimmed.isEmpty && !selecting }
     private var archivingInbox: Bool {
         isInboxMailbox && store.query.isEmpty && (store.archiveStatus != nil || !store.archiveUndos.isEmpty)
     }
     private var rightSwipeEdge: HorizontalEdge { layoutDirection == .rightToLeft ? .trailing : .leading }
     private var leftSwipeEdge: HorizontalEdge { layoutDirection == .rightToLeft ? .leading : .trailing }
-    var body:some View {
-        VStack(spacing:0) {
-            if store.demo {
-                HStack{
-                    Label("Preview • Sample mail",systemImage:"sparkles")
-                    Spacer()
-                    Button("Exit"){store.disconnect()}
-                }.font(.subheadline.weight(.medium)).padding(.horizontal).padding(.vertical,8).background(Color.accentColor.opacity(0.09))
-            }
-            if store.folder == .inbox && store.customFolder == nil && store.query.isEmpty && !selecting {
-                HStack(alignment: .bottom) {
-                    Text("Inbox")
-                        .font(.system(size: 34, weight: .bold, design: .rounded))
-                        .accessibilityAddTraits(.isHeader)
-                    Image(systemName: "chevron.down")
-                        .font(.title3.weight(.medium))
-                        .padding(.bottom, 5)
-                        .accessibilityHidden(true)
-                    Spacer()
-                }
-                .padding(.horizontal, 20)
-                .frame(height: 106, alignment: .bottomLeading)
-                .background {
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if !phone || !isSearching { mailboxHeading }
+            if store.busy && !store.quietRefresh { ProgressView().progressViewStyle(.linear) }
+            if selecting { selectionBar }
+            if store.folder == .drafts { draftList } else { messages }
+        }
+        .onChange(of: store.folder) { _, _ in finishSelection() }
+        .onChange(of: store.customFolder) { _, _ in finishSelection() }
+        .onChange(of: store.query) { _, _ in finishSelection() }
+        .safeAreaInset(edge: .bottom) {
+            if phone && !selecting && !isSearching { phoneActions }
+        }
+    }
+
+    private var mailboxHeading: some View {
+        let showsLandscape = phone && inboxHome && verticalSize != .compact && !typeSize.isAccessibilitySize
+        return heading()
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.top, showsLandscape ? 22 : 4)
+            .padding(.bottom, 4)
+            .background {
+                if showsLandscape {
                     GeometryReader { proxy in
                         Image("InboxLandscape")
                             .resizable().scaledToFill()
                             .frame(width: proxy.size.width, height: proxy.size.height)
                             .clipped()
-                            .overlay(.white.opacity(0.18))
+                            .overlay(Color(uiColor: .systemBackground).opacity(0.41))
+                            .accessibilityHidden(true)
                     }
                 }
             }
-            if store.folder == .inbox && store.customFolder == nil && store.query.isEmpty && !selecting {
-                if store.prefs.zen.options.enabled { ZenInboxStrip(showDay:$showDay) }
-                HStack(spacing: 16) {
-                    Picker("Inbox view",selection:$store.prefs.smart){
-                        Text("Smart").tag(true)
-                        Text("All mail").tag(false)
-                    }.pickerStyle(.segmented)
-                        .onChange(of:store.prefs.smart){_,_ in store.save()}
-                    Button { showFiles = true } label: {
-                        Label("Files", systemImage: "folder")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                }.padding(.horizontal).padding(.vertical, 2)
-            }
-            if store.offline {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Label(store.syncFailure == nil ? "Downloaded mail" : "Inbox refresh failed",
-                              systemImage: "icloud.slash")
-                        if let detail = store.syncFailure?.errorDescription {
-                            Text(detail).foregroundStyle(.secondary)
-                        }
-                    }
-                    Spacer(minLength: 8)
-                    Button("Retry") { Task { await store.refresh() } }.disabled(store.busy)
-                }.font(.footnote).padding(.horizontal).padding(.vertical, 8)
-            }
-            if store.busy && !store.quietRefresh { ProgressView().progressViewStyle(.linear) }
-            if selecting { selectionBar }
-            if store.folder == .drafts {draftList}
-            else {messages}
-        }
-        .navigationTitle(store.folderTitle)
-        .searchable(text: $store.query, prompt: store.demo ? "Search sample mail" : "Search iCloud Mail")
-        .onChange(of: store.folderTitle) { _, _ in finishSelection() }
-        .onChange(of: store.query) { _, _ in finishSelection() }
-        .sheet(isPresented:$showDay,onDismiss:{store.zenSummary=nil}) { ZenDayView() }
-        .onAppear { if store.zenSummary != nil && store.composer == nil { showDay=true } }
-        .onChange(of:store.zenSummary) { _,text in if text != nil && store.composer == nil { showDay=true } }
-        .sheet(isPresented: $showFiles) { MailFilesView() }
-        .sheet(isPresented: $showReview) { NavigationStack { DomainReviewView() } }
-        .sheet(isPresented: $showReminders) {
-            NavigationStack {
-                RemindersView().toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Done") { showReminders = false } }
+    }
+
+    @ViewBuilder private var previewNotice: some View {
+        if store.demo && store.query.trimmed.isEmpty {
+            HStack {
+                Label("Preview • Sample mail", systemImage: "sparkles")
+                Spacer(minLength: 8)
+                Button {
+                    store.disconnect()
+                } label: {
+                    Text("Exit").frame(minWidth: 44, minHeight: 44)
                 }
-            }
-        }
-        .safeAreaInset(edge: .bottom) {
-            if store.folder == .inbox && store.customFolder == nil && store.query.isEmpty && !selecting {
-                HStack(spacing: 12) {
-                    Button {
-                        store.updateZen { $0.enabled.toggle() }
-                        if store.prefs.zen.options.enabled { showDay = true }
-                        Task { await store.uploadZen() }
-                    } label: {
-                        HStack(spacing: 10) {
-                            ZenLotus().stroke(style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
-                                .frame(width: 26, height: 26)
-                            Text(store.prefs.zen.options.enabled ? "Classic" : "Zen Mode")
-                        }
-                        .font(.headline)
-                        .padding(.horizontal, 18)
-                        .frame(minHeight: 52)
-                        .background(.regularMaterial, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(store.prefs.zen.options.enabled ? "Switch to Classic" : "Turn on Zen Mode")
-                    Spacer(minLength: 0)
-                    Button { store.composer = Draft() } label: {
-                        Image(systemName: "square.and.pencil")
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 58, height: 58)
-                            .background(Color.accentColor.gradient, in: Circle())
-                    }
-                    .accessibilityLabel("Compose message")
-                    .disabled(store.busy)
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
-                .padding(.bottom, 5)
-                .background(.ultraThinMaterial)
-            }
-        }
-        .toolbar {
-            ToolbarItem(placement:.navigation){
-                Menu{
-                    ForEach(Mailbox.allCases){box in
-                        Button{Task{await store.choose(box)}} label:{Label(box.rawValue,systemImage:box.systemName)}
-                    }
-                    Divider()
-                    Button("Files", systemImage: "folder") { showFiles = true }
-                    Button { showReview = true } label: { Label("Sender Review", systemImage: "person.crop.rectangle") }
-                    if !store.demo {
-                        Button { showReminders = true } label: { Label("Tasks & Reminders", systemImage: "checklist") }
-                    }
-                    if store.folder != .drafts && !store.visible.isEmpty {
-                        Button(selecting ? "Done selecting" : "Select messages") {
-                            if selecting { finishSelection() } else { selecting = true }
-                        }
-                    }
-                    Button{showSettings=true} label:{Label("Settings",systemImage:"gearshape")}
-                }label:{Label("Mailboxes",systemImage:"line.3.horizontal")}
+                .buttonStyle(.borderless)
                 .disabled(store.busy)
             }
-            ToolbarItemGroup(placement:.primaryAction){
-                if store.folder != .drafts && !selecting {
-                    Button{store.unread.toggle()} label:{Label(store.unread ? "Show all":"Unread only",systemImage:store.unread ? "line.3.horizontal.decrease.circle.fill":"line.3.horizontal.decrease.circle")}
+            .font(.subheadline.weight(.medium))
+            .padding(.horizontal, 16)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.accentColor.opacity(0.09))
+            .listRowSeparator(.hidden)
+        }
+    }
+
+    private var phoneActions: some View {
+        HStack(spacing: 12) {
+            Button {
+                store.updateZen { $0.enabled.toggle() }
+                Task { await store.uploadZen() }
+            } label: {
+                HStack(spacing: 8) {
+                    ZenLotus().stroke(style: StrokeStyle(lineWidth: 1.7, lineCap: .round, lineJoin: .round))
+                        .frame(width: 24, height: 24)
+                        .accessibilityHidden(true)
+                    Text(store.prefs.zen.options.enabled ? "Classic" : "Zen Mode")
+                }
+                .font(.headline)
+                .padding(.horizontal, 14)
+                .frame(minWidth: 44, minHeight: 44)
+                .background(.regularMaterial, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(store.prefs.zen.options.enabled ? "Switch to Classic" : "Turn on Zen Mode")
+            Spacer(minLength: 4)
+            Button { store.composer = Draft() } label: {
+                Image(systemName: "square.and.pencil")
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 48, height: 48)
+                    .background(Color.accentColor.gradient, in: Circle())
+            }
+            .accessibilityLabel("Compose message")
+            .keyboardShortcut("n", modifiers: .command)
+            .disabled(store.busy)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .background(.ultraThinMaterial)
+    }
+
+    @ViewBuilder private var inboxFilters: some View {
+        if inboxHome {
+            if typeSize.isAccessibilitySize {
+                Picker("Inbox view", selection: $store.prefs.smart) {
+                    Text("Smart").tag(true)
+                    Text("All mail").tag(false)
+                }
+                .pickerStyle(.menu)
+                .frame(minHeight: 44)
+                .onChange(of: store.prefs.smart) { _, _ in store.save() }
+            } else {
+                Picker("Inbox view", selection: $store.prefs.smart) {
+                    Text("Smart").tag(true)
+                    Text("All mail").tag(false)
+                }
+                .pickerStyle(.segmented)
+                .padding(.vertical, 5)
+                .onChange(of: store.prefs.smart) { _, _ in store.save() }
+            }
+        }
+        if !selecting {
+            Menu {
+                Button(store.unread ? "Show all" : "Unread only",
+                       systemImage: store.unread ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle") {
+                    store.unread.toggle()
+                }
+                if !store.visible.isEmpty {
+                    Button("Select messages", systemImage: "checkmark.circle") { selecting = true }
+                }
+            } label: {
+                Label(store.unread ? "Unread only" : "Filter and select", systemImage: "line.3.horizontal.decrease.circle")
+                    .frame(minHeight: 44)
+            }
+        }
+    }
+
+    @ViewBuilder private var offlineStatus: some View {
+        if store.offline && store.folder != .drafts {
+            VStack(alignment: .leading, spacing: 4) {
+                Label(store.syncFailure == nil ? "Downloaded mail" : "Mailbox refresh failed", systemImage: "icloud.slash")
+                if let detail = store.syncFailure?.errorDescription {
+                    Text(detail).foregroundStyle(.secondary)
                 }
                 Button {
-                    store.updateZen { $0.enabled.toggle() }
-                    if store.prefs.zen.options.enabled { showDay=true }
-                    Task { await store.uploadZen() }
+                    Task { await store.refresh() }
                 } label: {
-                    ZenLotus().stroke(style:StrokeStyle(lineWidth:1.7,lineCap:.round,lineJoin:.round))
-                        .frame(width:23,height:23).foregroundStyle(store.prefs.zen.options.enabled ? Color.accentColor : Color.secondary)
-                        .accessibilityLabel(store.prefs.zen.options.enabled ? "Switch to Classic":"Turn on Zen Mode")
+                    Text("Retry").frame(minWidth: 44, minHeight: 44, alignment: .leading)
                 }
+                .buttonStyle(.borderless)
                 .disabled(store.busy)
-                Button{showSettings=true}label:{Label("Settings",systemImage:"slider.horizontal.3")}.disabled(store.busy)
-                Button{store.composer=Draft()}label:{Label("Compose",systemImage:"square.and.pencil")}.disabled(store.busy)
+                .accessibilityLabel("Retry mailbox refresh")
             }
+            .font(.footnote)
         }
     }
-    var draftList:some View {
-        List {
-            ForEach(store.prefs.drafts.filter{store.query.isEmpty || ($0.to+" "+$0.subject+" "+$0.body).localizedCaseInsensitiveContains(store.query)}){draft in
-                Button{store.composer=draft}label:{
-                    VStack(alignment:.leading,spacing:5) {
-                        Text(draft.to.isEmpty ? "New message":draft.to).bold()
-                        Text(draft.subject.isEmpty ? "(No subject)":draft.subject)
-                        Text(draft.body).foregroundStyle(.secondary).lineLimit(2)
-                    }.padding(.vertical,5)
-                }.buttonStyle(.plain)
+
+    private var draftList: some View {
+        let term = store.query.trimmed
+        let drafts = store.prefs.drafts.filter { draft in
+            term.isEmpty || ([draft.to, draft.cc, draft.bcc, draft.subject, draft.body, draft.from ?? ""] +
+                             draft.files.map(\.name)).contains { $0.localizedCaseInsensitiveContains(term) }
+        }
+        return List {
+            previewNotice
+            if drafts.isEmpty {
+                ContentUnavailableView(
+                    term.isEmpty ? "No drafts" : "No matching drafts",
+                    systemImage: term.isEmpty ? "doc" : "magnifyingglass",
+                    description: Text(term.isEmpty ? "Saved messages and replies appear here." : "Try a different search term.")
+                )
+                .listRowSeparator(.hidden)
             }
-        }.listStyle(.plain).overlay{if store.prefs.drafts.isEmpty{ContentUnavailableView("No drafts",systemImage:"doc")}}
+            ForEach(drafts) { draft in
+                Button {
+                    store.composer = store.prefs.drafts.first { $0.id == draft.id }
+                } label: {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(draft.to.isEmpty ? "New message" : draft.to).bold()
+                        Text(draft.subject.isEmpty ? "(No subject)" : draft.subject)
+                        if !draft.body.isEmpty {
+                            Text(draft.body).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        if !draft.files.isEmpty {
+                            Label(draft.files.count == 1 ? "1 attachment" : "\(draft.files.count) attachments",
+                                  systemImage: "paperclip")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .padding(.vertical, 5)
+                    .contentShape(Rectangle())
+                    .accessibilityElement(children: .combine)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .listStyle(.plain)
     }
+
     var messages:some View {
         let visible=store.visible
         return List {
-            if store.folder == .inbox && store.customFolder == nil && store.query.isEmpty && !selecting {
+            previewNotice
+            offlineStatus
+            inboxFilters
+            if inboxHome {
+                if store.prefs.zen.options.enabled {
+                    ZenInboxStrip(showDay: $showDay)
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                }
                 reviewSummary
             }
-            if store.canSearchServer && !selecting { serverSearchControls }
+            if !store.query.trimmed.isEmpty && !selecting { serverSearchControls }
             if grouped {
                 ForEach(Grouping.allCases){g in
                     let rows=visible.filter{store.group($0)==g}
@@ -722,6 +1018,7 @@ struct InboxView:View {
                                     Spacer()
                                     Image(systemName:collapsed.contains(g) ? "chevron.right":"chevron.down").font(.caption)
                                 }.font(.subheadline.bold()).textCase(nil)
+                                    .frame(minHeight: 44).contentShape(Rectangle())
                             }
                         }
                     }
@@ -740,7 +1037,7 @@ struct InboxView:View {
                                            description: Text("Reconnect to check this mailbox.")).listRowSeparator(.hidden)
                 } else if store.more && store.query.isEmpty && !store.unread {
                     ContentUnavailableView("No recent messages", systemImage: "tray",
-                                           description: Text("Load older messages to check the rest of the inbox.")).listRowSeparator(.hidden)
+                                           description: Text("Load older messages to check the rest of this mailbox.")).listRowSeparator(.hidden)
                 } else if !archivingInbox {
                     ContentUnavailableView(store.query.isEmpty ? "No messages" : "No matches",
                                            systemImage: store.query.isEmpty ? "tray" : "magnifyingglass",
@@ -748,7 +1045,10 @@ struct InboxView:View {
                 }
             }
             if store.more && store.query.isEmpty {
-                Button("Load older messages"){Task{await store.refresh(older:true)}}.disabled(store.busy)
+                Button { Task { await store.refresh(older: true) } } label: {
+                    Text("Load older messages").frame(minHeight: 44)
+                }
+                .disabled(store.busy)
             }
         }.listStyle(.plain).refreshable {
             store.requestSenderSync()
@@ -769,32 +1069,56 @@ struct InboxView:View {
         if let scope = store.searchingScope {
             ProgressView("Searching \(scope.title)…").font(.subheadline)
         } else {
-            if case .partial(let scope) = store.searchOutcome {
-                searchRetry(scope, message: "iCloud returned only some results.")
-            } else if case .unavailable(let scope) = store.searchOutcome {
-                searchRetry(scope, message: "Couldn’t search \(scope.title).")
-            }
-            if store.searchOutcome?.scope != .archive {
-                Button("Search iCloud Archive", systemImage: "archivebox") {
-                    Task { await store.searchServer(.archive) }
+            searchStatus
+            if store.canSearchServer {
+                if shouldOfferArchiveSearch {
+                    Button {
+                        Task { await store.searchServer(.archive) }
+                    } label: {
+                        Label("Search iCloud Archive", systemImage: "archivebox").frame(minHeight: 44)
+                    }
                 }
-            }
-            if store.searchOutcome?.scope != .allFolders {
-                Button("Search all iCloud folders", systemImage: "magnifyingglass") {
-                    Task { await store.searchServer(.allFolders) }
+                if store.searchOutcome?.scope != .allFolders {
+                    Button {
+                        Task { await store.searchServer(.allFolders) }
+                    } label: {
+                        Label("Search all iCloud folders", systemImage: "magnifyingglass").frame(minHeight: 44)
+                    }
+                    .accessibilityHint("Includes attachment names and can take longer.")
                 }
-                .accessibilityHint("Includes attachment names and can take longer.")
             }
         }
     }
 
+    private var shouldOfferArchiveSearch: Bool {
+        if case .complete(.allFolders) = store.searchOutcome { return false }
+        return store.searchOutcome?.scope != .archive
+    }
+
+    @ViewBuilder private var searchStatus: some View {
+        switch store.searchOutcome {
+        case .complete(let scope):
+            Text(scope == .archive ? "Searched downloaded mail and iCloud Archive."
+                 : "Searched downloaded mail and iCloud folders.")
+                .font(.footnote).foregroundStyle(.secondary)
+        case .partial(let scope):
+            searchRetry(scope, message: "iCloud returned only some results.")
+        case .unavailable(let scope):
+            searchRetry(scope, message: "Couldn’t search \(scope.title). Showing available results.")
+        case nil:
+            Text(store.demo ? "Searching sample mail." : "Searching downloaded mail.")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
     private func searchRetry(_ scope: MailSearchScope, message: String) -> some View {
-        HStack {
+        VStack(alignment: .leading, spacing: 4) {
             Text(message).foregroundStyle(.secondary)
-            Spacer(minLength: 8)
-            Button("Retry") { Task { await store.searchServer(scope) } }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Retry searching \(scope.title)")
+            Button { Task { await store.searchServer(scope) } } label: {
+                Text("Retry").frame(minWidth: 44, minHeight: 44, alignment: .leading)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("Retry searching \(scope.title)")
         }.font(.subheadline)
     }
 
@@ -825,7 +1149,10 @@ struct InboxView:View {
                 Text(hidden == 1 ? "Unread only hides 1 read message." : "Unread only hides \(hidden) read messages.")
                     .foregroundStyle(.secondary)
                 Spacer()
-                Button("Show all") { store.unread = false }.buttonStyle(.borderless)
+                Button { store.unread = false } label: {
+                    Text("Show all").frame(minWidth: 44, minHeight: 44)
+                }
+                .buttonStyle(.borderless)
             }.font(.footnote).listRowSeparator(.hidden)
         }
         if let warning = store.reviewSyncWarning {
@@ -883,7 +1210,7 @@ struct InboxView:View {
             }.buttonStyle(.plain)
                 .accessibilityAddTraits(selected.contains(m.id) ? .isSelected : [])
         } else {
-            NavigationLink(value:m.id){MessageRow(m:m)}
+            messageLink(m)
                 .swipeActions(edge:rightSwipeEdge, allowsFullSwipe:isInboxMailbox && store.prefs.right == .archive && m.isInbox) {
                     swipe(store.prefs.right,m)
                 }
@@ -896,6 +1223,11 @@ struct InboxView:View {
                 }
                 .contextMenu {
                     if m.isInbox { Button("Archive", systemImage: "archivebox") { store.move([m], to: .archive) } }
+                    if openMessage != nil {
+                        Button(store.pinned(m) ? "Unpin" : "Pin", systemImage: "pin") {
+                            Task { await store.apply(.pin, to: m) }
+                        }
+                    }
                     Button("Select message", systemImage: "checkmark.circle") {
                         selecting = true; selected = [m.id]
                     }
@@ -909,6 +1241,17 @@ struct InboxView:View {
                         }.disabled(store.busy)
                     }
                 }
+        }
+    }
+
+    @ViewBuilder private func messageLink(_ message: Message) -> some View {
+        if let openMessage {
+            Button { openMessage(message.id) } label: { MessageRow(m: message) }
+                .buttonStyle(.plain)
+                .listRowBackground(selectedID == message.id ? Color.accentColor.opacity(0.14) : Color.clear)
+                .accessibilityAddTraits(selectedID == message.id ? .isSelected : [])
+        } else {
+            NavigationLink(value: message.id) { MessageRow(m: message) }
         }
     }
 

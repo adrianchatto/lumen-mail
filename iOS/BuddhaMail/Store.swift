@@ -33,23 +33,150 @@ enum PhoneStorage {
             guard code==errSecSuccess || code==errSecItemNotFound else{throw MailProblem("Unable to remove the saved sign-in.")}
         }
     }
-    static func url(for user:String) throws -> URL {
-        let root=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+    static func url(for user:String, base: URL? = nil) throws -> URL {
+        let root = try base ?? FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         let name=SHA256.hash(data:Data(user.utf8)).map{String(format:"%02x",$0)}.joined()
         return root.appendingPathComponent(name+".json")
     }
-    static func preferences(_ user:String)throws -> Preferences {
-        let file=try url(for:user)
-        if !FileManager.default.fileExists(atPath:file.path){return Preferences()}
-        return try JSONDecoder().decode(Preferences.self,from:Data(contentsOf:file))
+    static func preferences(_ user:String, base: URL? = nil) throws -> (values: Preferences, unreadableDrafts: Bool) {
+        let file = try url(for: user, base: base)
+        var prefs = Preferences()
+        if FileManager.default.fileExists(atPath: file.path) {
+            prefs = try JSONDecoder().decode(Preferences.self, from: Data(contentsOf: file))
+        }
+        let drafts = try drafts(for: user, base: base)
+        try drafts.prepare(legacy: prefs.drafts)
+        let library = try drafts.load()
+        if !prefs.drafts.isEmpty, !library.unreadableDrafts {
+            // The new library is complete. Remove the embedded copies only after
+            // publishing it so a later discard cannot leave an old second copy.
+            try? writePreferences(prefs, to: file)
+        }
+        prefs.drafts = library.drafts
+        return (prefs, library.unreadableDrafts)
     }
     static func save(_ data:Preferences,user:String) throws {
-        let file=try url(for:user)
-        try JSONEncoder().encode(data).write(to:file,options:[.atomic,.completeFileProtection])
+        try writePreferences(data, to: url(for: user))
+    }
+    private static func writePreferences(_ data: Preferences, to file: URL) throws {
+        var prefs = data
+        prefs.drafts.removeAll()
+        try JSONEncoder().encode(prefs).write(to: file, options: [.atomic, .completeFileProtection])
+    }
+    static func drafts(for user: String, base: URL? = nil) throws -> DraftFiles {
+        let file = try url(for: user, base: base)
+        return DraftFiles(root: file.deletingPathExtension().appendingPathExtension("drafts"))
+    }
+}
+
+struct DraftFiles {
+    let root: URL
+    private let files = FileManager.default
+
+    private struct Manifest: Codable {
+        var draft: Draft
+        let attachmentSizes: [UUID: Int]
+    }
+
+    func prepare(legacy: [Draft]) throws {
+        guard !files.fileExists(atPath: root.path) else { return }
+        // Publish the new library in one rename, so interrupted migration always
+        // leaves either the complete new library or the original preferences.
+        let staged = root.appendingPathExtension("migration")
+        if files.fileExists(atPath: staged.path) { try files.removeItem(at: staged) }
+        try files.createDirectory(at: staged, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: staged) }
+        let staging = DraftFiles(root: staged)
+        for draft in legacy.sorted(by: { $0.modified < $1.modified }) { try staging.save(draft) }
+        try files.moveItem(at: staged, to: root)
+    }
+
+    func load() throws -> (drafts: [Draft], unreadableDrafts: Bool) {
+        let folders = try files.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
+        var drafts: [Draft] = []
+        var unreadableDrafts = false
+        for folder in folders {
+            guard let id = UUID(uuidString: folder.lastPathComponent) else { continue }
+            let metadata = folder.appendingPathComponent("draft.plist")
+            do {
+                let manifest = try PropertyListDecoder().decode(Manifest.self, from: Data(contentsOf: metadata))
+                var draft = manifest.draft
+                guard draft.id == id else { unreadableDrafts = true; continue }
+                draft.files = try draft.files.map { file in
+                    let path = attachment(file, in: folder)
+                    guard let expected = manifest.attachmentSizes[file.id],
+                          let bytes = try? Data(contentsOf: path), bytes.count == expected else {
+                        throw MailProblem("The saved attachment could not be read completely.")
+                    }
+                    return Enclosure(id: file.id, name: file.name, bytes: bytes, mediaType: file.mediaType, charset: file.charset)
+                }
+                drafts.append(draft)
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+                continue // An interrupted first write has no visible draft yet.
+            } catch {
+                unreadableDrafts = true
+            }
+        }
+        return (drafts.sorted { $0.modified > $1.modified }, unreadableDrafts)
+    }
+
+    func save(_ draft: Draft) throws {
+        let folder = root.appendingPathComponent(draft.id.uuidString, isDirectory: true)
+        let metadata = folder.appendingPathComponent("draft.plist")
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        var display = draft
+        var sizes: [UUID: Int] = [:]
+        display.files = try draft.files.map { file in
+            let path = attachment(file, in: folder)
+            if !files.fileExists(atPath: path.path) {
+                try file.bytes.write(to: path, options: [.atomic, .completeFileProtection])
+            } else {
+                let info = try path.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                guard info.isRegularFile == true, info.fileSize == file.bytes.count else {
+                    throw MailProblem("The saved attachment could not be read completely.")
+                }
+            }
+            sizes[file.id] = file.bytes.count
+            return Enclosure(id: file.id, name: file.name, bytes: Data(), mediaType: file.mediaType, charset: file.charset)
+        }
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        let manifest = Manifest(draft: display, attachmentSizes: sizes)
+        try encoder.encode(manifest).write(to: metadata, options: [.atomic, .completeFileProtection])
+        let retained = Set(draft.files.map { attachment($0, in: folder).lastPathComponent })
+        if let contents = try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil) {
+            for path in contents where path.pathExtension == "attachment" && !retained.contains(path.lastPathComponent) {
+                try? files.removeItem(at: path)
+            }
+        }
+    }
+
+    func remove(_ id: UUID) throws {
+        let folder = root.appendingPathComponent(id.uuidString, isDirectory: true)
+        let metadata = folder.appendingPathComponent("draft.plist")
+        do { try files.removeItem(at: metadata) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile { }
+        // Once metadata is gone the draft won't be loaded even if cleanup is interrupted.
+        try? files.removeItem(at: folder)
+    }
+
+    private func attachment(_ enclosure: Enclosure, in folder: URL) -> URL {
+        folder.appendingPathComponent(enclosure.id.uuidString).appendingPathExtension("attachment")
     }
 }
 
 enum DomainDecision: String { case pending, allowed, declined }
+enum RemoteImagePolicy: Equatable {
+    case unavailable, blocked, manual, automatic
+
+    func allows(_ override: Bool?) -> Bool {
+        switch self {
+        case .unavailable, .blocked: return false
+        case .manual: return override == true
+        case .automatic: return override != false
+        }
+    }
+}
 
 struct SenderSyncSchedule {
     private(set) var failures = 0
@@ -168,6 +295,9 @@ enum MailSearchOutcome {
     @Published var busy=false
     @Published var notice:String?
     @Published var composer:Draft?
+    @Published private(set) var openInlineReplies = Set<String>()
+    private var unsavedDrafts = Set<UUID>()
+    private var acceptedDrafts = Set<UUID>()
     @Published var path=[String]()
     @Published var more=false
     @Published private(set) var customFolders = [String]()
@@ -396,7 +526,9 @@ enum MailSearchOutcome {
         #endif
         do{
             if let value=try PhoneStorage.loadLogin(){
-                prefs=try PhoneStorage.preferences(value.user)
+                let library = try PhoneStorage.preferences(value.user)
+                prefs = library.values
+                if library.unreadableDrafts { notice = "Some drafts couldn’t be opened. Their files are still on this device." }
                 login=value;user=value.user
                 fileShelf = FileShelf(account: value.user)
                 loadCache()
@@ -408,22 +540,33 @@ enum MailSearchOutcome {
     }
     @discardableResult func connect(_ value: Login) async -> Bool {
         guard !busy else { return false }
+        retryDraftWrites()
+        guard unsavedDrafts.isEmpty, acceptedDrafts.isEmpty else {
+            notice = "Finish saving your drafts before updating the sign-in."
+            return false
+        }
         busy=true;defer{busy=false}
         do {
             try value.validate()
             try await MailClient(login: value).imap(discover: false) { imap in
                 let page = try await imap.page(.inbox)
-                let preferences = try PhoneStorage.preferences(value.user)
+                let library = try PhoneStorage.preferences(value.user)
                 try PhoneStorage.setLogin(value)
                 closeArchives()
                 session = UUID()
                 resetReviewSync()
                 if login?.user.caseInsensitiveCompare(value.user) == .orderedSame { resetSearch() }
-                else { resetFolderFilters() }
+                else {
+                    resetFolderFilters()
+                    openInlineReplies.removeAll()
+                    composer = nil
+                }
                 login = value
+                demo = false
                 user = value.user
                 fileShelf = FileShelf(account: value.user)
-                prefs = preferences
+                prefs = library.values
+                if library.unreadableDrafts { notice = "Some drafts couldn’t be opened. Their files are still on this device." }
                 folder = .inbox
                 loadCache()
                 openArchives()
@@ -445,6 +588,7 @@ enum MailSearchOutcome {
         guard !busy, login == nil else{return}
         resetNavigation()
         session=UUID();demo=true;user="alex@example.com";folder = .inbox;prefs=Preferences()
+        customFolders = ["Studio Projects"]
         let sample=[
             ("Freya Wilson","Studio review on Thursday","Hi Alex,\n\nCan we review the new layouts on Thursday morning? I’ve set aside half an hour before our team meeting.\n\nThanks,\nFreya"),
             ("Marcus Tan","A weekend by the coast","Sunday sounds great. I’ll meet you by the station at ten."),
@@ -456,12 +600,18 @@ enum MailSearchOutcome {
             Message(folder:.inbox,uid:i+1,validity:1,subject:s.1,sender:s.0,address:"preview\(i)@example.com",to:user,date:Date().addingTimeInterval(-Double(i+1)*1860),body:s.2,read:i==1)
         }
         mail[0].files = [Enclosure(name: "Studio agenda.txt", bytes: Data("Studio review\n\n1. Layouts and type\n2. Print samples\n3. Next steps".utf8))]
+        mail[0].cc = "studio-team@example.net"
         ingestReview(Page(rows: mail, before: nil, validity: 1), box: .inbox, name: nil, older: false)
         inboxComplete = true
         openArchives()
     }
     func disconnect(){
         guard !busy else{return}
+        retryDraftWrites()
+        guard unsavedDrafts.isEmpty, acceptedDrafts.isEmpty else {
+            notice = "Finish saving your drafts before disconnecting."
+            return
+        }
         do{
             if !demo{try PhoneStorage.setLogin(nil)}
             session=UUID();login=nil;user="";demo=false;mail=[];prefs=Preferences();folder = .inbox
@@ -486,6 +636,9 @@ enum MailSearchOutcome {
         pendingMove?.cancel()
         pendingMove = nil
         undoTitle = nil
+        openInlineReplies.removeAll()
+        unsavedDrafts.removeAll()
+        acceptedDrafts.removeAll()
         zenSession=nil; zenSummary=nil; zenSyncWarning=false; zenLoaded=false
         customFolder = nil
         fileShelf = FileShelf()
@@ -896,13 +1049,14 @@ enum MailSearchOutcome {
         guard message.folder == .inbox, message.serverFolder == nil else { return .allowed }
         return DomainDecision(rawValue: prefs.domainReview.status(sender: message.address, ownAddresses: senderAddresses)) ?? .allowed
     }
-    func remoteImagesApproved(for message: Message) -> Bool {
-        guard message.isInbox, ReviewAddress.domain(of: message.address) != nil else { return false }
-        return reviewStatus(message) == .allowed
-    }
-    func remoteImagesDeclined(for message: Message) -> Bool {
-        guard message.isInbox, ReviewAddress.domain(of: message.address) != nil else { return false }
-        return reviewStatus(message) == .declined
+    func remoteImagePolicy(for message: Message) -> RemoteImagePolicy {
+        guard !offline else { return .unavailable }
+        guard message.isInbox, let domain = ReviewAddress.domain(of: message.address) else { return .manual }
+        switch prefs.domainReview.decisions[domain] {
+        case "allowed": return .automatic
+        case "declined": return .blocked
+        default: return .manual
+        }
     }
     func reviewDomain(of message: Message) -> String? {
         guard message.isInbox, !senderAddresses.contains(where: {
@@ -916,7 +1070,9 @@ enum MailSearchOutcome {
         return current.filter { $0.read && !snoozed($0) && reviewStatus($0) == .allowed && !isHeld($0) }.count
     }
     func reviewDomains(_ decision: DomainDecision) -> [String] {
-        var domains = Set(prefs.domainReview.decisions.filter { $0.value == decision.rawValue }.keys)
+        var domains = Set(prefs.domainReview.decisions.filter {
+            $0.value == decision.rawValue && prefs.domainReview.restoredFamiliar?.contains($0.key) != true
+        }.keys)
         if decision == .pending {
             let pending = mail.filter { reviewStatus($0) == .pending }
             domains.formUnion(pending.compactMap { ReviewAddress.domain(of: $0.address) })
@@ -932,10 +1088,12 @@ enum MailSearchOutcome {
     var canUndoReview: Bool { undoReview != nil }
     func decide(_ domain: String, _ decision: DomainDecision) {
         guard let host = ReviewAddress.normalizeDomain(domain) else { return }
-        let previous = prefs.domainReview.decisions[host] ?? (prefs.domainReview.known.contains(host) ? "allowed" : "pending")
+        let previous = prefs.domainReview.decisions[host] ?? "pending"
+        let wasFamiliar = prefs.domainReview.restoredFamiliar?.contains(host) == true
+            || (prefs.domainReview.decisions[host] == nil && prefs.domainReview.known.contains(host))
         guard applyChoice(host, decision.rawValue) else { return }
         reviewingDomain = host
-        undoReview = { [weak self] in self?.applyChoice(host, previous) ?? false }
+        undoReview = { [weak self] in self?.applyChoice(host, previous, restoreFamiliar: wasFamiliar) ?? false }
     }
 
     func undoSenderDecision() {
@@ -966,9 +1124,14 @@ enum MailSearchOutcome {
         updateZeroScene()
     }
 
-    private func applyChoice(_ domain: String, _ value: String) -> Bool {
+    private func applyChoice(_ domain: String, _ value: String, restoreFamiliar: Bool = false) -> Bool {
         var review = prefs.domainReview
         review.decide(domain, value)
+        if restoreFamiliar {
+            var familiar = review.restoredFamiliar ?? []
+            familiar.insert(domain)
+            review.restoredFamiliar = familiar
+        }
         do { try commitSenderReview(review) }
         catch {
             notice = "Couldn’t save the sender choice on this iPhone. Try again."
@@ -1127,6 +1290,7 @@ enum MailSearchOutcome {
     }
 
     func refreshWhileActive() async {
+        retryDraftWrites()
         if archiveLoadFailed && signedIn { openArchives() }
         // Inbox and archive refresh keep their normal cadence. Sender sync has its own timer.
         if !archiveLoadFailed { archivePaused = false }
@@ -1144,29 +1308,141 @@ enum MailSearchOutcome {
         save()
         return true
     }
-    func keep(_ d:Draft){
-        var draft=d;draft.modified=Date()
-        prefs.drafts.removeAll{$0.id==d.id}
-        if !draft.empty{prefs.drafts.insert(draft,at:0)}
-        save()
+    func responseDraft(for message: Message, mode: ReplyMode = .reply) -> Draft? {
+        if let exact = prefs.drafts.first(where: {
+            $0.sourceMessageID == message.id && ($0.responseMode == .forward) == (mode == .forward)
+        }) { return exact }
+        guard mode != .forward, !message.mid.isEmpty else { return nil }
+        let candidates = prefs.drafts.filter { $0.sourceMessageID == nil && $0.inReplyTo == message.mid }
+        guard !candidates.isEmpty else { return nil }
+        let quote = message.respond(.reply, as: user).original
+        return candidates.first { $0.original == quote }
     }
-    func discard(_ d:Draft){prefs.drafts.removeAll{$0.id==d.id};save();composer=nil}
+
+    @discardableResult
+    func startResponse(_ mode: ReplyMode, to message: Message, inline: Bool = false) -> Draft? {
+        guard !message.partial, !busy, composer == nil else { return nil }
+        let receiving = replySender(to: message)
+        var baseline = message.respond(mode, as: receiving)
+        baseline.from = mode == .forward ? defaultSender : receiving
+        let own = Set(senderAddresses.map { $0.lowercased() })
+        baseline.cc = MIME.addresses(baseline.cc).filter { !own.contains($0.lowercased()) }.joined(separator: ", ")
+        var draft = responseDraft(for: message, mode: mode) ?? baseline
+        if mode == .all, draft.responseMode != .all {
+            var existing = Set(MIME.addresses(draft.to + "," + draft.cc + "," + draft.bcc).map { $0.lowercased() })
+            let additional = MIME.addresses(baseline.to + "," + baseline.cc).filter { existing.insert($0.lowercased()).inserted }
+            draft.cc = ([draft.cc].filter { !$0.isEmpty } + additional).joined(separator: ", ")
+        }
+        draft.sourceMessageID = message.id
+        if mode == .all || draft.responseMode == nil { draft.responseMode = mode }
+        keep(draft)
+        if inline { openInlineReplies.insert(message.id) }
+        else { composer = draft }
+        return draft
+    }
+
+    func replySender(to message: Message) -> String {
+        guard message.folder != .sent else { return defaultSender }
+        if let delivery = message.deliveryAddress,
+           let matched = senderAddresses.first(where: { $0.caseInsensitiveCompare(delivery) == .orderedSame }) {
+            return matched
+        }
+        let recipients = Set(MIME.addresses(message.to + "," + message.cc).map { $0.lowercased() })
+        return senderAddresses.first { recipients.contains($0.lowercased()) } ?? defaultSender
+    }
+
+    func showComposer(for draft: Draft) {
+        guard composer == nil, !busy else { return }
+        composer = prefs.drafts.first { $0.id == draft.id } ?? draft
+    }
+
+    func closeInlineReply(_ draft: Draft, messageID: String) {
+        guard keep(draft) else { return }
+        openInlineReplies.remove(messageID)
+    }
+
+    func closeComposer(_ draft: Draft) {
+        if keep(draft), composer?.id == draft.id { composer = nil }
+    }
+
+    func isDraftSaved(_ id: UUID) -> Bool {
+        !unsavedDrafts.contains(id) && prefs.drafts.contains { $0.id == id }
+    }
+
+    @discardableResult
+    func keep(_ value: Draft) -> Bool {
+        guard signedIn, !acceptedDrafts.contains(value.id) else { return false }
+        var draft = value
+        draft.modified = Date()
+        prefs.drafts.removeAll { $0.id == draft.id }
+        if !draft.empty { prefs.drafts.insert(draft, at: 0) }
+        do {
+            if let login, !demo {
+                let files = try PhoneStorage.drafts(for: login.user)
+                if draft.empty { try files.remove(draft.id) }
+                else { try files.save(draft) }
+            }
+            unsavedDrafts.remove(draft.id)
+            return true
+        } catch {
+            unsavedDrafts.insert(draft.id)
+            notice = "Couldn’t save this draft on this device. Your edits are available while Buddha Mail is open. Try again."
+            return false
+        }
+    }
+
+    func discard(_ draft: Draft) {
+        do {
+            if let login, !demo { try PhoneStorage.drafts(for: login.user).remove(draft.id) }
+            removeDraftFromInterface(draft)
+        } catch {
+            notice = "Couldn’t discard this draft. Try again."
+        }
+    }
+
+    private func removeDraftFromInterface(_ draft: Draft) {
+        prefs.drafts.removeAll { $0.id == draft.id }
+        unsavedDrafts.remove(draft.id)
+        if composer?.id == draft.id { composer = nil }
+        if draft.responseMode != .forward, let source = draft.sourceMessageID { openInlineReplies.remove(source) }
+    }
+
+    private func retryDraftWrites() {
+        guard let login, !demo, let files = try? PhoneStorage.drafts(for: login.user) else { return }
+        for id in acceptedDrafts {
+            do { try files.remove(id); acceptedDrafts.remove(id) }
+            catch { continue }
+        }
+        for id in unsavedDrafts {
+            if let draft = prefs.drafts.first(where: { $0.id == id }) { _ = keep(draft) }
+            else { _ = keep(Draft(id: id)) }
+        }
+    }
+
     func send(_ draft:Draft) async throws -> Bool {
         guard !busy else{throw MailProblem("A mailbox update is in progress. Please try again shortly.")}
         guard let login,!demo else{throw MailProblem("Preview mode keeps drafts on screen and cannot send email.")}
-        busy=true;defer{busy=false}
-        keep(draft)
+        guard !acceptedDrafts.contains(draft.id) else { throw MailProblem("This message was already accepted for delivery.") }
+        guard keep(draft) else { throw MailProblem("Save this draft before sending. Your edits are still available.") }
+        busy = true
+        defer { busy = false }
         var outgoing = draft
         if outgoing.from == nil { outgoing.from = defaultSender }
         let saved = try await MailClient(login: login).send(outgoing, aliases: prefs.aliases) { id in
-            if self.zen(.wait), draft.trackReply != false {
+            // SMTP has accepted the message. Clear the draft before attempting the Sent copy.
+            self.removeDraftFromInterface(draft)
+            do { try PhoneStorage.drafts(for: login.user).remove(draft.id) }
+            catch {
+                self.acceptedDrafts.insert(draft.id)
+                self.notice = "Mail was sent. The local draft will be removed when storage is available."
+            }
+            if self.zen(.wait), draft.trackReply == true {
                 let deadline = Date().addingTimeInterval(Double(self.prefs.zen.options.days)*86_400)
                 self.prefs.zen.waiting.append(ZenEntry(id:id,subject:draft.subject.isEmpty ? "(No subject)" : draft.subject,due:deadline))
                 self.save()
             }
         }
         if let current=zenCurrent, !current.mid.isEmpty, current.mid == draft.inReplyTo { advanceZen() }
-        discard(draft)
         return saved
     }
 }
@@ -1232,8 +1508,16 @@ extension InboxStore {
             (m.desk == true ? 8 : 0) + (pinned(m) ? 4 : 0) + (group(m) == .people ? 2 : 0) + (m.read ? 0 : 1)
         }
         let chosen=Set(saved.map(\.id))
-        let suggested=zenRows.filter { !chosen.contains($0.id) }.sorted { score($0)>score($1) }.map { ZenEntry(id:$0.id,subject:$0.subject,mid:$0.mid) }
+        let dismissed = prefs.zen.dismissedPriorities ?? []
+        let suggested = zenRows.filter { !chosen.contains($0.id) && !dismissed.contains($0.id) }
+            .sorted { score($0) > score($1) }.map { ZenEntry(id: $0.id, subject: $0.subject, mid: $0.mid) }
         return Array((saved+suggested).prefix(3))
+    }
+    func dismissPrioritySuggestion(_ id: String) {
+        var dismissed = prefs.zen.dismissedPriorities ?? []
+        guard dismissed.insert(id).inserted else { return }
+        prefs.zen.dismissedPriorities = dismissed
+        save()
     }
     func todo(_ m: Message) -> ZenEntry? { prefs.zen.todos.first { $0.id==m.id } }
     func keepStep(_ m: Message, priority: Bool=false, note: String?=nil) {
@@ -1272,7 +1556,7 @@ extension InboxStore {
         let chosen=zen(.today) ? priorities.map(\.id).filter(ids.contains) : []
         let batch=chosen+ids.filter { !chosen.contains($0) }
         guard !batch.isEmpty else { zenSummary="There’s nothing in this batch."; return }
-        zenSummary=nil; path=[]
+        zenSummary = nil
         zenSession=ZenSession(ids:batch,end:timed ? Date().addingTimeInterval(300) : nil)
     }
     func advanceZen() {

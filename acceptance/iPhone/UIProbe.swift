@@ -77,9 +77,13 @@ import XCTest
     }
 
     func chooseFolder(_ folder: String) {
-        press("Mailboxes")
+        let picker = app.buttons["mailboxPicker"].firstMatch
+        XCTAssertTrue(picker.waitForExistence(timeout: 8), app.debugDescription)
+        picker.tap()
         press(folder)
-        XCTAssertTrue(app.navigationBars[folder].waitForExistence(timeout: 4), app.debugDescription)
+        let showsFolder = NSPredicate(format: "value == %@", folder)
+        expectation(for: showsFolder, evaluatedWith: picker)
+        waitForExpectations(timeout: 4)
     }
 
     func undoButtons() -> XCUIElementQuery {
@@ -105,6 +109,33 @@ import XCTest
         older.tap()
         let body = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] %@", "orchard on Friday")).firstMatch
         XCTAssertTrue(body.waitForExistence(timeout: 5), app.debugDescription)
+    }
+
+    func testCustomFolderRoundTripFromMailboxHeading() {
+        start()
+        let folder = "Studio Projects"
+        let inboxRow = row(studio)
+        XCTAssertTrue(inboxRow.isHittable, app.debugDescription)
+        XCTAssertTrue(app.buttons["mailboxPicker"].firstMatch.isHittable)
+        XCTAssertEqual(app.buttons.matching(identifier: "mailboxPicker").count, 1)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "Compose message")).count, 1)
+        XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == %@", "Turn on Zen Mode")).count, 1)
+
+        inboxRow.tap()
+        press("More")
+        press("Move to Folder")
+        press(folder)
+        chooseFolder(folder)
+        let moved = row(studio)
+        XCTAssertTrue(moved.waitForExistence(timeout: 8), "The moved message should open from the custom folder")
+        save("Custom mailbox selected")
+
+        moved.tap()
+        press("Return to inbox")
+        chooseFolder("Inbox")
+        XCTAssertTrue(row(studio).waitForExistence(timeout: 8), "The returned message should be back in Inbox")
+        chooseFolder(folder)
+        XCTAssertFalse(row(studio).exists, "The custom folder should no longer contain the returned message")
     }
 
     func testConsecutiveArchiveAndUndo() {
@@ -172,16 +203,20 @@ import XCTest
         row("5 messages waiting").tap()
         XCTAssertTrue(row(studio).waitForExistence(timeout: 3))
         row(studio).tap()
-        XCTAssertTrue(button("Allow").exists && button("Decline").exists, "Open held messages must provide both domain actions")
+        XCTAssertTrue(button("Allow domain…").exists && button("Decline").exists,
+                      "Open held messages must provide both domain actions")
         press("Decline")
         XCTAssertTrue(row("example.com").label.contains("Declined"))
         press("example.com")
-        press("Allow")
+        press("Allow domain…")
+        XCTAssertTrue(app.alerts["Allow mail from example.com?"].waitForExistence(timeout: 4))
+        press("Allow domain")
         XCTAssertTrue(row("example.com").label.contains("Allowed"))
         press("Sender Review")
         press("Done")
         XCTAssertTrue(row(coast).waitForExistence(timeout: 4), "Allow should restore previously read mail in the normal Inbox")
         XCTAssertFalse(row("5 messages waiting").exists)
+        press("Filter and select")
         press("Unread only")
         XCTAssertFalse(row(coast).exists)
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Unread only hides")).firstMatch.exists)
@@ -193,8 +228,11 @@ import XCTest
     func testZenArchiveAndUndo() {
         start()
         press("Turn on Zen Mode")
-        press("Close")
         XCTAssertTrue(button("Switch to Classic").exists, "Zen should be active")
+        XCTAssertTrue(row(studio).exists, "Turning on Zen should keep the inbox available")
+        press("My day")
+        XCTAssertTrue(app.navigationBars["My day"].waitForExistence(timeout: 4))
+        press("Close")
         XCTAssertTrue(row(studio).exists, app.debugDescription)
         swipeRight(studio)
         XCTAssertFalse(row(studio).exists, "Zen full right swipe should remove the message immediately")

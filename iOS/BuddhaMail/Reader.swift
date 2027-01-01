@@ -13,38 +13,45 @@ private struct SenderDomainActions: View {
     @EnvironmentObject var store: InboxStore
     let domain: String
     let status: DomainDecision
+    @State private var confirmAllow = false
+
+    private var explicitlyAllowed: Bool { store.prefs.domainReview.decisions[domain] == "allowed" }
 
     var body: some View {
-        if status == .pending {
+        Group {
+          if status == .pending {
             VStack(alignment: .leading, spacing: 10) {
                 Label("Review this sender", systemImage: "person.crop.circle.badge.questionmark")
                     .font(.subheadline.weight(.semibold))
                 Text("This choice applies to all mail from \(domain).").font(.footnote).foregroundStyle(.secondary)
                 HStack {
-                    Button("Allow") { store.decide(domain, .allowed) }.buttonStyle(.borderedProminent)
+                    Button("Allow domain…") { confirmAllow = true }.buttonStyle(.borderedProminent)
                     Button("Decline", role: .destructive) { store.decide(domain, .declined) }.buttonStyle(.bordered)
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
                 .padding(14).background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
-        } else {
+          } else {
             Menu {
-                Button("Allow") { store.decide(domain, .allowed) }
-                Button("Decline", role: .destructive) { store.decide(domain, .declined) }
+                if !explicitlyAllowed { Button("Allow domain…") { confirmAllow = true } }
+                if status != .declined { Button("Decline", role: .destructive) { store.decide(domain, .declined) } }
                 Button("Review again") { store.decide(domain, .pending) }
             } label: {
                 HStack {
                     Image(systemName: status == .allowed ? "checkmark.circle" : "minus.circle")
                     Text(verbatim: domain)
-                    Text(status == .allowed ? "Allowed" : "Declined").foregroundStyle(.secondary)
+                    Text(status == .declined ? "Declined" : explicitlyAllowed ? "Allowed" : "Known").foregroundStyle(.secondary)
                     Image(systemName: "chevron.down").font(.caption2)
-                }.font(.footnote.weight(.medium)).frame(minHeight: 32)
+                }.font(.footnote.weight(.medium)).frame(minHeight: 44)
             }.accessibilityHint("Change how this sender domain is handled.")
+          }
         }
+        .senderDomainApproval(domain: Binding(get: { confirmAllow ? domain : nil }, set: { confirmAllow = $0 != nil }))
     }
 }
 
 struct ReaderView:View {
     let id:String
+    var inlineReplyEnabled: Bool? = nil
     @EnvironmentObject var store:InboxStore
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
@@ -54,9 +61,15 @@ struct ReaderView:View {
     @State private var loading=false
     @State private var showReminder = false
     private var message:Message?{store.message(id)}
+    private var usesInlineReply: Bool {
+        inlineReplyEnabled ?? (UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular)
+    }
+    private var inlineExpanded: Bool { usesInlineReply && store.openInlineReplies.contains(id) }
+
     var body:some View {
         Group{
             if let m=message {
+              ScrollViewReader { scroll in
                 ScrollView{
                     VStack(alignment:.leading,spacing:18){
                         if m.isInbox {classification(m)}
@@ -97,9 +110,7 @@ struct ReaderView:View {
                                 html: html,
                                 inlineImages: m.inlineImages,
                                 plain: m.body,
-                                canLoadRemoteImages: !store.offline,
-                                senderDomainApproved: store.remoteImagesApproved(for: m),
-                                senderDomainDeclined: store.remoteImagesDeclined(for: m)
+                                remoteImagePolicy: store.remoteImagePolicy(for: m)
                             ) { url in
                                 link = url
                             }
@@ -126,26 +137,23 @@ struct ReaderView:View {
                                 }
                             }.font(.subheadline)
                         }
+                        if !m.partial && inlineExpanded, let draft = store.responseDraft(for: m) {
+                            InlineReplyFields(message: m, draft: draft)
+                                .id("inline-reply")
+                        }
                     }.padding(20)
                 }
-                .safeAreaInset(edge:.bottom) {
-                    if UIDevice.current.userInterfaceIdiom == .pad && horizontalSizeClass == .regular {
-                        IPadInlineReply(message: m)
-                    } else {
-                        HStack {
-                            Button{respond(.reply,m)}label:{Label("Reply",systemImage:"arrowshape.turn.up.left.fill")}.buttonStyle(.borderedProminent)
-                            Spacer()
-                            Button("Reply all"){respond(.all,m)}
-                            Spacer()
-                            Button("Forward"){respond(.forward,m)}
-                        }.font(.subheadline.weight(.semibold)).disabled(m.partial || store.busy)
-                            .padding(.horizontal,20).padding(.vertical,12).background(.bar)
-                    }
+                .onChange(of: inlineExpanded, initial: true) { _, expanded in
+                    if expanded { scroll.scrollTo("inline-reply", anchor: .bottom) }
+                }
+              }
+                .safeAreaInset(edge: .bottom) {
+                    if !m.partial { ReplyControls(message: m, inline: usesInlineReply, expanded: inlineExpanded) }
                 }
                 .toolbar {
                     ToolbarItemGroup(placement:.primaryAction){
                         Button{apply(.pin,m)}label:{Label(store.pinned(m) ? "Unpin":"Pin",systemImage:store.pinned(m) ? "pin.fill":"pin")}
-                        if m.folder == .inbox {
+                        if m.isInbox {
                             Button("Archive", systemImage: "archivebox") { store.move([m], to: .archive) }
                         }else{
                             Button{Task{await store.apply(.archive,to:m,restore:true)}}label:{Label("Return to inbox",systemImage:"tray.and.arrow.down")}
@@ -198,20 +206,6 @@ struct ReaderView:View {
     func expand(_ m:Message)async{
         loading=true;await store.full(m);loading=false
     }
-    func respond(_ mode: ReplyMode, _ message: Message) {
-        let recipients = Set(MIME.addresses(message.to + "," + message.cc).map { $0.lowercased() })
-        let delivery = message.deliveryAddress.flatMap { address in
-            store.senderAddresses.first { $0.caseInsensitiveCompare(address) == .orderedSame }
-        }
-        let receiving = delivery ?? store.senderAddresses.first { recipients.contains($0.lowercased()) }
-        var draft = message.respond(mode, as: receiving ?? store.user)
-        draft.from = mode == .forward || message.folder == .sent ? store.defaultSender : receiving ?? store.defaultSender
-        if mode == .all {
-            let own = Set(store.senderAddresses.map { $0.lowercased() })
-            draft.cc = MIME.addresses(draft.cc).filter { !own.contains($0.lowercased()) }.joined(separator: ", ")
-        }
-        store.composer = draft
-    }
     func apply(_ op:Swipe,_ m:Message){Task{await store.apply(op,to:m)}}
     func classification(_ m:Message)->some View {
         let group=store.group(m)
@@ -224,73 +218,84 @@ struct ReaderView:View {
     }
 }
 
-private struct IPadInlineReply: View {
+private struct InlineReplyFields: View {
     @EnvironmentObject private var store: InboxStore
+    @Environment(\.scenePhase) private var phase
     let message: Message
-    @State private var expanded = false
-    @State private var sending = false
-    @State private var draft: Draft
-    @State private var error: String?
-    @State private var attachmentReminder = false
-
-    init(message: Message) {
-        self.message = message
-        _draft = State(initialValue: Self.replyDraft(message, store: nil))
-    }
+    let draft: Draft
 
     var body: some View {
-        VStack(spacing: 8) {
-            if expanded {
-                TextField("To", text: $draft.to).addressInput().font(.footnote)
-                    .textFieldStyle(.roundedBorder)
-                TextField("Subject", text: $draft.subject).font(.footnote)
-                    .textFieldStyle(.roundedBorder)
-                TextEditor(text: $draft.body)
-                    .frame(minHeight: 92, maxHeight: 180)
-                    .padding(6)
-                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
-                    .accessibilityLabel("Reply message")
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Reply").font(.headline).accessibilityAddTraits(.isHeader)
+            TextField("To", text: field(\.to)).addressInput()
+                .textFieldStyle(.roundedBorder).accessibilityLabel("To")
+            TextField("Subject", text: field(\.subject))
+                .textFieldStyle(.roundedBorder).accessibilityLabel("Subject")
+            TextEditor(text: field(\.body))
+                .frame(minHeight: 120, maxHeight: 190)
+                .scrollContentBackground(.hidden).padding(6)
+                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                .accessibilityLabel("Reply message")
+            if needsFullComposer(draft, sender: store.replySender(to: message)) {
+                Text("Review recipients, attachments, and other options in the composer before sending.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
-            HStack(spacing: 12) {
-                Image(systemName: "arrowshape.turn.up.left").foregroundStyle(.secondary)
-                if expanded {
-                    Text("Reply to \(message.sender.isEmpty ? message.address : message.sender)")
-                        .lineLimit(1).foregroundStyle(.secondary)
-                    Spacer(minLength: 4)
-                    Button("Cancel") { expanded = false }
-                        .buttonStyle(.plain)
-                } else {
-                    TextField("Reply to \(message.sender.isEmpty ? message.address : message.sender)…", text: $draft.body, axis: .vertical)
-                        .lineLimit(1...3)
-                        .onTapGesture { expanded = true }
-                        .accessibilityHint("Opens the inline reply editor")
-                    Button("Reply") { expanded = true }
-                        .buttonStyle(.plain)
-                        .keyboardShortcut("r", modifiers: .command)
-                    Button { expanded = true } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }
-                        .buttonStyle(.plain).accessibilityLabel("Expand reply")
-                }
-                if expanded {
-                    Button { send() } label: {
-                        if sending { ProgressView() } else { Image(systemName: "arrow.up.circle.fill").font(.title2) }
-                    }
-                    .disabled(sending || store.busy || store.demo || draft.body.trimmed.isEmpty)
-                    .accessibilityLabel("Send reply")
-                    .keyboardShortcut(.return, modifiers: .command)
-                } else {
-                    Button { send() } label: { Image(systemName: "arrow.up.circle.fill").font(.title2) }
-                        .disabled(sending || store.busy || store.demo || draft.body.trimmed.isEmpty)
-                        .accessibilityLabel("Send reply")
-                        .keyboardShortcut(.return, modifiers: .command)
-                }
-            }
-            .padding(.horizontal, 16).padding(.vertical, 11)
-            .background(.regularMaterial, in: Capsule())
+            Text(store.demo ? "Preview draft" : store.isDraftSaved(draft.id) ? "Draft saved" : "Draft needs saving")
+                .font(.footnote).foregroundStyle(.secondary)
+                .accessibilityIdentifier("inline-draft-status")
         }
-        .padding(.horizontal, 20).padding(.vertical, 10).background(.bar)
-        .onAppear { draft = Self.replyDraft(message, store: store) }
-        .onChange(of: draft.body) { _, _ in if !sending { store.keep(draft) } }
+        .disabled(store.busy)
+        .onChange(of: phase) { _, value in
+            if value != .active, !store.busy, !store.isDraftSaved(draft.id),
+               let current = store.responseDraft(for: message) { store.keep(current) }
+        }
+    }
+
+    private func field(_ key: WritableKeyPath<Draft, String>) -> Binding<String> {
+        Binding(
+            get: { (store.responseDraft(for: message) ?? draft)[keyPath: key] },
+            set: { value in
+                guard var latest = store.responseDraft(for: message) else { return }
+                latest[keyPath: key] = value
+                store.keep(latest)
+            }
+        )
+    }
+}
+
+private func needsFullComposer(_ draft: Draft, sender: String) -> Bool {
+    !draft.cc.isEmpty || !draft.bcc.isEmpty || !draft.files.isEmpty || draft.trackReply == true
+        || !draft.includeOriginal || (draft.from != nil && draft.from != sender)
+}
+
+private struct ReplyControls: View {
+    @EnvironmentObject private var store: InboxStore
+    let message: Message
+    let inline: Bool
+    let expanded: Bool
+
+    @State private var sending = false
+    @State private var error: String?
+    @State private var attachmentReminder = false
+    @State private var discard = false
+
+    private var saved: Draft? { store.responseDraft(for: message) }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { actions }
+            VStack(alignment: .leading, spacing: 4) { actions }
+        }
+        .font(.subheadline.weight(.semibold))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16).padding(.vertical, 6)
+        .background(.bar)
+        .disabled(sending || store.busy)
+        .confirmationDialog("Discard this reply?", isPresented: $discard, titleVisibility: .visible) {
+            if let saved { Button("Discard draft", role: .destructive) { store.discard(saved) } }
+        } message: { Text("This removes your draft from this device.") }
         .alert("Forgot an attachment?", isPresented: $attachmentReminder) {
+            Button("Open in Composer") { openComposer() }
             Button("Send anyway") { send(ignoreReminder: true) }
             Button("Cancel", role: .cancel) { }
         } message: { Text("You mentioned an attachment, but no files are attached.") }
@@ -299,146 +304,156 @@ private struct IPadInlineReply: View {
         } message: { Text(error ?? "") }
     }
 
+    @ViewBuilder private var actions: some View {
+        if expanded, let saved {
+            if needsFullComposer(saved, sender: store.replySender(to: message)) {
+                Button("Review in Composer") { store.showComposer(for: saved) }
+                    .buttonStyle(.borderedProminent)
+            } else {
+                Button { send() } label: {
+                    if sending { ProgressView() } else { Label("Send", systemImage: "arrow.up.circle.fill") }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(store.demo || saved.body.trimmed.isEmpty)
+                .keyboardShortcut(.return, modifiers: .command)
+            }
+            Button("Close") { store.closeInlineReply(saved, messageID: message.id) }.frame(minHeight: 44)
+        } else {
+            Button { store.startResponse(.reply, to: message, inline: inline) } label: {
+                Label(saved == nil ? "Reply" : "Resume reply", systemImage: "arrowshape.turn.up.left")
+                    .frame(minHeight: 32)
+            }
+            .buttonStyle(.borderedProminent)
+            .keyboardShortcut("r", modifiers: .command)
+        }
+        if inline {
+            Button { openComposer() } label: {
+                Image(systemName: "paperclip").frame(minWidth: 44, minHeight: 44)
+            }.accessibilityLabel("Open Composer and attachments")
+        }
+        Menu {
+            Button("Reply All", systemImage: "arrowshape.turn.up.left.2") { store.startResponse(.all, to: message) }
+            Button("Forward", systemImage: "arrowshape.turn.up.right") { store.startResponse(.forward, to: message) }
+            if expanded {
+                Button("Open in Composer", systemImage: "arrow.up.left.and.arrow.down.right") { openComposer() }
+                Button(role: .destructive) { discard = true } label: { Label("Discard draft…", systemImage: "trash") }
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 44)
+        }.accessibilityLabel("Reply options")
+    }
+
+    private func openComposer() {
+        if let saved { store.showComposer(for: saved) }
+        else { store.startResponse(.reply, to: message) }
+    }
+
     private func send(ignoreReminder: Bool = false) {
-        guard !sending, !store.busy, !store.demo else { return }
+        guard let draft = saved, !sending, !store.busy, !store.demo,
+              !draft.body.trimmed.isEmpty, !needsFullComposer(draft, sender: store.replySender(to: message)) else { return }
         if !ignoreReminder && draft.needsAttachmentReminder {
             do { _ = try Outgoing(draft, from: draft.from ?? store.defaultSender); attachmentReminder = true }
             catch { self.error = error.localizedDescription }
             return
         }
-        do { _ = try Outgoing(draft, from: draft.from ?? store.defaultSender) }
-        catch { self.error = error.localizedDescription; return }
         sending = true
         Task {
+            defer { sending = false }
             do {
                 let copied = try await store.send(draft)
                 if !copied { store.notice = "The message was accepted, but the copy in Sent could not be confirmed." }
-                expanded = false
-                draft = Self.replyDraft(message, store: store)
             } catch { self.error = error.localizedDescription }
-            sending = false
         }
-    }
-
-    private static func replyDraft(_ message: Message, store: InboxStore?) -> Draft {
-        guard let store else { return message.respond(.reply, as: message.deliveryAddress ?? message.address) }
-        let recipients = Set(MIME.addresses(message.to + "," + message.cc).map { $0.lowercased() })
-        let delivery = message.deliveryAddress.flatMap { address in
-            store.senderAddresses.first { $0.caseInsensitiveCompare(address) == .orderedSame }
-        }
-        let receiving = delivery ?? store.senderAddresses.first { recipients.contains($0.lowercased()) }
-        var draft = message.respond(.reply, as: receiving ?? store.user)
-        draft.from = message.folder == .sent ? store.defaultSender : receiving ?? store.defaultSender
-        return draft
     }
 }
 
-struct ComposeView:View {
-    @EnvironmentObject var store:InboxStore
+struct ComposeView: View {
+    @EnvironmentObject var store: InboxStore
     @Environment(\.scenePhase) private var phase
-    @State var draft:Draft
-    @State private var copies=false
-    @State private var sending=false
-    @State private var picker=false
+    @State var draft: Draft
+    @State private var copies = false
+    @State private var sending = false
+    @State private var picker = false
     @State private var missingAttachment = false
     @State private var choosePin = false
     @State private var importing = false
-    @State private var deleting=false
-    @State private var error:String?
-    @State private var quoted=false
-    @State private var saved=false
-    @FocusState private var focus:Field?
-    enum Field {case to,body}
-    var body:some View {
+    @State private var deleting = false
+    @State private var error: String?
+    @State private var quoted = false
+    @FocusState private var focus: Field?
+    enum Field { case to, subject, body }
+
+    private var title: String {
+        switch draft.responseMode {
+        case .forward: return "Forward"
+        case .all: return "Reply All"
+        case .reply: return "Reply"
+        case nil:
+            if !draft.original.isEmpty { return draft.inReplyTo.isEmpty ? "Forward" : "Reply" }
+            return "New message"
+        }
+    }
+
+    var body: some View {
         NavigationStack {
-            VStack(spacing:0){
-                HStack{
-                    Text("From").foregroundStyle(.secondary)
-                    if store.senderAddresses.count > 1 || draft.from.map({ !store.senderAddresses.contains($0) }) == true {
-                        Picker("From", selection: Binding(
-                            get: { draft.from ?? store.defaultSender },
-                            set: { draft.from = $0 }
-                        )) {
-                            ForEach(store.senderAddresses + (draft.from.map { store.senderAddresses.contains($0) ? [] : [$0] } ?? []), id: \.self) {
-                                Text(verbatim: $0).tag($0)
-                            }
-                        }.labelsHidden()
-                    } else {
-                        Text(draft.from ?? store.defaultSender).lineLimit(1).truncationMode(.middle)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    draftStatus
+                    sender
+                    recipient("To", field(\.to)).focused($focus, equals: .to).onSubmit { focus = .subject }
+                    DisclosureGroup("Cc / Bcc", isExpanded: $copies) {
+                        recipient("Cc", field(\.cc))
+                        recipient("Bcc", field(\.bcc))
                     }
-                    Spacer()
-                    Button("Cc / Bcc"){copies.toggle()}
-                }.font(.subheadline).padding(.vertical,12)
-                Divider()
-                recipient("To",$draft.to).focused($focus,equals:.to)
-                if copies {
-                    recipient("Cc",$draft.cc)
-                    recipient("Bcc",$draft.bcc)
-                }
-                if store.zen(.wait) {
-                    Toggle("Follow up in \(store.prefs.zen.options.days) days if no reply",isOn:Binding(get:{ draft.trackReply ?? true },set:{ draft.trackReply=$0 }))
-                        .font(.footnote).padding(.vertical,4)
-                }
-                TextField("Subject",text:$draft.subject).font(.headline).padding(.vertical,12)
-                Divider()
-                if !draft.files.isEmpty {
-                    ScrollView(.horizontal,showsIndicators:false){
-                        HStack{
-                            ForEach(draft.files){file in
-                                Button{draft.files.removeAll{$0.id==file.id}}label:{
-                                    HStack{Text(verbatim:file.name).lineLimit(1);Image(systemName:"xmark.circle.fill")}
-                                }.buttonStyle(.bordered).font(.caption)
-                            }
-                        }.padding(.vertical,6)
+                    if store.zen(.wait) || draft.trackReply == true {
+                        Toggle("Follow up in \(store.prefs.zen.options.days) days if no reply", isOn: Binding(
+                            get: { draft.trackReply == true },
+                            set: { draft.trackReply = $0; persist() }
+                        ))
+                        Text("Shows in My day on this device.").font(.footnote).foregroundStyle(.secondary)
                     }
-                }
-                ZStack(alignment:.topLeading){
-                    TextEditor(text:$draft.body).focused($focus,equals:.body).scrollContentBackground(.hidden)
-                        .padding(.horizontal,-4).padding(.vertical,6)
-                    if draft.body.isEmpty{Text("Write a message…").foregroundStyle(.tertiary).padding(.top,14).allowsHitTesting(false)}
-                }.frame(minHeight:80)
-                if !draft.original.isEmpty {
-                    Divider()
-                    DisclosureGroup("Original message",isExpanded:$quoted){
-                        Toggle("Include in outgoing message",isOn:$draft.includeOriginal)
-                        ScrollView{
-                            Text(verbatim:draft.original).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)
-                        }.frame(maxHeight:135)
-                    }.font(.subheadline).padding(.vertical,8)
-                }
-                Divider()
-                HStack(spacing:20) {
-                    Menu {
-                        Button("iCloud Drive & Files", systemImage: "icloud") { picker = true }
-                        Button("Pinned files", systemImage: "pin") { choosePin = true }
-                    } label: { Label("Attach", systemImage: "paperclip") }
-                    if importing { ProgressView() }
-                    Spacer()
-                    if store.demo{Text("Preview only").font(.caption).foregroundStyle(.secondary)}
-                    else if saved{Text("Draft saved").font(.caption).foregroundStyle(.secondary)}
-                    Button(role:.destructive){deleting=true}label:{Image(systemName:"trash")}.accessibilityLabel("Discard draft")
-                }.padding(.vertical,11)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Subject").font(.subheadline)
+                        TextField("Subject", text: field(\.subject)).textFieldStyle(.roundedBorder)
+                            .accessibilityLabel("Subject").focused($focus, equals: .subject)
+                            .onSubmit { focus = .body }
+                    }
+                    attachmentControls
+                    Text("Message").font(.subheadline)
+                    TextEditor(text: field(\.body)).focused($focus, equals: .body)
+                        .scrollContentBackground(.hidden).frame(minHeight: 160).padding(6)
+                        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+                        .accessibilityLabel("Message body")
+                    if !draft.original.isEmpty {
+                        DisclosureGroup("Original message", isExpanded: $quoted) {
+                            Toggle("Include in outgoing message", isOn: field(\.includeOriginal))
+                            Text(verbatim: draft.original).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                    }
+                    Button(role: .destructive) { deleting = true } label: { Label("Discard draft…", systemImage: "trash") }
+                        .padding(.vertical, 8)
+                }.padding(18).disabled(sending || importing)
             }
-            .padding(.horizontal,18).disabled(sending || importing)
-            .navigationTitle(draft.original.isEmpty ? "New message":draft.inReplyTo.isEmpty ? "Forward":"Reply")
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle(title)
             .compactTitle()
-            .toolbar{
-                ToolbarItem(placement:.cancellationAction){Button("Close"){store.keep(draft);store.composer=nil}.disabled(sending || importing)}
-                ToolbarItem(placement:.confirmationAction){
-                    Button { requestSend() } label: { if sending { ProgressView() } else { Text("Send").bold() } }
-                        .disabled(sending || importing || missingAttachment || store.demo || store.busy)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Close") { store.closeComposer(draft) }.disabled(sending || importing)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button { requestSend() } label: {
+                        if sending { ProgressView() } else { Text("Send").bold() }
+                    }
+                    .disabled(sending || importing || missingAttachment || store.demo || store.busy)
+                    .keyboardShortcut(.return, modifiers: .command)
                 }
             }
         }
         .interactiveDismissDisabled()
-        .onAppear{copies = !draft.cc.isEmpty || !draft.bcc.isEmpty;focus=draft.to.isEmpty ? .to:.body}
-        .onChange(of:phase){_,p in if p != .active && !sending{store.keep(draft)}}
-        .onChange(of:draft.body){_,_ in saved=false}
-        .task {
-            while !Task.isCancelled{
-                do{try await Task.sleep(nanoseconds:4_000_000_000)}catch{return}
-                if !sending && !draft.empty{store.keep(draft);saved=true}
-            }
+        .onAppear { copies = !draft.cc.isEmpty || !draft.bcc.isEmpty }
+        .onChange(of: phase) { _, value in
+            if value != .active, !sending, !draft.empty, !store.isDraftSaved(draft.id) { persist() }
         }
         .sheet(isPresented: $choosePin) {
             MailFilesView { file in
@@ -446,7 +461,7 @@ struct ComposeView:View {
                     throw MailProblem("Attachments must total 14 MB or less.")
                 }
                 draft.files.append(Enclosure(name: file.safeName, bytes: file.bytes))
-                saved = false
+                persist()
             }
         }
         .fileImporter(isPresented: $picker, allowedContentTypes: [.data], allowsMultipleSelection: true) { result in
@@ -460,7 +475,7 @@ struct ComposeView:View {
                         try Enclosure.importForDraft(urls, used: used)
                     }.value
                     draft.files.append(contentsOf: files)
-                    saved = false
+                    persist()
                 } catch { self.error = error.localizedDescription }
             }
         }
@@ -469,22 +484,77 @@ struct ComposeView:View {
             Button("Send anyway") { requestSend(ignoreReminder: true) }
             Button("Cancel", role: .cancel) {}
         } message: { Text("You mentioned an attachment, but no files are attached.") }
-        .alert("Check your message",isPresented:Binding(get:{error != nil},set:{if !$0{error=nil}})){
-            Button("OK"){error=nil}
-        }message:{Text(error ?? "")}
-        .confirmationDialog("Discard this draft?",isPresented:$deleting,titleVisibility:.visible){
-            Button("Discard draft",role:.destructive){store.discard(draft)}
+        .alert("Check your message", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
+            Button("OK") { error = nil }
+        } message: { Text(error ?? "") }
+        .confirmationDialog("Discard this draft?", isPresented: $deleting, titleVisibility: .visible) {
+            Button("Discard draft", role: .destructive) { store.discard(draft) }
+        } message: { Text("This removes your draft from this device.") }
+    }
+
+    private var draftStatus: some View {
+        let saved = store.isDraftSaved(draft.id)
+        return Text(store.demo ? (saved ? "Preview draft saved" : "Preview only") : saved ? "Draft saved on this device" : draft.empty ? "Draft saves as you type" : "Draft needs saving")
+            .font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("composer-draft-status")
+    }
+
+    private var sender: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("From").font(.subheadline)
+            if store.senderAddresses.count > 1 || draft.from.map({ !store.senderAddresses.contains($0) }) == true {
+                Picker("From", selection: Binding(
+                    get: { draft.from ?? store.defaultSender },
+                    set: { draft.from = $0; persist() }
+                )) {
+                    ForEach(store.senderAddresses + (draft.from.map { store.senderAddresses.contains($0) ? [] : [$0] } ?? []), id: \.self) {
+                        Text(verbatim: $0).tag($0)
+                    }
+                }.labelsHidden().accessibilityLabel("From")
+            } else {
+                Text(verbatim: draft.from ?? store.defaultSender)
+            }
         }
     }
-    func recipient(_ title:String,_ value:Binding<String>)->some View {
-        VStack(spacing:0){
-            HStack{
-                Text(title).foregroundStyle(.secondary).frame(width:32,alignment:.leading)
-                TextField("Email address",text:value).addressInput()
-            }.padding(.vertical,11)
-            Divider()
+
+    private var attachmentControls: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Menu {
+                Button("iCloud Drive & Files", systemImage: "icloud") { picker = true }
+                Button("Pinned files", systemImage: "pin") { choosePin = true }
+            } label: { Label("Attach", systemImage: "paperclip").frame(minHeight: 44) }
+            if importing { ProgressView("Importing attachments…") }
+            ForEach(draft.files) { file in
+                HStack {
+                    Text(verbatim: file.name)
+                    Spacer(minLength: 6)
+                    Button(role: .destructive) {
+                        draft.files.removeAll { $0.id == file.id }
+                        persist()
+                    } label: {
+                        Image(systemName: "xmark.circle").frame(minWidth: 44, minHeight: 44)
+                    }.accessibilityLabel("Remove attachment \(file.name)")
+                }
+            }
         }
     }
+
+    private func recipient(_ title: String, _ value: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline)
+            TextField("Email address", text: value)
+                .addressInput().textFieldStyle(.roundedBorder).accessibilityLabel(title)
+        }
+    }
+
+    private func field<Value>(_ key: WritableKeyPath<Draft, Value>) -> Binding<Value> {
+        Binding(get: { draft[keyPath: key] }, set: {
+            draft[keyPath: key] = $0
+            persist()
+        })
+    }
+
+    private func persist() { store.keep(draft) }
+
     private func requestSend(ignoreReminder: Bool = false) {
         guard !sending, !importing, !store.busy, !store.demo else { return }
         if !ignoreReminder && draft.needsAttachmentReminder {
@@ -494,17 +564,14 @@ struct ComposeView:View {
             } catch { self.error = error.localizedDescription }
             return
         }
-        // Take the lock before scheduling the task, even on a rapid double tap.
         sending = true
         let outgoing = draft
         Task {
+            defer { sending = false }
             do {
                 let copied = try await store.send(outgoing)
                 if !copied { store.notice = "The message was accepted, but the copy in Sent could not be confirmed." }
-            } catch {
-                self.error = error.localizedDescription
-                sending = false
-            }
+            } catch { self.error = error.localizedDescription }
         }
     }
 }

@@ -19,6 +19,7 @@ struct DomainReviewView: View {
     @EnvironmentObject var store: InboxStore
     @Environment(\.dismiss) private var dismiss
     @State private var decision: DomainDecision = .pending
+    @State private var approvalDomain: String?
 
     var body: some View {
         List {
@@ -40,10 +41,9 @@ struct DomainReviewView: View {
                             MessageRow(m: message)
                         }
                     }
-                    HStack {
-                        if decision != .allowed { Button("Allow") { store.decide(domain, .allowed) } }
-                        if decision != .declined { Button("Decline", role: .destructive) { store.decide(domain, .declined) } }
-                        if decision != .pending { Button("Review again") { store.decide(domain, .pending) } }
+                    ViewThatFits(in: .horizontal) {
+                        HStack { actions(for: domain) }
+                        VStack(alignment: .leading) { actions(for: domain) }
                     }.buttonStyle(.bordered)
                 } header: { Text(verbatim: domain) }
             }
@@ -55,12 +55,43 @@ struct DomainReviewView: View {
                 .font(.footnote).foregroundStyle(.secondary)
         }
         .navigationTitle("Sender Review")
+        .senderDomainApproval(domain: $approvalDomain)
         .refreshable { await store.syncSenderDecisions() }
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
             if store.canUndoReview {
                 ToolbarItem(placement: .primaryAction) { Button("Undo") { store.undoSenderDecision() } }
             }
+        }
+    }
+
+    @ViewBuilder private func actions(for domain: String) -> some View {
+        if decision != .allowed { Button("Allow domain…") { approvalDomain = domain } }
+        if decision != .declined { Button("Decline", role: .destructive) { store.decide(domain, .declined) } }
+        if decision != .pending { Button("Review again") { store.decide(domain, .pending) } }
+    }
+}
+
+extension View {
+    func senderDomainApproval(domain: Binding<String?>) -> some View {
+        modifier(SenderDomainApproval(domain: domain))
+    }
+}
+
+private struct SenderDomainApproval: ViewModifier {
+    @EnvironmentObject private var store: InboxStore
+    @Binding var domain: String?
+
+    func body(content: Content) -> some View {
+        content.alert("Allow mail from \(domain ?? "this domain")?", isPresented: Binding(
+            get: { domain != nil }, set: { if !$0 { domain = nil } }
+        ), presenting: domain) { name in
+            Button("Allow domain") { store.decide(name, .allowed) }
+            Button("Cancel", role: .cancel) { }
+        } message: { _ in
+            Text(store.demo
+                 ? "Mail from this domain goes to your Inbox. When you open formatted mail in the Inbox online, remote images load automatically. This can tell the sender you’ve opened the message. Preview choices clear when you leave."
+                 : "Mail from this domain goes to your Inbox. When you open formatted mail in the Inbox online, remote images load automatically. This can tell the sender you’ve opened the message. Your choice syncs through iCloud Mail.")
         }
     }
 }

@@ -67,58 +67,141 @@ struct ZenSettings: View {
                         }
                         TextField("VIP addresses, separated by commas",text:$store.prefs.zen.vip).addressInput()
                     } footer: {
-                        Text("While the app is open, VIPs and pinned mail appear at the next check. Pull down to show everything now. VIP addresses stay on this iPhone.")
+                        Text("While the app is open, VIPs and pinned mail appear at the next check. Pull down to show everything now. VIP addresses stay on this device.")
                     }
                 }.navigationTitle("Customise Zen Mode").compactTitle()
             }
             if store.zenSyncWarning { Text("Saved here. Settings sync will retry when you refresh.").foregroundStyle(.secondary) }
         } header: { Text("Mail experience") } footer: {
-            Text("ADHD-friendly tools for focusing and following up. Switches sync through a Buddha Mail Settings folder in iCloud Mail. Lists and drafts stay on this iPhone. Classic keeps your saved work.")
+            Text("ADHD-friendly tools for focusing and following up. Switches sync through a Buddha Mail Settings folder in iCloud Mail. Lists and drafts stay on this device. Classic keeps your saved work.")
         }
     }
 }
 struct ZenInboxStrip: View {
     @EnvironmentObject var store: InboxStore
     @Binding var showDay: Bool
+
     var body: some View {
-        VStack(alignment:.leading,spacing:5) {
-            HStack {
-                Button { showDay=true } label: { Label("My day",systemImage:"sun.max") }
-                Spacer()
-                if let end=store.zenSession?.end {
-                    Text(timerInterval:min(Date(),end)...end,countsDown:true).monospacedDigit()
-                    Button("Stop") { store.endZen("Pick up again whenever you like.") }
-                } else if store.zen(.focus) || store.zen(.timer) {
-                    Button { store.beginZen(timed:store.zen(.timer)) } label: {
-                        Label(store.zen(.timer) ? "Five-minute clear":"One at a time",systemImage:"leaf")
-                    }.disabled(store.zenRows.isEmpty || store.busy)
+        VStack(alignment: .leading, spacing: 4) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    myDay
+                    Spacer(minLength: 0)
+                    sessionAction
                 }
-            }.font(.subheadline.weight(.semibold)).frame(minHeight:38)
-            let tasks=store.prefs.zen.todos.count
-            let due=store.prefs.zen.waiting.filter { ($0.due ?? .distantFuture) <= Date() }.count
-            let drafts=store.prefs.drafts.count
-            let labels=[store.zen(.remember) && tasks>0 ? "\(tasks) to do" : nil,
-                        store.zen(.wait) && due>0 ? "\(due) to follow up" : nil,
-                        store.zen(.drafts) && drafts>0 ? "\(drafts) unfinished" : nil].compactMap { $0 }
+                VStack(alignment: .leading, spacing: 4) {
+                    myDay
+                    sessionAction
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+
+            let tasks = store.prefs.zen.todos.count
+            let due = store.prefs.zen.waiting.filter { ($0.due ?? .distantFuture) <= .now }.count
+            let drafts = store.prefs.drafts.count
+            let labels = [store.zen(.remember) && tasks > 0 ? "\(tasks) to do" : nil,
+                          store.zen(.wait) && due > 0 ? "\(due) to follow up" : nil,
+                          store.zen(.drafts) && drafts > 0 ? "\(drafts) unfinished" : nil].compactMap { $0 }
             if !labels.isEmpty {
-                Button(labels.joined(separator:"  ·  ")) { showDay=true }
-                    .font(.footnote).foregroundStyle(.secondary).padding(.bottom,5)
+                Text(labels.joined(separator: " · "))
+                    .font(.footnote).foregroundStyle(.secondary)
             }
-            if store.mail.contains(where:store.isHeld) {
-                Button("Quiet delivery · Show new mail now") { store.prefs.zen.deferred.removeAll();store.save() }
-                    .font(.footnote).padding(.bottom,6)
+            QuietDeliveryButton()
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 4)
+        .background(Color.accentColor.opacity(0.065))
+    }
+
+    private var myDay: some View {
+        Button { showDay = true } label: {
+            Label("My day", systemImage: "sun.max")
+                .frame(minWidth: 44, minHeight: 44)
+        }
+    }
+
+    @ViewBuilder private var sessionAction: some View {
+        if let end = store.zenSession?.end {
+            HStack(spacing: 8) {
+                Text(timerInterval: min(.now, end)...end, countsDown: true).monospacedDigit()
+                Button { store.endZen("Pick up again whenever you like.") } label: {
+                    Text("Stop").frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("Stop session")
             }
-        }.padding(.horizontal).background(Color.accentColor.opacity(0.065))
+        } else if store.zen(.focus) || store.zen(.timer) {
+            Button { store.beginZen(timed: store.zen(.timer)) } label: {
+                Label(store.zen(.timer) ? "Five-minute clear" : "One at a time", systemImage: "leaf")
+                    .frame(minHeight: 44)
+            }
+            .disabled(store.zenRows.isEmpty || store.busy)
+        }
     }
 }
+
+private struct QuietDeliveryButton: View {
+    @EnvironmentObject private var store: InboxStore
+
+    var body: some View {
+        if store.mail.contains(where: store.isHeld) {
+            Button {
+                store.prefs.zen.deferred.removeAll()
+                store.save()
+            } label: {
+                Label("Show new mail now", systemImage: "clock")
+                    .frame(minHeight: 44)
+            }
+            .accessibilityHint("Release messages held for quiet delivery.")
+        }
+    }
+}
+
+extension View {
+    @MainActor func zenDaySheet(show: Binding<Bool>, openMessage: @escaping (String) -> Void) -> some View {
+        modifier(ZenDayPresentation(show: show, openMessage: openMessage))
+    }
+}
+
+@MainActor private struct ZenDayPresentation: ViewModifier {
+    @EnvironmentObject private var store: InboxStore
+    @Binding var show: Bool
+    let openMessage: (String) -> Void
+    @State private var draftToResume: UUID?
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $show, onDismiss: dismissed) {
+                ZenDayView(openMessage: openMessage, resumeDraft: { draftToResume = $0 })
+            }
+            .onChange(of: store.zenSummary, initial: true) { _, _ in showSummary() }
+            .onChange(of: store.composer?.id) { _, _ in showSummary() }
+    }
+
+    private func showSummary() {
+        if store.zenSummary != nil && store.composer == nil { show = true }
+    }
+
+    private func dismissed() {
+        store.zenSummary = nil
+        if let id = draftToResume {
+            draftToResume = nil
+            store.composer = store.prefs.drafts.first { $0.id == id }
+        }
+    }
+}
+
 struct ZenDayView: View {
     @EnvironmentObject var store: InboxStore
     @Environment(\.dismiss) var dismiss
     @State private var files=false
+    let openMessage: (String) -> Void
+    let resumeDraft: (UUID) -> Void
+
     func open(_ t: ZenEntry, sent: Bool=false) {
         dismiss()
         if let m=store.mail.first(where:{ $0.id==t.id || (!t.mid.isEmpty && $0.mid==t.mid) || (sent && $0.mid==t.id) }) {
-            store.path=[m.id]
+            openMessage(m.id)
         } else {
             Task {
                 await store.choose(sent ? .sent : .inbox)
@@ -140,19 +223,33 @@ struct ZenDayView: View {
                         .frame(height:150).clipped().accessibilityHidden(true).listRowInsets(EdgeInsets())
                 }
                 if let summary=store.zenSummary { Text(summary).font(.headline) }
-                if !store.zenRows.isEmpty {
-                    if store.zen(.focus) { Button("One at a time",systemImage:"leaf") { dismiss(); store.beginZen(timed:false) } }
-                    if store.zen(.timer) { Button("Five-minute clear",systemImage:"timer") { dismiss(); store.beginZen(timed:true) } }
-                }
-                if store.zen(.today) && !store.priorities.isEmpty {
-                    Section("Today · up to three") {
-                        ForEach(store.priorities) { item in
-                            Button { open(item) } label: {
-                                HStack { Image(systemName:item.priority == nil ? "circle" : "star.fill"); entry(item) }
+                if store.zen(.focus) || store.zen(.timer) {
+                    Section("Focus session") {
+                        if let session = store.zenSession {
+                            if let end = session.end {
+                                Text(timerInterval: min(.now, end)...end, countsDown: true)
+                                    .monospacedDigit().accessibilityLabel("Time remaining")
+                            }
+                            Button("Stop session") { store.endZen("Pick up again whenever you like.") }
+                        } else if store.zenRows.isEmpty {
+                            Text("There are no messages ready for a focus session.")
+                                .foregroundStyle(.secondary)
+                        } else {
+                            if store.zen(.focus) {
+                                Button("One at a time", systemImage: "leaf") { dismiss(); store.beginZen(timed: false) }
+                                    .disabled(store.busy)
+                            }
+                            if store.zen(.timer) {
+                                Button("Five-minute clear", systemImage: "timer") { dismiss(); store.beginZen(timed: true) }
+                                    .disabled(store.busy)
                             }
                         }
                     }
                 }
+                if store.mail.contains(where: store.isHeld) {
+                    Section("Quiet delivery") { QuietDeliveryButton() }
+                }
+                if store.zen(.today) { prioritySections }
                 if store.zen(.remember) && !store.prefs.zen.todos.isEmpty {
                     Section("Don’t let me forget") {
                         ForEach(store.prefs.zen.todos) { item in
@@ -167,17 +264,14 @@ struct ZenDayView: View {
                     Section("Pick up a draft") {
                         ForEach(store.prefs.drafts) { draft in
                             Button(draft.subject.isEmpty ? "New message":draft.subject) {
+                                resumeDraft(draft.id)
                                 dismiss()
-                                Task { @MainActor in
-                                    try? await Task.sleep(for:.milliseconds(350))
-                                    if store.prefs.drafts.contains(where: { $0.id==draft.id }) { store.composer=draft }
-                                }
                             }
                         }
                     }
                 }
                 if store.zen(.wait) && !store.prefs.zen.waiting.isEmpty {
-                    Section("Waiting for replies") {
+                    Section {
                         ForEach(store.prefs.zen.waiting.sorted { ($0.due ?? .distantPast)<($1.due ?? .distantPast) }) { item in
                             HStack {
                                 Button { open(item,sent:true) } label: {
@@ -191,6 +285,10 @@ struct ZenDayView: View {
                                 Button("Done") { store.prefs.zen.waiting.removeAll { $0.id==item.id };store.save() }
                             }.buttonStyle(.borderless)
                         }
+                    } header: {
+                        Text("Waiting for replies")
+                    } footer: {
+                        Text("Follow-ups appear here when you open Buddha Mail. They don’t send notifications.")
                     }
                 }
                 Section {
@@ -204,7 +302,7 @@ struct ZenDayView: View {
                     let rows=store.zenRows.filter { $0.desk == true }
                     if !rows.isEmpty {
                         Section("Back at my desk") {
-                            ForEach(rows) { m in Button(m.subject) { dismiss();store.path=[m.id] } }
+                            ForEach(rows) { m in Button(m.subject) { dismiss(); openMessage(m.id) } }
                         }
                     }
                 }
@@ -213,6 +311,55 @@ struct ZenDayView: View {
             .sheet(isPresented:$files) { MailFilesView() }
             .toolbar { ToolbarItem(placement:.confirmationAction) { Button("Close") { dismiss() } } }
         }
+    }
+
+    @ViewBuilder private var prioritySections: some View {
+        let entries = store.priorities
+        let saved = entries.filter { entry in store.prefs.zen.todos.contains { $0.id == entry.id } }
+        let suggestions = entries.filter { entry in !saved.contains { $0.id == entry.id } }
+        Section("Today’s priorities") {
+            if saved.isEmpty {
+                Text("Mark a message Today to add it here.")
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(saved) { item in
+                Button { open(item) } label: { entry(item) }
+            }
+        }
+        if !suggestions.isEmpty {
+            Section("Suggested priorities") {
+                ForEach(suggestions) { item in
+                    VStack(alignment: .leading, spacing: 0) {
+                        Button { open(item) } label: { entry(item) }
+                            .frame(minHeight: 44)
+                        ViewThatFits(in: .horizontal) {
+                            HStack { addSuggestion(item); dismissSuggestion(item) }
+                            VStack(alignment: .leading, spacing: 0) { addSuggestion(item); dismissSuggestion(item) }
+                        }
+                        .font(.subheadline)
+                    }
+                    .buttonStyle(.borderless)
+                }
+            }
+        }
+    }
+
+    private func addSuggestion(_ item: ZenEntry) -> some View {
+        Button {
+            if let message = store.message(item.id) { store.keepStep(message, priority: true) }
+        } label: {
+            Text("Add to Today").frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel("Add to Today, \(item.subject)")
+    }
+
+    private func dismissSuggestion(_ item: ZenEntry) -> some View {
+        Button {
+            store.dismissPrioritySuggestion(item.id)
+        } label: {
+            Text("Dismiss").frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityLabel("Dismiss suggestion for \(item.subject)")
     }
 }
 
@@ -236,7 +383,12 @@ struct ZenSessionView: View {
                     ReaderView(id:m.id).id(m.id)
                 } else { ProgressView().task { store.advanceZen() } }
             }
-            .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Take a break") { store.endZen("Pick up again whenever you like.") } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("End focus session") { store.endZen("Pick up again whenever you like.") }
+                        .keyboardShortcut(.escape, modifiers: [])
+                }
+            }
             .onChange(of:store.zenCurrent.map { store.snoozed($0) }) { _,snoozed in
                 if snoozed==true { store.advanceZen() }
             }

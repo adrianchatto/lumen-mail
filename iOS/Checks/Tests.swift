@@ -136,6 +136,9 @@ final class ScriptedWire:MailWire {
         let data=try JSONEncoder().encode(store.prefs)
         let restored=try JSONDecoder().decode(Preferences.self,from:data)
         try check(restored.drafts.first?.body=="Hello","Draft state round trip")
+        try verifyDraftFiles()
+        try verifyResponseDrafts()
+        try verifyImagePolicy()
         refused=false
         do{_=try await store.send(saved)}catch{refused=true}
         store.disconnect()
@@ -170,6 +173,163 @@ final class ScriptedWire:MailWire {
         try await Task.sleep(for: .milliseconds(100))
         try check(preview.showInboxZero && preview.zeroScene == .stillness, "A new clear alternates the scene")
         preview.disconnect()
+    }
+
+    private static func verifyDraftFiles() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+        let account = "fixture@icloud.com"
+        let secondAccount = "other-fixture@icloud.com"
+        let files = try PhoneStorage.drafts(for: account, base: base)
+        var first = Draft(to: "one@example.test", cc: "two@example.test", bcc: "three@example.test", subject: "Original subject",
+                          body: "Original content", original: "> Quoted", inReplyTo: "original@example.test", trackReply: true,
+                          from: account, sourceMessageID: "Inbox-1-2", responseMode: .all, includeOriginal: false)
+        let enclosure = Enclosure(name: "notes.txt", bytes: Data("Previous contents".utf8), mediaType: "text/plain", charset: "utf-8")
+        first.files = [enclosure]
+        let second = Draft(subject: "Independent draft")
+        var old = Preferences()
+        old.drafts = [first, second]
+        let legacy = try JSONEncoder().encode(old)
+        let oldURL = try PhoneStorage.url(for: account, base: base)
+        try legacy.write(to: oldURL)
+
+        let staging = DraftFiles(root: files.root.appendingPathExtension("migration"))
+        try staging.save(second)
+        let imported = try PhoneStorage.preferences(account, base: base)
+        let restored = imported.values.drafts.first { $0.id == first.id }
+        try check(!imported.unreadableDrafts && imported.values.drafts.count == 2 && restored?.files.first?.bytes == enclosure.bytes
+                  && restored?.files.first?.charset == "utf-8" && restored?.files.first?.id == enclosure.id,
+                  "Recover an interrupted legacy migration without losing attachment bytes or identity")
+        let cleaned = try JSONDecoder().decode(Preferences.self, from: Data(contentsOf: oldURL))
+        try check(cleaned.drafts.isEmpty, "Committed migration removes embedded copies from the preferences file")
+        try check(restored?.to == first.to && restored?.cc == first.cc && restored?.bcc == first.bcc && restored?.subject == first.subject
+                  && restored?.body == first.body && restored?.from == first.from && restored?.trackReply == true
+                  && restored?.includeOriginal == false && restored?.original == first.original && restored?.inReplyTo == first.inReplyTo
+                  && restored?.sourceMessageID == first.sourceMessageID && restored?.responseMode == .all,
+                  "Restore every editable field and response identity after relaunch")
+
+        let folder = files.root.appendingPathComponent(first.id.uuidString, isDirectory: true)
+        let obstructed = Enclosure(name: "broken.bin", bytes: Data([1, 2, 3]))
+        let blocked = folder.appendingPathComponent(obstructed.id.uuidString).appendingPathExtension("attachment")
+        try fm.createDirectory(at: blocked, withIntermediateDirectories: false)
+        var edited = first
+        edited.subject = "Changed subject"
+        edited.to = "edited@example.test"
+        edited.files = [Enclosure(name: "new.txt", bytes: Data([9])), obstructed]
+        var failed = false
+        do { try files.save(edited) } catch { failed = true }
+        let afterFailure = try files.load()
+        try check(failed && afterFailure.drafts.first(where: { $0.id == first.id })?.files.first?.bytes == enclosure.bytes,
+                  "Failed multi-file save leaves the complete earlier draft recoverable")
+        try fm.removeItem(at: blocked)
+        try files.save(edited)
+        let committed = try PhoneStorage.preferences(account, base: base).values.drafts.first { $0.id == first.id }
+        try check(committed?.to == edited.to && committed?.subject == edited.subject && committed?.files.last?.bytes == obstructed.bytes,
+                  "Retry commits exact fields and all selected attachments together")
+
+        let secondLibrary = try PhoneStorage.preferences(secondAccount, base: base)
+        let otherFiles = try PhoneStorage.drafts(for: secondAccount, base: base)
+        try otherFiles.save(first)
+        let secondManifest = files.root.appendingPathComponent(second.id.uuidString).appendingPathComponent("draft.plist")
+        try Data("unreadable manifest".utf8).write(to: secondManifest)
+        let healthy = try PhoneStorage.preferences(account, base: base)
+        try check(secondLibrary.values.drafts.isEmpty && healthy.unreadableDrafts && healthy.values.drafts.map(\.id) == [first.id]
+                  && fm.fileExists(atPath: secondManifest.path), "A damaged draft leaves readable drafts and the damaged file intact")
+        try files.remove(first.id)
+        let reloaded = try PhoneStorage.preferences(account, base: base)
+        let other = try PhoneStorage.preferences(secondAccount, base: base)
+        try check(reloaded.values.drafts.isEmpty && reloaded.unreadableDrafts && other.values.drafts.map(\.id) == [first.id],
+                  "Discard removes one draft, leaves other accounts untouched, and never restores the legacy copy")
+    }
+
+    @MainActor private static func verifyResponseDrafts() throws {
+        let store = InboxStore()
+        store.preview()
+        var a = store.current[0]
+        let b = store.current[1]
+        store.prefs.aliases = ["studio@example.test"]
+        a.deliveryAddress = "STUDIO@example.test"
+        a.cc = "studio@example.test, colleague@example.test"
+        guard var draft = store.startResponse(.reply, to: a, inline: true) else { throw BrokenTest(label: "Start inline reply") }
+        try check(draft.from == "studio@example.test" && draft.trackReply == nil, "Reply preserves receiving alias and starts without follow-up")
+        draft.body = "My reply"
+        store.keep(draft)
+        draft.to = "changed@example.test"
+        store.keep(draft)
+        draft.subject = "Changed subject"
+        store.keep(draft)
+        let other = store.startResponse(.reply, to: b, inline: true)
+        let reopened = store.startResponse(.reply, to: a, inline: true)
+        try check(reopened?.id == draft.id && reopened?.body == draft.body && reopened?.to == draft.to && reopened?.subject == draft.subject
+                  && other?.id != draft.id && store.prefs.drafts.count == 2,
+                  "Switch messages after editing body, recipient and subject without duplicating replies")
+        store.closeInlineReply(draft, messageID: a.id)
+        try check(!store.openInlineReplies.contains(a.id) && store.responseDraft(for: a)?.id == draft.id, "Close preserves a resumable reply")
+        guard var replyAll = store.startResponse(.all, to: a) else { throw BrokenTest(label: "Expand Reply All from inline") }
+        try check(replyAll.id == draft.id && replyAll.to == draft.to && replyAll.subject == draft.subject
+                  && MIME.addresses(replyAll.cc).contains("colleague@example.test") && !replyAll.cc.contains("studio@example.test"),
+                  "Reply All retains the same draft and adds recipients without the user’s alias")
+        replyAll.files = [Enclosure(name: "sample.txt", bytes: Data([1, 2]))]
+        store.closeComposer(replyAll)
+        store.showComposer(for: draft)
+        try check(store.composer?.id == draft.id && store.composer?.files.first?.bytes == Data([1, 2]), "Reopen an expanded draft with its attachment")
+        store.closeComposer(replyAll)
+        let forwarded = store.startResponse(.forward, to: a)
+        try check(forwarded?.id != draft.id && forwarded?.files.first?.bytes == a.files.first?.bytes
+                  && forwarded?.inReplyTo.isEmpty == true, "Forward preserves original files and uses a distinct draft")
+        store.discard(replyAll)
+        try check(store.responseDraft(for: a) == nil && store.responseDraft(for: b)?.id == other?.id && store.composer?.id == forwarded?.id,
+                  "Discard removes only the confirmed inline draft")
+        if let forwarded { store.discard(forwarded) }
+        a.partial = true
+        try check(store.startResponse(.reply, to: a) == nil && store.startResponse(.forward, to: a) == nil,
+                  "Partial content cannot produce a reply or forward")
+        store.disconnect()
+        store.preview()
+        try check(store.prefs.drafts.isEmpty && store.openInlineReplies.isEmpty, "Preview drafts clear between sessions")
+    }
+
+    @MainActor private static func verifyImagePolicy() throws {
+        let phone = InboxStore()
+        phone.preview()
+        let sample = phone.current[0]
+        let domain = "example.com"
+        try check(phone.reviewStatus(sample) == .allowed && phone.remoteImagePolicy(for: sample) == .manual,
+                  "A history-only Inbox sender stays in Inbox without automatic remote images")
+        phone.decide(domain, .allowed)
+        try check(phone.remoteImagePolicy(for: sample).allows(nil) && !phone.remoteImagePolicy(for: sample).allows(false),
+                  "An explicit Inbox approval permits online images and honors per-message Hide")
+        var archived = sample
+        archived.folder = .archive
+        var custom = sample
+        custom.serverFolder = "Studio Projects"
+        var subdomain = sample
+        subdomain.address = "person@studio.example.com"
+        try check(phone.remoteImagePolicy(for: archived) == .manual && phone.remoteImagePolicy(for: custom) == .manual
+                  && phone.remoteImagePolicy(for: subdomain) == .manual && phone.remoteImagePolicy(for: archived).allows(true),
+                  "Archive, custom folders, and unapproved subdomains require a manual image decision")
+        phone.recordFailure(.inbox)
+        try check(phone.remoteImagePolicy(for: sample) == .unavailable && !phone.remoteImagePolicy(for: sample).allows(true),
+                  "Offline prevents automatic and manual remote image loads")
+        phone.accept(Page(rows: phone.current, before: nil, validity: sample.validity), box: .inbox, older: false, name: nil)
+        phone.undoSenderDecision()
+        let undoRecord = phone.prefs.domainReview.sharedDecisions?[domain]
+        try check(phone.reviewStatus(sample) == .allowed && phone.remoteImagePolicy(for: sample) == .manual && undoRecord?.decision == "pending",
+                  "Undo restores familiar routing without granting image consent or syncing an approval")
+        let other = InboxStore()
+        other.preview()
+        other.decide(domain, .allowed)
+        guard let current = other.prefs.domainReview.sharedDecisions?[domain] else { throw BrokenTest(label: "Explicit decision") }
+        let external = SenderDecision(domain: domain, decision: "pending", ms: current.ms + 1, id: String(repeating: "f", count: 32))
+        other.mergeSenderDecisions([external])
+        try check(other.reviewStatus(sample) == .pending && !other.remoteImagePolicy(for: sample).allows(nil), "A synced Review again revokes automatic images")
+        phone.decide(domain, .declined)
+        try check(!phone.remoteImagePolicy(for: sample).allows(true), "Declined Inbox domains reject even a stale local override")
+        let customized = try JSONDecoder().decode(Preferences.self, from: Data(#"{"left":"Pin / unpin","right":"Delete"}"#.utf8))
+        try check(Preferences().right == .archive && customized.right == .trash && customized.left == .pin,
+                  "Fresh swipes default to Archive and preserve a legacy custom layout")
     }
 
     @MainActor private static func verifyArchiveSearch(_ sample: Message) async throws {
@@ -334,20 +494,15 @@ final class ScriptedWire:MailWire {
         phone.accept(Page(rows: [read], before: nil, validity: read.validity), box: .inbox, older: false, name: nil)
         try check(phone.pendingReviewCount == 1 && phone.showInboxZero && phone.reviewMessages(domain).first?.id == read.id,
                   "Open a held read message from the pending count at Inbox Zero")
-        try check(!phone.remoteImagesApproved(for: read) && !phone.remoteImagesDeclined(for: read),
+        try check(phone.remoteImagePolicy(for: read) == .manual,
                   "Pending sender domains do not load remote images automatically")
-        phone.decide(domain, .allowed)
-        try check(phone.remoteImagesApproved(for: read) && !phone.remoteImagesDeclined(for: read),
-                  "An approved Inbox sender domain enables safe remote image loading")
-        phone.decide(domain, .declined)
-        try check(!phone.remoteImagesApproved(for: read) && phone.remoteImagesDeclined(for: read),
-                  "A sender decline disables automatic and manual remote image loading")
-        phone.decide(domain, .allowed)
         phone.unread = true
         let reply = phone.mergeSenderDecisions(oldUploads)
         try check(reply.isEmpty && phone.pendingReviewCount == 0 && phone.visible.isEmpty &&
                   phone.unread && phone.hiddenReadCount == 1 && !phone.showInboxZero,
                   "A Mac approval preserves Unread only and identifies the exact hidden read count")
+        try check(phone.remoteImagePolicy(for: read) == .automatic,
+                  "An explicit approval synced from Mac enables automatic Inbox images")
         phone.unread = false
         try check(phone.visible.first?.id == read.id && phone.visible.first?.read == true && !phone.showInboxZero,
                   "The previously approved Mac message appears on iPhone without being marked unread")

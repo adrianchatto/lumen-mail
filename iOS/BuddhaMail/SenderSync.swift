@@ -79,7 +79,10 @@ extension DomainReview {
         for (domain, remote) in server where winners[domain].map({ remote.supersedes($0) }) ?? true {
             winners[domain] = remote
         }
-        for (domain, record) in winners { decisions[domain] = record.decision }
+        for (domain, record) in winners {
+            if record != sharedDecisions?[domain] { restoredFamiliar?.remove(domain) }
+            decisions[domain] = record.decision
+        }
         sharedDecisions = winners
         return winners.values.filter { server[$0.domain] != $0 }.sorted { $0.domain < $1.domain }
     }
