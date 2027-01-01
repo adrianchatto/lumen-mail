@@ -18,7 +18,21 @@ try {
     page.on('pageerror', error => issues.push(String(error)));
     page.on('response', res => { if (res.status() >= 400) issues.push(res.url()); });
     await page.goto(url);
-    await page.evaluate(() => Promise.all(Array.from(document.images, image => image.decode())));
+    await page.evaluate(() => Promise.all([...document.images]
+      .filter(image => image.loading !== 'lazy').map(image => image.decode())));
+    const menu = page.getByRole('button', {name:'Menu', exact:true});
+    if (width <= 760) {
+      await menu.click();
+      const link = page.getByRole('navigation', {name:'Main'}).getByText('Zen Mode', {exact:true});
+      await link.focus();
+      await page.keyboard.press('Escape');
+      assert.equal(await menu.getAttribute('aria-expanded'),'false');
+      assert(await menu.evaluate(element => element === document.activeElement));
+      await menu.click();
+      await link.click();
+      assert.equal(await menu.getAttribute('aria-expanded'),'false');
+      assert.equal(new URL(page.url()).hash,'#zen');
+    }
     assert.equal(await page.locator('#ipad').count(),1);
     assert.equal(await page.locator('#ipad .ipad-art').getAttribute('role'),'img');
     assert.ok((await page.locator('h1').textContent()).trim());
@@ -41,7 +55,7 @@ try {
     await page.keyboard.press('Home');
     const book=page.locator('#manual');
     assert.equal(await book.locator('details').count(),16);
-    await book.locator('input').fill('computer hand-off');
+    await book.locator('input').fill('At desk');
     assert.ok(await book.locator('#manual-at-desk').isVisible());
     await book.locator('input').fill('nonsense-no-such-topic');
     assert.equal(await book.locator('details:visible').count(),0);
@@ -52,7 +66,7 @@ try {
     await book.locator('#bookExpand').click();
     await page.evaluate(()=>{location.hash='manual-at-desk'});
     await page.waitForSelector('#manual-at-desk[open] .chapterText');
-    for(const [device,w] of [['iPhone',1206],['Desktop',1180]]){
+    for(const [device,w] of [['iPhone',1206],['Desktop',1440]]){
       await book.locator('#manual-at-desk .guideSwitch').getByText(device,{exact:true}).click();
       await page.waitForFunction(width=>document.querySelector('#manual-at-desk canvas')?.width===width,w);
     }
@@ -69,7 +83,7 @@ try {
     for (const button of await page.locator('#messages button').all()) {
       await button.click();
       const attachment = await page.locator('#reader img').evaluate(async image => { await image.decode(); return image.src; });
-      assert.match(attachment, /\/(stillness|tea)\.png$/);
+      assert.match(attachment, /\/mist\.png$/);
     }
     await page.locator('#search-toggle').click();
     await page.locator('#search').fill('nothing-in-this-demo');
@@ -85,13 +99,14 @@ try {
       .map(link => link.hash).filter(hash => !document.getElementById(decodeURIComponent(hash.slice(1)))));
     assert.deepEqual(missing, [], 'Missing internal anchors');
 
+    await page.locator('#clear-inbox').click();
     const scenes = page.locator('#scenes button');
     assert.equal(await scenes.count(), 2);
     for (const [i, file] of ['stillness.png', 'tea.png'].entries()) {
       await scenes.nth(i).click();
       assert.equal(await scenes.nth(i).getAttribute('aria-pressed'), 'true');
       assert.equal(await scenes.nth(1 - i).getAttribute('aria-pressed'), 'false');
-      const src = await page.locator('img#scene').evaluate(async img => {
+      const src = await page.locator('img#zero-image').evaluate(async img => {
         await img.decode();
         return new URL(img.currentSrc).pathname;
       });
@@ -99,6 +114,7 @@ try {
       await fits(file);
     }
 
+    await page.locator('#reset-inbox').click();
     assert.equal(await page.locator('[data-zen=done]').isVisible(),true);
     const count = await page.locator('#zenMessages').evaluate(t=>t.content.childElementCount);
     for(let i=0;i<count;i++){
@@ -174,6 +190,8 @@ try {
       assert.equal(await page.locator('#download').getAttribute('aria-disabled'),null);
       const href = await page.locator('#download').getAttribute('href');
       assert.equal(new URL(href, url).href, new URL(downloadBase + file, url).href);
+      assert.equal(await page.locator('#current-source').getAttribute('href'),
+        'https://github.com/adrianchatto/lumen-mail/archive/393ebefe3b33397017e3ae640c20c4d1e2dfafbd.zip');
       await fits(name);
       if(width===1440 && url.startsWith('http') && downloadBase === 'downloads/') {
         const [download] = await Promise.all([page.waitForEvent('download'),page.locator('#download').click()]);
@@ -186,9 +204,10 @@ try {
     assert.equal(await page.locator('#product').innerText(),'Buddha Mail for iPad');
     assert.equal(await page.locator('#version').innerText(),'iPadOS 17+ · Xcode source');
     assert.equal(await page.locator('#download').innerText(),'Download the source ZIP');
-    assert.equal(await page.locator('#download').getAttribute('href'),'https://github.com/adrianchatto/lumen-mail/archive/3eeb1eec40731ea7544f6c80459b78c37a36511f.zip');
+    assert.equal(await page.locator('#download').getAttribute('href'),'https://github.com/adrianchatto/lumen-mail/archive/393ebefe3b33397017e3ae640c20c4d1e2dfafbd.zip');
     assert.equal(await page.locator('#download').getAttribute('aria-disabled'),null);
     assert.equal(await page.locator('#sums').isVisible(),false);
+    assert.equal(await page.locator('#current-source').isVisible(),false);
     assert.match(await page.locator('#how').innerText(),/available as a source preview/i);
     assert.match(await page.locator('#how').innerText(),/BuddhaMail.xcodeproj/);
     await fits('iPad source preview');

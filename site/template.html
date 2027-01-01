@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#fcf8ef">
+  <meta name="theme-color" content="#fcfaf7">
   <meta name="description" content="{{description}}">
   <meta property="og:title" content="{{title}}">
   <meta property="og:description" content="{{description}}">
@@ -15,64 +15,132 @@
   <script src="main.js" defer></script>
 </head>
 <body id="top">
-<a class="skip" href="#downloads">Skip to downloads</a>
-<header class="wrap">
-  <nav aria-label="Main">
-    <a class="brand" href="#top"><img src="icon.png" width="46" height="46" alt="">Buddha Mail</a>
+<a class="skip" href="#headline">Skip to content</a>
+<header class="site-header">
+  <nav class="wrap" aria-label="Main">
+    <a class="brand" href="#top">{{mark}}Buddha Mail</a>
     <div class="navlinks" id="links">
-      <a href="#zen">Zen Mode</a><a href="#features">Features</a><a href="#preview" data-zero>Inbox Zero</a><a href="#manual">Manual</a><a href="#help">FAQ</a>
+      <a href="#preview">Live demo</a><a href="#zen">Zen Mode</a><a href="#features">Features</a><a href="#manual">User manual</a><a href="#help">FAQ</a>
     </div>
-      <a href="#downloads" class="button dark"><span data-icon="download"></span>Download</a>
+    <a href="#downloads" class="button nav-download">Download<span data-icon="arrow"></span></a>
     <button class="menu" aria-expanded="false" aria-controls="links" aria-label="Menu"><span data-icon="menu"></span></button>
   </nav>
 </header>
 <main>
-  <div class="stage">
-    <section class="wrap hero" aria-labelledby="headline">
-      <div class="copy">
-        <span class="zenKicker">{{label}}</span>
-        {{hero}}
-        <div class="actions">
-          <a class="button saffron" href="#downloads"><span data-icon="download"></span>{{primary}}</a>
-          <a class="demo" href="#zen">{{secondary}} <span data-icon="arrow"></span></a>
+  <section class="hero" aria-labelledby="headline">
+    <div class="wrap copy">
+      <span class="eyebrow">{{label}}</span>
+      {{hero}}
+      <div class="actions">
+        <a class="button primary" href="#downloads">{{primary}}<span data-icon="arrow"></span></a>
+        <a class="button secondary" href="#preview">{{secondary}}<span data-icon="play"></span></a>
+      </div>
+      <p class="systems"><a href="#downloads" data-platform="Mac">Mac</a> · <a href="#downloads" data-platform="Windows">Windows</a> · <a href="#downloads" data-platform="Linux">Linux</a> · <a href="#downloads" data-platform="iPhone">iPhone</a> · <a href="#ipad">iPad preview</a></p>
+    </div>
+    <figure class="wrap hero-visual" role="img" aria-label="Buddha Mail in light mode. The desktop app shows its three-pane inbox and an open message. The iPhone shows the same inbox in a single column.">
+      <div class="product hero-desktop" aria-hidden="true">
+        <div class="product-bar">
+          <span class="traffic"><i></i><i></i><i></i></span>
+          <span class="product-brand">{{mark}}Buddha Mail</span>
+          <span class="product-compose"><span data-icon="draft"></span> Compose</span>
+          <span class="product-tools"><span data-icon="desk"></span> Tools <span data-icon="down"></span></span>
         </div>
-        <div class="systems">For <a href="#downloads" data-platform="iPhone">iPhone</a>, <a href="#downloads" data-platform="iPad">iPad</a>, <a href="#downloads" data-platform="Mac">Mac</a>, <a href="#downloads" data-platform="Windows">Windows</a> and <a href="#downloads" data-platform="Linux">Linux</a></div>
+        <div class="product-panes">
+          <div class="product-rail">
+            <b>Mailboxes</b>
+            <div class="rail-selected"><span data-icon="inbox"></span>Inbox <small>2</small></div>
+            <div><span data-icon="review"></span>Review</div>
+            <div><span data-icon="pin"></span>Pins</div>
+            <div><span data-icon="clock"></span>Snoozed</div>
+            <div><span data-icon="send"></span>Sent</div>
+            <div><span data-icon="file"></span>Drafts</div>
+            <div><span data-icon="archive"></span>Archive</div>
+            <div><span data-icon="trash"></span>Trash</div>
+            <div class="product-account"><span data-icon="cloud"></span><span><strong>iCloud Mail</strong><small>Connected</small></span></div>
+          </div>
+          <div class="product-list">
+            <div class="product-search"><span data-icon="search"></span>Search mail <kbd>⌘K</kbd></div>
+            <div class="product-list-title">Inbox <small>4</small></div>
+            <div class="product-segment"><b><span data-icon="spark"></span> Smart</b><span>All mail</span></div>
+            <div class="product-group">People <small>2</small></div>
+            <div class="product-message product-selected"><span class="product-avatar">MC</span><div><strong>Maya Chen</strong><span>A weekend in Kyoto</span><small>A little place by the river…</small></div><time>09:32</time></div>
+            <div class="product-message"><span class="product-avatar">OG</span><div><strong>Oliver Grant</strong><span>Studio plans</span><small>The floor plan for Friday…</small></div><time>08:45</time></div>
+            <div class="product-group">Notifications <small>1</small></div>
+            <div class="product-message"><span class="product-avatar">RH</span><div><strong>Rail House</strong><span>Your tickets are ready</span><small>Download before boarding.</small></div><time>08:12</time></div>
+            <div class="product-group">Newsletters <small>1</small></div>
+            <div class="product-message"><span class="product-avatar">FN</span><div><strong>Field Notes</strong><span>The Sunday read</span><small>A slower look at the week.</small></div><time>Sun</time></div>
+          </div>
+          <div class="product-reader">
+            <div class="product-toolbar"><b><span data-icon="restore"></span> Reply</b><span><span data-icon="archive"></span> Archive</span><span>••• &nbsp; More</span></div>
+            <div class="product-letter">
+              <strong>A weekend in Kyoto</strong>
+              <div class="product-from"><span class="product-avatar">MC</span><span><b>Maya Chen</b><small>to me <span data-icon="down"></span></small></span><time>Today, 09:32</time></div>
+              <p>Hi Alex,</p>
+              <p>I found a little place by the river in Arashiyama. It’s a short walk from the bamboo grove.</p>
+              <canvas class="riverside" width="780" height="382"></canvas>
+              <p>What do you think?</p>
+              <p>Maya</p>
+            </div>
+          </div>
+        </div>
       </div>
-      <figure class="art">
-        <img id="scene" class="watercolour" src="stillness.png" width="1536" height="1024" fetchpriority="high" alt="A smiling Buddha meditates by a lotus pond as an envelope floats away.">
-        <figcaption id="scenes" aria-label="Choose an Inbox Zero illustration" role="group">
-          <button data-scene="0" aria-pressed="true"><span data-icon="lotus"></span>Stillness</button>
-          <button data-scene="1" aria-pressed="false"><span data-icon="tea"></span>Tea break</button>
-        </figcaption>
-      </figure>
-    </section>
-    <section class="ipad-showcase wrap" id="ipad" aria-labelledby="ipad-title">
-      <div class="ipad-copy">
-        <span class="zenKicker"><span data-icon="lotus"></span> Buddha Mail for iPad</span>
-        <h2 id="ipad-title">A little more room for <em>one thing at a time.</em></h2>
-        <p>Turn your iPad sideways to see folders, messages and your reply together. Open Zen focus to read one message full screen.</p>
-        <div class="ipad-actions"><a class="button dark" href="#downloads" data-platform="iPad">See iPad source preview <span data-icon="arrow"></span></a><span>Source preview · iPadOS 17+ · Mac with Xcode and an Apple Account</span></div>
+      <div class="phone" aria-hidden="true">
+        <div class="phone-screen">
+          <div class="phone-status"><b>9:41</b><span></span><i></i></div>
+          <div class="phone-toolbar"><span data-icon="menu"></span><b>{{mark}}Buddha Mail</b><span data-icon="search"></span></div>
+          <div class="phone-heading"><strong>Inbox</strong><span data-icon="down"></span></div>
+          <div class="phone-segment product-segment"><b><span data-icon="spark"></span> Smart</b><span>All mail</span></div>
+          <div class="phone-group">People <small>2</small></div>
+          <div class="phone-mail"><time>09:32</time><strong>Maya Chen</strong><span>A weekend in Kyoto</span><small>A little place by the river…</small></div>
+          <div class="phone-mail"><time>08:45</time><strong>Oliver Grant</strong><span>Studio plans</span><small>The floor plan for Friday…</small></div>
+          <div class="phone-group">Notifications <small>1</small></div>
+          <div class="phone-mail"><time>08:12</time><strong>Rail House</strong><span>Your tickets are ready</span><small>Download before boarding.</small></div>
+          <div class="phone-foot"><span>{{mark}} Zen Mode</span><b data-icon="draft"></b></div>
+        </div>
       </div>
-      <div class="ipad-art" role="img" aria-label="Illustration of Buddha Mail on iPad: a folder rail, sample inbox and open message with an inline reply, beside a lotus.">
-        <div class="ipad-device"><div class="ipad-screen"><div class="ipad-top"><span><span data-icon="lotus"></span> Buddha Mail</span><span>Inbox · 9:41</span><span>◌</span></div><div class="ipad-panes"><div class="ipad-folders"><b>Mailboxes</b><span class="chosen"><span data-icon="inbox"></span><span>Inbox</span><i>3</i></span><span><span data-icon="pin"></span><span>Pinned</span></span><span><span data-icon="clock"></span><span>Snoozed</span></span><span>☷ Sent</span><span>⌑ Archive</span><div class="ipad-lotus" aria-hidden="true"><span data-icon="lotus"></span></div></div><div class="ipad-list"><b>Inbox <small>3 messages</small></b><span class="ipad-search">⌕ Search mail</span><article class="selected"><b>Maya Patel</b><small>Today’s plan</small><p>Shall we meet at the garden gate at ten?</p></article><article><b>Sam Rivera</b><small>Re: Workshop notes</small><p>I’ve added the final sketch for you.</p></article><article><b>Northfield Studio</b><small>Proofs ready to review</small><p>The new cover is ready when you are.</p></article></div><div class="ipad-reader"><span class="reader-label">TODAY · 9:12 AM</span><h3>Today’s plan</h3><p class="reader-from">Maya Patel <span>to me</span></p><p>Shall we meet at the garden gate at ten? I’ll bring the notes and a flask of tea.</p><div class="ipad-reply"><b>Reply to Maya</b><span>That sounds lovely. See you there…</span><i>Send reply&nbsp; <span data-icon="arrow"></span></i></div></div></div></div></div>
-    </section>
-    <section id="preview" aria-label="Interactive sample inbox">
+    </figure>
+  </section>
+  <section id="zen" class="wrap zen-story" aria-labelledby="zenHeading">
+    <div class="section-copy">
+      <span class="eyebrow">Zen Mode</span>
+      {{zen}}
+      <a href="#features" class="text-link">Explore Zen tools <span data-icon="arrow"></span></a>
+    </div>
+    <div class="zen-stage">
+      <div class="zenSample">
+        <div class="zenSampleHead">{{mark}} <strong>Zen focus</strong> <small>Sample mail</small></div>
+        <template id="zenMessages">{{examples}}</template>
+        <div aria-live="polite" id="zenExample"></div>
+        <div class="zenActions">
+          <button type="button" data-zen="done">Done</button>
+          <button type="button" data-zen="later">Later</button>
+          <button type="button" data-zen="todo">To do</button>
+          <button type="button" data-zen="reset" hidden>Try again</button>
+        </div>
+      </div>
+    </div>
+  </section>
+  <section id="preview" class="example" aria-labelledby="preview-title">
+    <div class="wrap">
+      <div class="section-intro">
+        <span class="eyebrow">Interactive demo</span>
+        <h2 id="preview-title">Take the inbox for a spin.</h2>
+        <p>Open a message, pin a file or clear the inbox. Everything here is sample mail.</p>
+      </div>
       <div class="window">
         <div class="bar">
-          <span class="traffic" aria-hidden="true"><i></i><i></i><i></i></span>
-          <div class="window-name">Buddha Mail</div>
-          <span class="sample">Sample inbox</span>
-          <button id="clear-inbox"><span data-icon="lotus"></span>Clear inbox</button>
+          <div class="window-name">{{mark}}<span>Sample inbox</span></div>
+          <button id="clear-inbox"><span data-icon="archive"></span>Clear inbox</button>
           <button id="reset-inbox" hidden><span data-icon="reset"></span>Reset demo</button>
         </div>
         <div class="workspace">
           <aside class="sidebar" aria-label="Demo mailboxes">
-            <div class="cloud"><span data-icon="cloud"></span> iCloud</div>
+            <div class="cloud">Mailboxes</div>
             <div id="folders"></div>
           </aside>
           <div class="inbox" id="inbox">
             <div class="list">
-              <div class="list-title"><h2 id="box-title">Inbox</h2><span id="box-total"></span>
+              <div class="list-title"><h3 id="box-title">Inbox</h3><span id="box-total"></span>
                 <button class="tool" id="search-toggle" title="Search this folder" aria-label="Search this folder" aria-expanded="false"><span data-icon="search"></span></button>
               </div>
               <input id="search" hidden type="search" aria-label="Search sample messages" placeholder="Search messages">
@@ -81,13 +149,13 @@
             <article id="reader" aria-live="polite"></article>
           </div>
           <section id="sample-files" aria-labelledby="files-title" hidden>
-            <h2 id="files-title">Pinned files</h2>
+            <h3 id="files-title">Pinned files</h3>
             <div id="file-grid" aria-live="polite"></div>
           </section>
           <div id="zero" hidden>
-            <img class="watercolour" id="zero-image" src="stillness.png" width="1536" height="1024" alt="">
-            <h2 tabindex="-1">Inbox zero. <em>Inner peace.</em></h2>
-            <div role="group" aria-label="Change the Inbox Zero scene" class="zero-switch">
+            <img id="zero-image" src="stillness.png" width="1536" height="1024" alt="" loading="lazy">
+            <h3 tabindex="-1">Inbox Zero</h3>
+            <div id="scenes" role="group" aria-label="Change the Inbox Zero scene">
               <button data-scene="0" aria-pressed="true"><span data-icon="lotus"></span>Stillness</button>
               <button data-scene="1" aria-pressed="false"><span data-icon="tea"></span>Tea break</button>
             </div>
@@ -99,36 +167,15 @@
           <strong id="attachment-name"></strong>
           <button class="tool" id="close-attachment" aria-label="Close preview" autofocus><span data-icon="close"></span></button>
         </div>
-        <img src="tea.png" alt="">
-        <div class="file-bar">
-          <span id="attachment-source"></span>
-          <button class="pin-file" id="pin-attachment"></button>
-        </div>
+        <img src="mist.png" alt="">
+        <div class="file-bar"><span id="attachment-source"></span><button class="pin-file" id="pin-attachment"></button></div>
       </dialog>
       <p class="hint" id="hint" role="status">{{hint}}</p>
-    </section>
-  </div>
-  <section id="zen" class="wrap zenStory" aria-labelledby="zenHeading">
-    <div>
-      <span class="zenKicker">Zen Mode</span>
-      {{zen}}
-      <a href="#features" class="demo">Explore the tools <span data-icon="arrow"></span></a>
-    </div>
-    <div class="zenSample">
-      <div class="zenSampleHead"><span data-icon="lotus"></span> Try Zen Mode <small>Sample mail</small></div>
-      <template id="zenMessages">{{examples}}</template>
-      <div aria-live="polite" id="zenExample"></div>
-      <div class="zenActions">
-        <button type="button" data-zen="done">Done</button>
-        <button type="button" data-zen="later">Later</button>
-        <button type="button" data-zen="todo">To do</button>
-        <button type="button" data-zen="reset" hidden>Try again</button>
-      </div>
     </div>
   </section>
   <section id="features" aria-labelledby="toolsHeading">
     <div class="wrap">
-      {{toolIntro}}
+      <div class="section-intro">{{toolIntro}}</div>
       <div class="toolTabs" role="tablist" aria-labelledby="toolsHeading" hidden>{{tabs}}</div>
       {{panels}}
     </div>
@@ -136,20 +183,66 @@
   <section class="wrap features" id="everyday" aria-labelledby="less">
     {{everyday}}
   </section>
+  <section class="ipad-showcase" id="ipad" aria-labelledby="ipad-title">
+    <div class="wrap ipad-layout">
+      <div class="ipad-copy section-copy">
+        <span class="eyebrow">iPad source preview</span>
+        <h2 id="ipad-title">More room for your mail.</h2>
+        <p>Turn your iPad sideways to see folders, messages and your reply together. Open a message full screen when you want more space to read.</p>
+        <a class="text-link" href="#downloads" data-platform="iPad">Get the iPad source preview <span data-icon="arrow"></span></a>
+        <p class="compatibility">iPadOS 17+ · Mac with Xcode · Apple Account</p>
+      </div>
+      <figure class="ipad-art" role="img" aria-label="Buddha Mail on iPad in landscape, with mailboxes, messages and an inline reply side by side.">
+        <div class="ipad-device" aria-hidden="true">
+          <div class="product ipad-product">
+            <div class="product-bar"><span class="product-brand">{{mark}}Buddha Mail</span><span class="ipad-signal">9:41</span></div>
+            <div class="product-panes">
+              <div class="product-rail">
+                <b>Mailboxes</b>
+                <div class="rail-selected"><span data-icon="inbox"></span>Inbox</div>
+                <div><span data-icon="review"></span>Review</div>
+                <div><span data-icon="pin"></span>Pinned</div>
+                <div><span data-icon="clock"></span>Snoozed</div>
+                <div><span data-icon="archive"></span>Archive</div>
+              </div>
+              <div class="product-list">
+                <div class="product-list-title">Inbox</div>
+                <div class="product-search"><span data-icon="search"></span>Search mail</div>
+                <div class="product-message product-selected"><div><strong>Maya Chen</strong><span>A weekend in Kyoto</span><small>A little place by the river…</small></div></div>
+                <div class="product-message"><div><strong>Oliver Grant</strong><span>Studio plans</span><small>The floor plan for Friday…</small></div></div>
+                <div class="product-message"><div><strong>Rail House</strong><span>Your tickets are ready</span><small>Download before boarding.</small></div></div>
+              </div>
+              <div class="product-reader">
+                <div class="product-toolbar"><span data-icon="restore"></span><span data-icon="archive"></span><span>•••</span></div>
+                <div class="product-letter">
+                  <strong>A weekend in Kyoto</strong>
+                  <div class="product-from"><span class="product-avatar">MC</span><span><b>Maya Chen</b><small>to me</small></span></div>
+                  <p>Hi Alex, I found a little place by the river in Arashiyama.</p>
+                  <canvas class="riverside" width="780" height="382"></canvas>
+                  <div class="ipad-reply"><span data-icon="restore"></span>Reply to Maya…<span data-icon="send"></span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </figure>
+    </div>
+  </section>
   <section id="downloads" aria-labelledby="get">
     <div class="wrap">
-      {{downloads}}
+      <div class="section-intro">{{downloads}}</div>
       {{guides}}
-      <noscript><p><a href="https://github.com/adrianchatto/lumen-mail/releases/latest">Download Buddha Mail from GitHub</a></p></noscript>
-      <div id="platforms" role="group" aria-label="Device">
+      <noscript><p class="download-fallback"><a href="https://github.com/adrianchatto/lumen-mail/releases/latest">Download packaged releases from GitHub</a> · <a href="{{sourceURL}}">Download current source</a></p></noscript>
+      <div id="platforms" role="group" aria-label="Device" hidden>
         <button aria-pressed="true">Mac</button><button aria-pressed="false">Windows</button><button aria-pressed="false">Linux</button><button aria-pressed="false">iPhone</button><button aria-pressed="false">iPad</button>
       </div>
-      <div class="guide">
+      <div class="guide" hidden>
         <div class="package">
-          <img src="icon.png" width="72" height="72" alt="">
+          <img src="icon.png" width="66" height="66" alt="">
           <h3 id="product"></h3><p id="version"></p>
-          <a class="button saffron" id="download" download></a>
-          <a href="downloads/SHA256SUMS.txt" id="sums" download>Download SHA-256 checksums</a>
+          <a class="button primary" id="download" download></a>
+          <a href="downloads/SHA256SUMS.txt" id="sums" download>SHA-256 checksums</a>
+          <a href="{{sourceURL}}" id="current-source">Get the current source ZIP <span data-icon="external"></span></a>
         </div>
         <div id="how" aria-live="polite"></div>
       </div>
@@ -157,12 +250,12 @@
   </section>
   <section class="wrap handbook" id="manual" aria-labelledby="manual-title">
     <div class="bookIntro">
-      <span class="zenKicker">Buddha Mail · User manual</span>
-      <h2 id="manual-title">How to use <em>Buddha Mail</em></h2>
+      <span class="eyebrow">User manual</span>
+      <h2 id="manual-title">Find your way around.</h2>
       <p>{{manualVersions}}</p>
       <div class="bookTools" hidden>
         <label for="bookSearch">Find a topic</label>
-        <input id="bookSearch" type="search" placeholder="Try At Desk, pins or PDF" autocomplete="off">
+        <input id="bookSearch" type="search" placeholder="Try At desk, pins or PDF" autocomplete="off">
         <div><button type="button" id="bookExpand">Expand all</button><button type="button" id="bookPrint">Print manual</button></div>
         <p role="status" id="bookCount"></p>
       </div>
@@ -173,6 +266,11 @@
     {{faq}}
   </section>
 </main>
-<footer class="wrap"><a href="#top" class="brand"><img src="icon.png" width="38" height="38" alt="">Buddha Mail</a><span>{{footer}}</span><a href="#downloads">Downloads <span data-icon="arrow"></span></a></footer>
+<footer class="site-footer">
+  <div class="wrap">
+    <div><a href="#top" class="brand">{{mark}}Buddha Mail</a><p>{{footer}}</p></div>
+    <nav aria-label="Footer"><a href="#manual">User manual</a><a href="#downloads">Downloads</a><a href="https://github.com/adrianchatto/lumen-mail">GitHub <span data-icon="external"></span></a></nav>
+  </div>
+</footer>
 </body>
 </html>

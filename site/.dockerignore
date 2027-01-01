@@ -21,3 +21,6 @@ dist/*
 
 !guide/
 !guide/*.webp
+
+!art/
+!art/riverside.webp

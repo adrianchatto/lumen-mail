@@ -5,36 +5,34 @@ The build fills in {{desktop}} with the current desktop version.
 -->
 
 <!-- title -->
-Buddha Mail · ADHD-friendly email management for iCloud Mail
+Buddha Mail · A calmer inbox for iCloud Mail
 
 <!-- description -->
-An ADHD-friendly iCloud Mail app for iPhone, iPad source preview, Mac, Windows and Linux. Choose three priorities, work through one email at a time and remember who owes you a reply.
+An independent iCloud Mail app with an optional ADHD-friendly Zen Mode. Available for Mac, Windows, Linux and iPhone, with an iPad source preview.
 
 <!-- label -->
-ADHD-friendly email management
+Made for iCloud Mail
 
 <!-- hero -->
-# Inbox zero. *Inner peace.*
+# A calmer *inbox.*
 
-Turn on Zen Mode to choose three priorities, read one email at a time and keep track of the replies you’re waiting for in iCloud Mail.
+Email at your own pace. Turn on Zen Mode to focus on one message at a time.
 
 <!-- primary -->
 Get Buddha Mail
 
 <!-- secondary -->
-Try Zen Mode
+Try the demo
 
 <!-- preview-hint -->
-Try opening an attachment or archiving a message. Choose **Clear inbox** to see Inbox Zero.
+Choose **Clear inbox** to see the Inbox Zero artwork.
 
 <!-- zen -->
-## One email. *One decision.*
+## One email at a time.
 
-Ever read an email on the train, plan to reply at your desk and forget by the time you get there? Zen Mode gives you a place to leave that thought.
+Classic is the default. Switch on Zen Mode when you want fewer distractions, a short list of priorities or a place to save your next step.
 
-Tap the lotus or choose **Settings → Mail experience → Zen Mode**. All the tools switch on together. Use **Customise Zen Mode** to keep just the ones you want.
-
-Try it with the sample emails. Choose **Done**, **Later** or **To do** for each one.
+Use the leaf next to Search on desktop, tap the lotus on iPhone or open **Settings → Mail experience**. You can choose which Zen tools to keep on. Try making one decision at a time in the sample session.
 
 <!-- examples -->
 ### Maya Patel
@@ -56,9 +54,9 @@ Saturday morning
 We’re meeting at the allotment at ten. Bring a mug for tea.
 
 <!-- features -->
-## What would help *right now?*
+## Find your focus.
 
-Choose a moment in your day to see what Zen Mode can do.
+Pick the Zen tools that suit the way you work.
 
 ### Getting started
 
@@ -106,7 +104,7 @@ Snoozed the same email twice? **Try a smaller step** helps you break it down. On
 
 #### Back at my desk
 
-Touch and hold an Inbox message on iPhone, then tap **At desk**. Refresh Buddha Mail on your computer and open **My day** to pick it up. The email stays in your inbox.
+Swipe left on an Inbox message on iPhone and choose **At desk**. Refresh the inbox on your computer, then find the message under **My day → Back at my desk**.
 
 #### Unfinished drafts
 
@@ -117,7 +115,7 @@ Interrupted halfway through a reply? Open **My day** on the same device and sele
 Your Zen Mode switches and timing sync through iCloud Mail. Switch back to **Classic** whenever you like. Your saved work stays on the device.
 
 <!-- everyday -->
-## Everyday tools for *both modes.*
+## The everyday essentials.
 
 ### Choose who gets in
 
@@ -127,19 +125,19 @@ Allow, decline or review a sender’s domain again. Your decision syncs across u
 
 Open PDFs and images right in the message. Pin a copy for quick access, or browse iCloud Drive from your iPhone. Buddha Mail checks for a missing attachment when your email mentions one.
 
-### Enjoy Inbox Zero
+### Swipes that suit you
 
-On iPhone, swipe right on an Inbox message to archive it by default. You can also archive a batch in one go, with four seconds to undo it. A cleared inbox reveals one of two illustrated scenes.
+Set the swipe actions you want in Settings. When Archive is assigned to the right swipe, a full right swipe on an iPhone Inbox message archives it with four seconds to undo. On desktop, use a two-finger swipe or drag the message.
 
 <!-- downloads -->
 ## Get Buddha Mail
 
-Choose your device for downloads and setup instructions. Classic is the default. Tap the lotus to turn on Zen Mode.
+Choose your device for setup instructions and the latest packaged release. The refreshed interface is available in the current source, which includes the iPad preview.
 
 <!-- mac -->
 ### Install on Mac
 
-For Apple silicon and Intel Macs running macOS 13 or later. The mail runtime is included.
+The packaged release is for Apple silicon and Intel Macs running macOS 13 or later. The mail runtime is included.
 
 1. Quit the previous version. Check `Buddha-Mail-{{desktop}}.dmg` against the supplied checksum and open it in Finder.
 2. Drag Buddha Mail to Applications. Eject the disk image and open the installed app.
@@ -148,7 +146,7 @@ For Apple silicon and Intel Macs running macOS 13 or later. The mail runtime is 
 <!-- windows -->
 ### Install on Windows
 
-For Windows 10 or 11 x64 with .NET Framework 4.8 and the [Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
+The packaged release is for Windows 10 or 11 x64 with .NET Framework 4.8 and the [Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/).
 
 1. Quit the previous version. This installer is unsigned. In PowerShell, compare the result with the supplied checksum before running it.
 
@@ -162,7 +160,7 @@ For Windows 10 or 11 x64 with .NET Framework 4.8 and the [Edge WebView2 Evergree
 <!-- linux -->
 ### Install on Linux
 
-For Ubuntu 24.04 or Debian 12 with a graphical desktop and an unlocked keyring.
+The packaged release is for Ubuntu 24.04 or Debian 12 with a graphical desktop and an unlocked keyring.
 
 1. Install the desktop dependencies in Terminal.
 
@@ -190,18 +188,18 @@ For Ubuntu 24.04 or Debian 12 with a graphical desktop and an unlocked keyring.
 <!-- iphone -->
 ### Build for iPhone
 
-The ZIP contains the Xcode source project. You’ll need an Apple Account, an iPhone running iOS 17 or later and a Mac with a version of Xcode that supports your phone’s iOS release.
+The iPhone release ZIP contains the earlier Xcode project. Use **Get the current source ZIP** for the refreshed universal iPhone and iPad project under `iOS/`. Both options need an Apple Account, an iPhone running iOS 17 or later and a Mac with compatible Xcode.
 
-1. On your Mac, check the ZIP against the checksums and unzip it. Open **BuddhaMail.xcodeproj** in Xcode.
+1. On your Mac, unzip your download and open **BuddhaMail.xcodeproj** in Xcode. If you chose the iPhone release ZIP, check it against the release checksums before unpacking.
 2. Pick the BuddhaMail target. Under **Signing & Capabilities**, select your Apple development team. Keep the same bundle ID and team when updating.
 3. Connect your iPhone, select it as the destination and press **⌘R**. The included Start Here guide covers device setup and signing.
 
 <!-- ipad -->
 ### Preview the iPad build from source
 
-The iPad version is available as a source preview. It includes the universal iOS project and an iPad layout designed for a landscape view, full-screen Zen focus, inline replies and keyboard shortcuts. iPadOS 17 or later is required. Building and running it needs a Mac with a compatible Xcode version and an Apple Account for signing.
+The iPad version is available as a source preview. It includes the universal iOS project and an iPad layout designed for a landscape view, full-screen reading, Zen focus, inline replies and keyboard shortcuts. iPadOS 17 or later is required. Building and running it needs a Mac with a compatible Xcode version and an Apple Account for signing.
 
-1. On your Mac, choose **Download the source ZIP** and unzip the folder.
+1. On your Mac, choose **Download the source ZIP** and unzip it. The archive also includes the current iPhone and desktop source.
 2. Open `iOS/BuddhaMail.xcodeproj` in Xcode. Select the BuddhaMail target and your Apple development team under **Signing & Capabilities**.
 3. Choose your iPad as the run destination and press **⌘R**. Xcode builds and installs the preview on your device.
 
@@ -210,11 +208,11 @@ The iPad version is available as a source preview. It includes the universal iOS
 
 ### Is there a released iPad app?
 
-The iPad version is available as a source preview. You’ll need iPadOS 17 or later, a Mac with compatible Xcode and an Apple Account to sign the build. Choose iPad in Downloads for the source ZIP and setup steps. The iPhone release is a separate source download.
+The iPad version is available as a source preview. You’ll need iPadOS 17 or later, a Mac with compatible Xcode and an Apple Account to sign the build. Choose iPad in Downloads for the universal iPhone and iPad source and setup steps.
 
 ### How do I turn on the ADHD-friendly tools?
 
-Tap the lotus in the inbox toolbar or choose **Settings → Mail experience → Zen Mode**. To start small, open **Customise Zen Mode** and leave just one or two tools on. You can return to Classic at any time.
+Classic is the default. Use the leaf next to Search on desktop, tap the lotus on iPhone or choose **Settings → Mail experience → Zen Mode**. Open **Customise Zen Mode** to choose individual tools. You can return to Classic at any time.
 
 ### How does Buddha Mail know someone replied?
 
@@ -233,6 +231,10 @@ New message pins use iCloud Mail flags. Drafts, VIP addresses, saved next steps 
 ### How do I connect my iCloud account?
 
 Turn on two-factor authentication for your [Apple Account](https://account.apple.com/). Go to Sign-In and Security, then App-Specific Passwords. Make one for each device. Enter your primary iCloud Mail address and that password in Buddha Mail. Keep your regular Apple password private.
+
+### When do remote images load?
+
+In the current source, remote images can load automatically while you read online after you explicitly choose **Allow** for the sender’s domain. On iPhone and iPad, automatic loading applies in the Inbox. On desktop, it applies in all folders. You can choose to load images manually. An image request can reveal to the sender that you opened the message.
 
 ### Where are my iCloud Drive files on iPhone?
 
@@ -288,7 +290,7 @@ cd "$HOME/Downloads" && bash install.sh Buddha-Mail-{{desktop}}-linux.tar.gz
 
 ### Can I build from source?
 
-The iPhone download contains the Xcode project. Get the [desktop source on GitHub](https://github.com/adrianchatto/lumen-mail). From its root, use Python 3.11 or later. Windows also needs a recent .NET SDK and an internet connection.
+Choose **Get the current source ZIP** in Downloads. The archive includes the desktop projects and the universal Xcode project under `iOS/`. Use Python 3.11 or later for desktop builds. Windows also needs a recent .NET SDK and an internet connection.
 
 **Linux only**
 

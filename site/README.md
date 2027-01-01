@@ -13,13 +13,13 @@ Edit [manual.md](manual.md) for the [searchable manual](https://buddhamail.chatt
 3. Use **Preview** to check the wording. Commit the change to `main`, or open a pull request for review.
 4. The **Publish Buddha Mail website** workflow checks the page in Chrome and Docker. A successful build from `main` publishes automatically. A failed build keeps the last successful site online. Open the failed step to find the problem.
 
-The first sections set the page title, search description, headline and buttons. The next sections cover the interactive Zen example, tool groups, everyday features, platform guides, FAQ and footer.
+The first sections set the page title, search description, headline and buttons. The rest cover the Zen example, tool groups, everyday features, platform guides, FAQ and footer.
 
 - Put asterisks around the accent words in a heading. Use `**bold**` for an app control and `[label](https://example.com/)` for a link.
 - In `features`, each `###` heading creates a tab. Each `####` heading and its following text creates a tool in that tab. Three tools per tab works well.
 - In `faq`, add a `###` question and leave a blank line before the answer. You can add paragraphs, lists and code blocks.
 - In `examples`, add a `###` sender, a subject paragraph and a message paragraph. Use fictional mail. Keep the sections separated by blank lines.
-- Keep `{{desktop}}` in install commands. It expands to the desktop release number. Versions and filenames live in [platforms.mjs](platforms.mjs). Package sizes and the public download base live in [dist/packages.js](dist/packages.js).
+- Keep `{{desktop}}` in install commands. It expands to the desktop release number. Release versions, filenames and the pinned source commit live in [platforms.mjs](platforms.mjs). Update the two source-link assertions in [test.mjs](test.mjs) when you change the commit. Package sizes and the public download base live in [dist/packages.js](dist/packages.js).
 
 To undo a wording change, restore the previous text in `content.md` and commit it again. Editing the site does not release new software or install anything on a device.
 
@@ -54,7 +54,7 @@ npm start
 
 Open [the local preview](http://127.0.0.1:8765/). Run `npm run build` again after each edit, then refresh the browser. Run `npm test` to check the Markdown, demos, links and layouts.
 
-`build.mjs` renders [content.md](content.md) into [template.html](template.html). The generated `dist/index.html` stays out of Git. The page includes the copy at build time and needs no GitHub token or Markdown parser in the browser. The app simulation, navigation controls and artwork live in the template and `dist` assets.
+`build.mjs` renders [content.md](content.md) into [template.html](template.html). The generated `dist/index.html` stays out of Git. The page includes the copy at build time and needs no GitHub token or Markdown parser in the browser. The app simulation, navigation controls and artwork live in the template and `dist` assets. The build embeds the riverside attachment from `art/` for the desktop and iPad mock inboxes. The image is cropped from the message attachment in the approved Buddha Mail desktop mockup. The framing landscape in `dist/mist.png` is a centre crop of `Brand/inbox-landscape.jpg`.
 
 ## Hosting and releases
 

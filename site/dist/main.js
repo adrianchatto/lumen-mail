@@ -8,7 +8,14 @@ const paths = {
   download: 'M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4',
   arrow: 'M3 12h17m-6-6 6 6-6 6',
   reset: 'M3 10a9 9 0 1 1 1 7M3 4v6h6',
-  lotus: 'M12 20C6 15 7 8 12 3c5 5 6 12 0 17Zm0 0C6 20 3 15 3 8l5 2m8 0 5-2c0 7-3 12-9 12Zm-6 1h12',
+  lotus: 'M12 20c-5.7 0-9.7-2.9-10-8 4.6-.2 8 2.4 10 8zm0 0c5.7 0 9.7-2.9 10-8-4.6-.2-8 2.4-10 8zm0 0C7.5 16 7 10.5 12 5c5 5.5 4.5 11 0 15z',
+  play: 'm9 5 11 7-11 7z',
+  down: 'm7 10 5 5 5-5',
+  external: 'M13 5h6v6m0-6-9 9m8-1v6H5V6h6',
+  send: 'm3 11 18-8-6 18-4-7-8-3Zm8 3L21 3',
+  file: 'M13 3H6v18h12V8Zm0 0v5h5M9 12h6m-6 4h6',
+  trash: 'M4 7h16m-14 0 1 14h10l1-14M9 7V4h6v3m-5 4v6m4-6v6',
+  spark: 'M9 2l1.6 5.4L16 9l-5.4 1.6L9 16l-1.6-5.4L2 9l5.4-1.6L9 2Zm9 10 1 3 3 1-3 1-1 3-1-3-3-1 3-1 1-3Z',
   tea: 'M3 10h14v3a7 7 0 0 1-14 0ZM17 11h2a3 3 0 1 1-1 6h-2M3 21h15M6 3c-2 2 2 2 0 4m5-5c-2 2 2 3 0 5',
   menu: 'M3 7h18M3 17h18', cloud: 'M6 19a5 5 0 0 1-.7-10A7 7 0 0 1 19 10a4.5 4.5 0 0 1-1 9Z',
   inbox: 'M3 13h5l2 3h4l2-3h5M3 13l3-8h12l3 8v6H3Z',
@@ -23,6 +30,22 @@ const paths = {
 };
 const icon = name => '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="'+paths[name]+'"/></svg>';
 all('[data-icon]').forEach(el => { el.innerHTML = icon(el.dataset.icon); });
+
+function embeddedBitmap(id) {
+  const data = document.getElementById(id).content.textContent.trim();
+  const bytes = Uint8Array.from(atob(data), character => character.charCodeAt(0));
+  return createImageBitmap(new Blob([bytes], {type:'image/webp'}));
+}
+if (typeof createImageBitmap === 'function' && $('#art-riverside')) {
+  embeddedBitmap('art-riverside').then(bitmap => {
+    all('canvas.riverside').forEach(canvas => {
+      canvas.getContext('2d').drawImage(bitmap, 0, 0);
+    });
+    bitmap.close();
+  }).catch(() => {
+    // The canvas has the inbox landscape as a fallback.
+  });
+}
 
 // All panels are readable before JavaScript and with scripts turned off.
 const toolTabs = all('.toolTabs [role="tab"]');
@@ -68,34 +91,35 @@ const scenes = [
   ['tea.png','A smiling Buddha enjoys tea beneath a pine tree, beside a sealed letter.']
 ];
 function setScene(index) {
-  for (const img of [$('#scene'),$('#zero-image')]) {
-    const [src,alt] = scenes[index];
-    if (img.getAttribute('src') !== src) img.src = src;
-    img.alt = alt;
-  }
+  const img = $('#zero-image');
+  const [src,alt] = scenes[index];
+  if (img.getAttribute('src') !== src) img.src = src;
+  img.alt = alt;
   all('[data-scene]').forEach(el => el.setAttribute('aria-pressed',String(Number(el.dataset.scene) === index)));
 }
 all('[data-scene]').forEach(el => { el.onclick = () => setScene(Number(el.dataset.scene)); });
 setScene(0);
 
 const samples = [
-  ['Maya Ellis','Tea on Saturday?','10:24','I booked us a table by the garden.','I booked us a table by the garden at eleven. They’re serving the first spring tea and those little almond cakes you liked. I saved you a copy of their new print, too.', 'tea',scenes[1][1]],
-  ['Jon Park','The Sunday workshop','09:42','The print studio is ours until noon.','The print studio is ours until noon. I’ll bring the paper and ink if you can bring the blocks. I’d love to try this one in two colours.', 'stillness',scenes[0][1]],
-  ['The Field Journal','A moment of stillness','08:30','This month’s cover is ready.','Here’s a first look at the cover of our spring issue. The illustrator started with the tiny envelope, then drew the whole scene around it.','stillness',scenes[0][1]],
-  ['Iris Bell','Prints for the studio','Yesterday','The proofs came back this morning.','The colours on the first print came out beautifully. I’ll leave the set on your desk before lunch.','tea',scenes[1][1]]
+  ['Maya Chen','A weekend in Kyoto','09:32','A little place by the river…','I found a little place by the river in Arashiyama. It’s a short walk from the bamboo grove. I’ve attached the view from the terrace. What do you think?'],
+  ['Oliver Grant','Studio plans','08:45','The floor plan for Friday…','The studio is ours until noon on Friday. I’ll bring the paper and ink if you can bring the blocks. I included the landscape study we talked about.'],
+  ['Rail House','Your tickets are ready','08:12','Download before boarding.','Your tickets are in your Rail House account. The attached illustration shows the valley you’ll cross after the second stop.'],
+  ['Field Notes','The Sunday read','Sunday','A slower look at the week.','Here’s a first look at the cover of our spring issue. The illustrator started with the morning sun, then drew the shoreline beneath it.']
 ];
+const attachmentArt = 'mist.png';
+const attachmentAlt = 'An orange sun rises over a misty lake and tree-lined mountains.';
 const folders = {Inbox:'inbox', Pinned:'pin', Snoozed:'clock', Archive:'archive', Files:'files'};
 let mail, box, selected;
 const search = $('#search');
 const visibleIn = folder => mail.filter(m => folder === 'Files' ? m.filePinned : folder === 'Pinned' ? m.pinned : m.box === folder);
 const dialog = $('#attachment');
 let previewed;
-const fileName = m => ['Garden tea.png','Woodblock.png','Spring cover.png','Tea proof.png'][m.id];
+const fileName = m => ['View from the terrace.png','Landscape study.png','Valley illustration.png','Spring cover.png'][m.id];
 const pinLabel = m => icon('pin')+(m.filePinned ? 'Unpin file' : 'Pin to Files');
 function fileCard(m) {
-  const [from,,,,,picture,alt] = m.content;
+  const [from] = m.content;
   return '<div class="file-card"><button class="open-file" data-file="'+m.id+'" aria-haspopup="dialog" aria-label="Preview '+fileName(m)+'">'+
-    '<img src="'+picture+'.png" alt="'+alt+'"><span>'+icon('search')+fileName(m)+'</span></button>'+
+    '<img src="'+attachmentArt+'" alt="'+attachmentAlt+'"><span>'+icon('search')+fileName(m)+'</span></button>'+
     '<button class="pin-file" data-file-pin="'+m.id+'" aria-pressed="'+m.filePinned+'" aria-label="'+(m.filePinned?'Unpin ':'Pin ')+fileName(m)+(m.filePinned?'':' to Files')+'">'+pinLabel(m)+'</button>'+
     (box==='Files'?'<small>From '+from+'</small>':'')+'</div>';
 }
@@ -112,8 +136,8 @@ function previewFile(m) {
   previewed = m;
   $('#attachment-name').textContent = fileName(m);
   $('#attachment-source').textContent = 'From '+m.content[0];
-  $('#attachment img').src = m.content[5]+'.png';
-  $('#attachment img').alt = m.content[6];
+  $('#attachment img').src = attachmentArt;
+  $('#attachment img').alt = attachmentAlt;
   updatePinButton();
   dialog.showModal();
 }
@@ -210,7 +234,7 @@ $('#preview').addEventListener('click', event => {
     if (action==='pin') selected.pinned = !selected.pinned;
     else selected.box = {snooze:'Snoozed',archive:'Archive',restore:'Inbox'}[action];
     render();
-    const focus = !$('#zero').hidden ? $('#zero h2') : $('#reader [data-action="'+action+'"]') || $('#messages [aria-pressed="true"]') || $('#reader [data-box]');
+    const focus = !$('#zero').hidden ? $('#zero h3') : $('#reader [data-action="'+action+'"]') || $('#messages [aria-pressed="true"]') || $('#reader [data-box]');
     focus?.focus({preventScroll:true});
   }
 });
@@ -221,8 +245,7 @@ $('#search-toggle').onclick = () => {
   if (search.hidden) { search.value = ''; render(); } else search.focus();
 };
 
-$('[data-zero]').onclick = clearSample;
-$('#clear-inbox').onclick = () => { clearSample(); $('#zero h2').focus({preventScroll:true}); };
+$('#clear-inbox').onclick = () => { clearSample(); $('#zero h3').focus({preventScroll:true}); };
 $('#reset-inbox').onclick = () => { reset(); $('#clear-inbox').focus({preventScroll:true}); };
 reset();
 
@@ -230,7 +253,7 @@ const guides = {
   Mac: ['Universal DMG','Download for Mac'],
   Windows: ['x64 EXE','Download for Windows'],
   Linux: ['TAR.GZ','Download for Linux'],
-  iPhone: ['Xcode project','Get iPhone project'],
+  iPhone: ['Xcode project','Get the iPhone release ZIP'],
   iPad: ['Xcode source','Download the source ZIP']
 };
 // Published checkouts use the release. A locally packaged site supplies a relative directory.
@@ -241,13 +264,13 @@ function selectPlatform(name) {
   platforms.forEach(b => b.setAttribute('aria-pressed',String(b.textContent===name)));
   const [format,cta] = guides[name];
   const guide = $('#guide-'+name);
-  const {version,file,commit} = guide.dataset;
+  const {version,file,source} = guide.dataset;
   const size = window.buddhaPackages[file];
   $('#product').textContent = 'Buddha Mail for '+name;
   $('#version').textContent = version+' · '+format+(size?' · '+size:'');
   const download = $('#download');
-  if (name === 'iPad') {
-    download.href = 'https://github.com/adrianchatto/lumen-mail/archive/'+commit+'.zip';
+  if (source) {
+    download.href = source;
     download.innerHTML = icon('download')+cta;
     download.removeAttribute('aria-disabled');
     download.removeAttribute('download');
@@ -261,7 +284,8 @@ function selectPlatform(name) {
     download.textContent = 'Build unavailable';
     download.setAttribute('aria-disabled','true');
   }
-  $('#sums').hidden = !size || name === 'iPad';
+  $('#sums').hidden = !size || Boolean(source);
+  $('#current-source').hidden = Boolean(source);
   $('#how').replaceChildren(guide.content.cloneNode(true));
   $('#how').querySelectorAll('pre').forEach(pre => {
     const b = document.createElement('button');
@@ -278,6 +302,8 @@ all('[data-platform]').forEach(a => { a.onclick = () => selectPlatform(a.dataset
 const ipadOS = /iPad/.test(navigator.userAgent) ||
   (/Macintosh|MacIntel/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 selectPlatform(ipadOS?'iPad':/iPhone/.test(navigator.userAgent)?'iPhone':/Windows/.test(navigator.userAgent)?'Windows':/Linux/.test(navigator.userAgent)?'Linux':'Mac');
+$('#platforms').hidden = false;
+$('.guide').hidden = false;
 
 // This self-contained example never talks to a mailbox.
 (() => {
@@ -297,10 +323,10 @@ selectPlatform(ipadOS?'iPad':/iPhone/.test(navigator.userAgent)?'iPhone':/Window
     }));
     if (!item) {
       const art = document.createElement('img');
-      art.src = 'bonsai.png';
-      art.alt = 'A smiling Buddha waters a small bonsai tree.';
-      art.width = 1984;
-      art.height = 793;
+      art.src = 'mist.png';
+      art.alt = '';
+      art.width = 612;
+      art.height = 160;
       panel.prepend(art);
     }
     document.querySelectorAll('[data-zen]').forEach(b => { b.hidden = (b.dataset.zen === 'reset') === !!item; });
@@ -377,19 +403,19 @@ selectPlatform(ipadOS?'iPad':/iPhone/.test(navigator.userAgent)?'iPhone':/Window
 // Each route pairs the visible controls with a sample-mail screen.
 {
  const routes = {
- install:[['login-desktop','Install Buddha Mail','Click Connect for live mail','Use an app-specific password',9,94],['login','Enter your iCloud Mail address','Paste an app-specific password','Tap Connect iCloud Mail',50,44]],
- inbox:[['desktop','Select Inbox','Choose Smart or All mail','Open a message',10,52],['day','Open Inbox','Choose Smart or All mail','Tap a message',47,31]],
- senders:[['nav-Review','Open Review','Choose Review or Declined','Select a domain',12,43],['review','Open Sender Review','Choose Pending or Declined','Select a domain',49,26]],
- pins:[['nav-Pins','Pin the message','Open Pins','Check the subject',10,47],['pins','Pin the message','Open Pinned','Check the subject',76,36]],
- 'at-desk':[['zenHome','Refresh Inbox','Open My day','Select the message under Back at my desk',31,49],['day','Swipe left on a message','Tap At desk','Look for the computer icon',71,65]],
- archive:[['desktop','Select a message','Choose Archive','Check Archive in the sidebar',50,5],['day','Find the Inbox row','Swipe right with default gestures','Check Archive in Mailboxes',43,65]],
- search:[['desktop','Click Search mail','Enter a sender or subject','Check the matching messages',29,5],['day','Tap Search mail','Enter a sender or subject','Check the matching messages',46,94]],
- compose:[['compose','Choose Compose','Add recipients and subject','Attach files before sending',35,5],['day','Tap the pencil','Add recipients and subject','Check attachments before sending',90,10]],
- files:[['desktop','Open Files','Choose Pinned files','Select a saved copy',15,14],['day','Tap Files','Choose Pinned files','Select a saved copy',88,31]],
+ install:[['login-desktop','Install Buddha Mail','Click Connect for live mail','Use an app-specific password',50,47],['login','Enter your iCloud Mail address','Paste an app-specific password','Tap Connect iCloud Mail',50,44]],
+ inbox:[['desktop','Select Inbox','Choose Smart or All mail','Open a message',28,18],['day','Open Inbox','Choose Smart or All mail','Tap a message',47,31]],
+ senders:[['nav-Review','Open Review','Choose Review or Declined','Select a domain when one is waiting',4,10],['review','Open Sender Review','Choose Pending or Declined','Select a domain',49,26]],
+ pins:[['nav-Pins','Pin the message','Open Pins','Check the subject',4,12],['pins','Pin the message','Open Pinned','Check the subject',76,36]],
+ 'at-desk':[['zenHome','Refresh Inbox','Open My day','Select the message under Back at my desk',52,45],['day','Swipe left on a message','Tap At desk','Look for the computer icon',71,65]],
+ archive:[['desktop','Select a message','Choose Archive','Check Archive in the sidebar',52,6],['day','Find the Inbox row','Swipe right with default gestures','Check Archive in Mailboxes',43,65]],
+ search:[['desktop','Click Search mail','Enter a sender or subject','Check the matching messages',21,6],['day','Tap Search mail','Enter a sender or subject','Check the matching messages',46,94]],
+ compose:[['compose','Choose Compose','Add recipients and subject','Attach files before sending',39,20],['day','Tap the pencil','Add recipients and subject','Check attachments before sending',90,10]],
+ files:[['desktop','Open Tools and choose Files','Choose Pinned files','Select a saved copy',88,2],['day','Tap Files','Choose Pinned files','Select a saved copy',88,31]],
  snooze:[['desktop','Select a message','Click the clock','Choose a return time',60,5],['day','Find an Inbox message','Choose Snooze','Check Snoozed',41,68]],
- 'my-day':[['zenHome','Open My day','Find Today','Choose a priority',41,58],['day','Enable Zen Mode','Tap My day','Choose a priority',17,25]],
- focus:[['zenHome','Open My day','Choose Five-minute clear','Work through one message at a time',59,39],['day','Enable Zen Mode','Tap Five-minute clear','Work through one message at a time',74,25]],
- tasks:[['desktop','Open Tasks','Choose a task or reminder','Set a time for reminders',7,15],['day','Open Mailboxes','Choose Tasks & Reminders','Tap +',10,10]],
+ 'my-day':[['zenHome','Open My day','Find Today','Choose a priority',52,45],['day','Enable Zen Mode','Tap My day','Choose a priority',17,25]],
+ focus:[['zenHome','Open My day','Choose Five-minute clear','Work through one message at a time',52,38],['day','Enable Zen Mode','Tap Five-minute clear','Work through one message at a time',74,25]],
+ tasks:[['desktop','Open Tools and choose Tasks','Choose a task or reminder','Set a time for reminders',88,2],['day','Open Mailboxes','Choose Tasks & Reminders','Tap +',10,10]],
  shortcuts:[['desktop','Open Settings','Find swipe controls','Review each direction',16,8],['day','Open Settings','Find swipe controls','Review each direction',76,10]],
  sync:[['desktop','Check the account','Refresh Inbox','Compare the same message',41,11],['day','Open Inbox','Pull down to refresh','Compare the same message',18,16]],
  troubleshooting:[['desktop','Open Inbox','Switch to All mail','Check Review for held mail',39,17],['day','Open Inbox','Switch to All mail','Check Sender Review',55,31]]
@@ -401,9 +427,7 @@ selectPlatform(ipadOS?'iPad':/iPhone/.test(navigator.userAgent)?'iPhone':/Window
  function paint(canvas,file){
   canvas.dataset.screen=file;
   if(!screens.has(file)){
-   const data=document.getElementById('screen-'+file).content.textContent.trim();
-   const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
-   screens.set(file,createImageBitmap(new Blob([bytes],{type:'image/webp'})));
+   screens.set(file,embeddedBitmap('screen-'+file));
   }
   screens.get(file).then(bitmap=>{
    if(canvas.dataset.screen!==file)return;
@@ -421,6 +445,7 @@ selectPlatform(ipadOS?'iPad':/iPhone/.test(navigator.userAgent)?'iPhone':/Window
    figure.querySelectorAll('li').forEach((el,i)=>el.textContent=[a,b,c][i]);
    const link=figure.querySelector('a');
    link.href=src;
+   figure.querySelector('figcaption').textContent=phone?'Screenshot from the earlier iPhone release':'Current desktop preview with sample mail';
    const canvas=figure.querySelector('canvas');
    if(canvas){
     canvas.setAttribute('aria-label',(phone?'iPhone':'Desktop')+' sample screen · '+[a,b,c].join(' → '));
@@ -437,7 +462,7 @@ selectPlatform(ipadOS?'iPad':/iPhone/.test(navigator.userAgent)?'iPhone':/Window
   const figure=document.createElement('figure');
   figure.className='guideSwitch';
   const embed=bundled && typeof createImageBitmap==='function';
-  figure.innerHTML='<div role="group" aria-label="Visual guide device"><button type="button">Desktop</button><button type="button">iPhone</button></div><ol><li></li><li></li><li></li></ol><a target="_blank" rel="noopener">'+(embed?'<span><canvas role="img"></canvas><i aria-hidden="true"></i></span>':'')+'View full-size sample screen ↗</a>';
+  figure.innerHTML='<div role="group" aria-label="Visual guide device"><button type="button">Desktop</button><button type="button">iPhone</button></div><ol><li></li><li></li><li></li></ol><a target="_blank" rel="noopener">'+(embed?'<span><canvas role="img"></canvas><i aria-hidden="true"></i></span>':'')+'View full-size sample screen ↗</a><figcaption></figcaption>';
   figure.querySelectorAll('button').forEach((el,i)=>el.onclick=()=>show(i===1));
   target.closest('details').addEventListener('toggle',e=>{
    const canvas=figure.querySelector('canvas');

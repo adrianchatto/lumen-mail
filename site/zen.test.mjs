@@ -36,9 +36,13 @@ try {
     await page.locator('[data-do="zenHome"]').waitFor();
     await click('zenHome');
     assert.equal(await page.locator('[data-do=zenToday]').count(),3);
-    await page.locator('.zenArt').evaluate(img=>img.decode());
-    assert.ok(await page.locator('#overlay [data-do=zenStart]').evaluate(b=>b.scrollHeight<=b.clientHeight+1));
-    await page.locator('#overlay [data-do=zenStart]').click();
+    const suggestionId=await page.evaluate(()=>zen.today()[0].id);
+    await click('zenDismissSuggestion');
+    assert.equal(await page.evaluate(id=>!!state.zenWork.dismissed?.[id],suggestionId),true,'A suggested priority can be dismissed');
+    await page.locator('#overlay [data-do=zenFocus]').waitFor();
+    assert.equal(await page.locator('body').evaluate(el=>el.classList.contains('zenFocus')),false,'Opening My day must not start focus automatically');
+    await page.locator('#overlay [data-do=zenFocus]').click();
+    assert.equal(await page.locator('body').evaluate(el=>el.classList.contains('zenFocus')),true,'Focus starts only after choosing One at a time');
     assert.equal(await page.locator('aside').isVisible(),false);
     assert.match(await page.locator('#zenBar').innerText(),/1 of 6/);
     await click('zenRemember');
@@ -47,7 +51,10 @@ try {
     assert.match(await page.locator('#zenStep').inputValue(),/check the cover/);
     await click('zenSaveStep');await click('zenStop');await click('close');
     await click('compose');await page.locator('#to').fill('sam@example.test');
-    await page.locator('#body').fill('How is the artwork?');await click('send');
+    await page.locator('#body').fill('How is the artwork?');
+    assert.equal(await page.locator('#zenTrack').isChecked(),false,'Follow-up tracking starts unchecked');
+    await page.locator('#zenTrack').check();
+    await click('send');
     await page.waitForFunction(()=>!editing);
     assert.equal(await page.evaluate(()=>state.zenWork.waiting.length),1);
     const result=await page.evaluate(()=>{
@@ -61,9 +68,15 @@ try {
     assert.deepEqual(result.slice(0,3),[true,false,0]);
     assert.match(result[3],/^1-[0-9]{13}-111111111111-3-30$/);
     await click('zenToggle');
+    assert.match(await page.locator('#overlay').innerText(),/Turn off Zen Mode\?/,'Turning off Zen Mode asks for confirmation');
+    assert.equal(await page.locator('#zenToggle').getAttribute('aria-pressed'),'true','Zen stays enabled until confirmed');
+    await click('zenDisable');
     assert.equal(await page.locator('[data-do=zenHome]').count(),0);
     assert.equal(await page.evaluate(()=>state.zenWork.tasks.length),2);
-    await click('zenToggle');await click('zenFocus');await click('zenDone');await click('undoMove');
+    await click('zenToggle');
+    assert.match(await page.locator('#overlay').innerText(),/Turn on Zen Mode\?/,'Turning on Zen Mode asks for confirmation');
+    await click('zenEnable');
+    await click('zenFocus');await click('zenDone');await click('undoMove');
     assert.equal(await page.evaluate(()=>state.zenWork.tasks.length),2);
     await page.keyboard.press('Escape');
     assert.equal(await page.locator('aside').isVisible(),true);
@@ -131,7 +144,12 @@ async function checkQuietReview(browser){
   };
   const visible=()=>page.locator('#list .row .sub').allTextContents();
   const held=()=>page.evaluate(()=>state.rows.filter(zen.held).map(m=>m.uid).sort());
-  const inbox=async()=>{await page.locator('#folders [data-do=nav-Inbox]').click();await idle()};
+  const folder=async name=>{
+    const target=page.locator('#folders [data-do=nav-'+name+']');
+    if(!await target.isVisible())await page.locator('#folderToggle').click();
+    await target.click();await idle();
+  };
+  const inbox=()=>folder('Inbox');
   await refresh([[11,'new.test'],[12,'declined.test'],[13,'batch.test',true]]);
   assert.deepEqual(await held(),[],'Pending, declined and snoozed mail are not quiet-delivery items');
   assert.equal(await page.locator('#reader .zero-review').isVisible(),true);
@@ -153,8 +171,10 @@ async function checkQuietReview(browser){
   assert.deepEqual(await visible(),['Message 11']);
   await refresh([[15,'new.test'],[16,'local.test']]);
   assert.deepEqual(await held(),[14,15],'Repeated approvals leave later mail in its batch');
-  await page.locator('#folders [data-do=nav-Review]').click();await idle();
-  await page.locator('#reader [data-domain="local.test"][data-decision="allowed"]').click();await idle();
+  await folder('Review');
+  await page.locator('#reader [data-domain="local.test"][data-decision="allowed"]').click();
+  assert.match(await page.locator('#overlay').innerText(),/Allow mail from local\.test\?/,'Allowing a domain requires an explicit confirmation');
+  await page.locator('#overlay [data-do=confirmDomain]').click();await idle();
   await inbox();
   assert.deepEqual(await visible(),['Message 16','Message 11'],'Local approval releases its held message');
   assert.deepEqual(await held(),[14,15]);

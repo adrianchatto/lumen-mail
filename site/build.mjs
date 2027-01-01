@@ -1,12 +1,14 @@
 import { readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import MarkdownIt from 'markdown-it';
-import { desktop, iphone, iphoneBuild, ipadSourceCommit, files } from './platforms.mjs';
+import { desktop, iphone, iphoneBuild, sourceURL, files } from './platforms.mjs';
 
 const read = name => readFileSync(new URL(name, import.meta.url), 'utf8');
 const md = new MarkdownIt({ html: false, linkify: false }).disable(['image']);
 md.validateLink = href => /^https:\/\/[^/]/.test(href) || /^#[\w-]+$/.test(href) || href === 'downloads/install.sh';
 const escape = md.utils.escapeHtml;
+// The mark matches the lotus path in Brand/icon.svg.
+const mark = '<svg class="mark" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="#b95324" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20c-5.7 0-9.7-2.9-10-8 4.6-.2 8 2.4 10 8zm0 0c5.7 0 9.7-2.9 10-8-4.6-.2-8 2.4-10 8zm0 0C7.5 16 7 10.5 12 5c5 5.5 4.5 11 0 15z"/></svg>';
 const requireText = (value, description) => {
   if (!value?.trim()) throw new Error('Missing ' + description + ' in site/content.md');
   return value.trim();
@@ -70,14 +72,15 @@ export function render(source, template = read('template.html')) {
   const ids=['install','inbox','senders','pins','at-desk','archive','search','compose','files','snooze','my-day','focus','tasks','shortcuts','sync','troubleshooting'];
   if(chapters.length!==ids.length)throw Error('Every manual chapter needs a stable link');
   const values = {
-    manualVersions:'Mac, Windows and Linux '+desktop+' · iPhone '+iphone+' · iPad source preview',
+    mark, sourceURL,
+    manualVersions:'This guide covers the current source, including the iPad preview. Some controls differ in the packaged releases.',
     manual:chapters.map(({title,body},i)=>{
       const id='manual-'+ids[i];
-      return '<details id="'+id+'"><summary class="chapter"><span aria-hidden="true">'+String(i+1).padStart(2,'0')+'</span><strong>'+escape(title)+'</strong></summary>'+
+      return '<details id="'+id+'"><summary class="chapter">'+escape(title)+'</summary>'+
         '<div class="chapterText">'+md.render(body)+'<div class="chapterLinks"><a href="#'+id+'">Link to this chapter</a><a href="#manual">Back to topics ↑</a></div></div></details>';
     }).join('\n'),
     title: plain('title'), description: plain('description'), label: plain('label'),
-    hero: heading(take('hero'),1,'headline').replace(' <em>',' <br><em>'),
+    hero: heading(take('hero'),1,'headline'),
     primary: plain('primary'), secondary: plain('secondary'),
     hint: md.renderInline(take('preview-hint')),
     zen: heading(take('zen'),2,'zenHeading'),
@@ -101,7 +104,7 @@ export function render(source, template = read('template.html')) {
       const version = platform === 'iPhone' ? `${iphone} (build ${iphoneBuild})` : desktop;
       return '<template id="guide-'+platform+'" data-file="'+file+'" data-version="'+version+'">'+
         md.render(take(platform.toLowerCase()))+'</template>';
-    }).join('\n')+'\n<template id="guide-iPad" data-version="iPadOS 17+" data-commit="'+ipadSourceCommit+'">'+md.render(take('ipad'))+'</template>',
+    }).join('\n')+'\n<template id="guide-iPad" data-version="iPadOS 17+" data-source="'+sourceURL+'">'+md.render(take('ipad'))+'</template>',
     faq: heading(faq.intro,2,'questions')+faq.items.map(({title,body}) =>
       '<details><summary>'+md.renderInline(title)+'</summary>'+md.render(body)+'</details>').join('\n'),
     footer: plain('footer')
@@ -118,6 +121,8 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href===import.meta.url) {
     const bytes=readFileSync(new URL(name,guide)).toString('base64');
     return '<template id="screen-'+name.slice(0,-5)+'">'+bytes+'</template>';
   });
+  const riverside=readFileSync(new URL('art/riverside.webp',import.meta.url)).toString('base64');
+  screens.push('<template id="art-riverside">'+riverside+'</template>');
   const page=render(read('content.md')).replace('</body>',screens.join('\n')+'</body>');
   mkdirSync(new URL('dist/',import.meta.url),{recursive:true});
   writeFileSync(new URL('dist/index.html',import.meta.url),page);

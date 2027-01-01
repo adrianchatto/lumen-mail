@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { render } from './build.mjs';
-import { files, ipadSourceCommit } from './platforms.mjs';
+import { files, sourceURL } from './platforms.mjs';
 
 const content=readFileSync(new URL('content.md',import.meta.url),'utf8');
 const page=render(content);
@@ -11,7 +11,7 @@ test('Markdown edits reach the HTML without changing a template',()=>{
   const changed=content.replace(/<!-- hero -->\s*# [^\n]+/, '<!-- hero -->\n# A *new* headline')
     .replace('<!-- footer -->','### Can I add another question?\n\nYes, **here**.\n\n<!-- footer -->');
   const html=render(changed);
-  assert.match(html,/<h1 id="headline">A <br><em>new<\/em> headline<\/h1>/);
+  assert.match(html,/<h1 id="headline">A <em>new<\/em> headline<\/h1>/);
   assert.match(html,/<summary>Can I add another question\?<\/summary><p>Yes, <strong>here<\/strong>\.<\/p>/);
   assert.doesNotMatch(page,/Can I add another question/);
 });
@@ -25,7 +25,7 @@ test('Every feature, FAQ and platform guide is present in the static file',()=>{
   for(const [name,file] of Object.entries(files)){
     assert.ok(page.includes('id="guide-'+name+'" data-file="'+file+'"'));
   }
-  assert.ok(page.includes('id="guide-iPad" data-version="iPadOS 17+" data-commit="'+ipadSourceCommit+'"'));
+  assert.ok(page.includes('id="guide-iPad" data-version="iPadOS 17+" data-source="'+sourceURL+'"'));
   assert.equal(render(content.replaceAll('\n','\r\n')),page);
   assert.ok(page.includes('href="downloads/install.sh"'));
   assert.ok(!page.includes('{{desktop}}'));
